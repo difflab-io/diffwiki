@@ -1,0 +1,93 @@
+@import 'tailwindcss';
+@source '../../../libs/ui/src';
+@source '../node_modules/@cloudvoyant/helical-svelte/dist/**/*.svelte';
+@source '../node_modules/@cloudvoyant/helical-ui/dist/index.js';
+@source '../../../node_modules/@cloudvoyant/helical-svelte/dist/**/*.svelte';
+@source '../../../node_modules/@cloudvoyant/helical-ui/dist/index.js';
+@import 'tw-animate-css';
+@import '@cloudvoyant/helical-ui/theme.css';
+@import '@cloudvoyant/helical-ui/themes.css';
+@import '@cloudvoyant/helical-ui/components.css';
+
+@theme inline {
+  --color-warning: var(--warning, var(--warn));
+  --color-destructive-foreground: var(--destructive-foreground, var(--danger-foreground));
+  --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif);
+  --font-mono: var(--font-mono);
+}
+
+:root {
+  --nav-h: 3.5rem;
+  --sidebar-w: 16rem;
+  --toc-w: 16rem;
+  --content-max: 48rem;
+}
+
+/* ── Base layer ─────────────────────────────────────────────────────────── */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    overscroll-behavior: none;
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+    overscroll-behavior: none;
+  }
+  :where(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-heading, var(--font-sans, inherit));
+  }
+  :where(button, [role='button'], input, textarea):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* ── Shiki dual-theme (defaultColor:false) ───────────────────────────────
+   Never apply --shiki-*-bg to spans — Helical's CodeBlock owns the surface. */
+.shiki,
+.shiki span {
+  color: var(--shiki-light) !important;
+  font-style: var(--shiki-light-font-style) !important;
+  font-weight: var(--shiki-light-font-weight) !important;
+  text-decoration: var(--shiki-light-text-decoration) !important;
+}
+
+.dark .shiki,
+.dark .shiki span {
+  color: var(--shiki-dark) !important;
+  font-style: var(--shiki-dark-font-style) !important;
+  font-weight: var(--shiki-dark-font-weight) !important;
+  text-decoration: var(--shiki-dark-text-decoration) !important;
+}
+
+/* Sidebar uses page background (not a distinct surface) on both desktop rail and mobile sheet. */
+[data-sidebar='sidebar'] {
+  background-color: var(--background);
+}
+
+/* Vertical roll for the cycling home-page tagline (see libs/ui CyclingText). */
+@keyframes tagline-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes tagline-roll-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+}

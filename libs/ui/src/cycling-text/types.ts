@@ -1,7 +1,7 @@
 // types -----------------------------------------------------------------------
 
 export interface CyclingTextProps {
-  phrases: string[];
+  phrases: readonly string[];
   intervalMs?: number;
-  className?: string;
+  class?: string;
 }

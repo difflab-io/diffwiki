@@ -8,13 +8,8 @@ dist-site-e2e
 dist-ssr
 *.local
 .env
-.nitro
-.tanstack
-.wrangler
+.svelte-kit
+vendor
 .output
-.vinxi
 __unconfig*
 todos.json
-
-# TanStack Router generated file
-src/routeTree.gen.ts

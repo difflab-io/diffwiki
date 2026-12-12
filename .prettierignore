@@ -6,4 +6,5 @@ RELEASE_NOTES.md
 .codevoyant/
 .worktrees/
 .tmp/
+.svelte-kit/
 templates/**/node_modules/

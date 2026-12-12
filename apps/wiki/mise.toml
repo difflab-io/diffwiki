@@ -36,13 +36,13 @@ run = "bun run lint:fix"
 description = "Format diffwiki-app files"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --write "apps/wiki/{src,tests}/**/*.{ts,tsx}"'
+run = 'bunx prettier --plugin=prettier-plugin-svelte --write "apps/wiki/{src,tests}/**/*.{ts,svelte}"'
 
 [tasks."format:check"]
 description = "Check formatting for diffwiki-app"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --check "apps/wiki/{src,tests}/**/*.{ts,tsx}"'
+run = 'bunx prettier --plugin=prettier-plugin-svelte --check "apps/wiki/{src,tests}/**/*.{ts,svelte}"'
 
 [tasks."publish:rc"]
 description = "Publish a release candidate of diffwiki-app to npm"

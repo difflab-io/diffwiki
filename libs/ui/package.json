@@ -6,34 +6,34 @@
   "exports": {
     ".": {
       "types": "./src/index.ts",
-      "import": "./src/index.ts",
+      "svelte": "./src/index.ts",
       "default": "./src/index.ts"
     }
   },
   "scripts": {
-    "build": "tsc --noEmit",
+    "build": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint src tests --no-error-on-unmatched-pattern && tsc --noEmit",
+    "lint": "eslint src tests --no-error-on-unmatched-pattern && svelte-check --tsconfig ./tsconfig.json",
     "lint:fix": "eslint src tests --no-error-on-unmatched-pattern --fix"
   },
   "dependencies": {
-    "@cloudvoyant/helical-react": "^0.25.1",
+    "@cloudvoyant/helical-svelte": "^0.25.1",
     "@cloudvoyant/helical-ui": "^0.25.1",
     "d3-force": "^3.0.0",
-    "lucide-react": "^0.577.0"
+    "lucide-svelte": "^0.577.0"
   },
   "peerDependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "svelte": "^5.57.0"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.0",
     "@testing-library/dom": "^10.4.1",
-    "@testing-library/react": "^16.3.0",
+    "@testing-library/svelte": "^5.2.8",
     "@types/d3-force": "^3.0.10",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
     "jsdom": "^28.1.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "svelte": "^5.57.0",
+    "svelte-check": "^4.7.6",
+    "vite": "^8.0.0",
+    "vitest": "^4.1.5"
   }
 }

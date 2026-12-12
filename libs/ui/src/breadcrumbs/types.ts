@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { Snippet } from 'svelte';
 
 // types -----------------------------------------------------------------------
 
@@ -9,12 +9,12 @@ export interface BreadcrumbItem {
 
 export interface BreadcrumbLinkProps {
   href: string;
-  className?: string;
-  children: ReactNode;
+  class: string;
+  label: string;
 }
 
 export interface BreadcrumbsProps {
-  items: BreadcrumbItem[];
-  renderLink?: (props: BreadcrumbLinkProps) => ReactNode;
-  className?: string;
+  items: readonly BreadcrumbItem[];
+  link?: Snippet<[BreadcrumbLinkProps]>;
+  class?: string;
 }
