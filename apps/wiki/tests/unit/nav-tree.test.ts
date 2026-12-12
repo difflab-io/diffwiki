@@ -87,20 +87,34 @@ describe('TreeNode.meta contract', () => {
 });
 
 describe('AudienceBadge (page pill — real component)', () => {
-  it('renders a Public pill for public/undefined audience', () => {
-    // Arrange & Act
-    render(AudienceBadge, { props: { audience: 'public' } });
+  it('renders a Public pill for public audience', () => {
+    // Arrange
+    const props = { audience: 'public' as const };
+
+    // Act
+    render(AudienceBadge, { props });
 
     // Assert
     expect(screen.getByText('Public')).toBeTruthy();
-    cleanup();
-    render(AudienceBadge, { props: {} });
+  });
+
+  it('renders a Public pill when audience is omitted', () => {
+    // Arrange
+    const props = {};
+
+    // Act
+    render(AudienceBadge, { props });
+
+    // Assert
     expect(screen.getByText('Public')).toBeTruthy();
   });
 
   it('renders a Private pill for private audience', () => {
-    // Arrange & Act
-    render(AudienceBadge, { props: { audience: 'private' } });
+    // Arrange
+    const props = { audience: 'private' as const };
+
+    // Act
+    render(AudienceBadge, { props });
 
     // Assert
     expect(screen.getByText('Private')).toBeTruthy();
@@ -109,22 +123,36 @@ describe('AudienceBadge (page pill — real component)', () => {
 
 describe('AudienceIcon (sidebar — real component)', () => {
   it('renders a muted lock for private audience', () => {
-    // Arrange & Act
-    render(AudienceIcon, { props: { audience: 'private' } });
+    // Arrange
+    const props = { audience: 'private' as const };
+
+    // Act
+    render(AudienceIcon, { props });
 
     // Assert
     expect(screen.getByLabelText('Private')).toBeTruthy();
   });
 
-  it('renders nothing for public/undefined audience', () => {
-    // Arrange & Act
-    const { container } = render(AudienceIcon, { props: { audience: 'public' } });
+  it('renders nothing for public audience', () => {
+    // Arrange
+    const props = { audience: 'public' as const };
+
+    // Act
+    const { container } = render(AudienceIcon, { props });
 
     // Assert
     expect(container.querySelector('svg')).toBeNull();
-    cleanup();
-    const { container: c2 } = render(AudienceIcon, { props: {} });
-    expect(c2.querySelector('svg')).toBeNull();
+  });
+
+  it('renders nothing when audience is omitted', () => {
+    // Arrange
+    const props = {};
+
+    // Act
+    const { container } = render(AudienceIcon, { props });
+
+    // Assert
+    expect(container.querySelector('svg')).toBeNull();
   });
 });
 

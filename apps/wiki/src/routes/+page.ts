@@ -1,7 +1,7 @@
-import { loadCollections, loadSite } from '$lib/data-source';
+import { loadCollections } from '$lib/data-source';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ fetch }) => {
-  const [collections, site] = await Promise.all([loadCollections(fetch), loadSite(fetch)]);
-  return { collections, site };
+  const collections = await loadCollections(fetch);
+  return { collections };
 };

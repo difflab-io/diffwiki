@@ -14,12 +14,6 @@ type Listener = (c: ArticleChange) => void;
 
 // api -------------------------------------------------------------------------
 
-let watcher: FSWatcher | undefined;
-let starting: Promise<void> | undefined;
-const listeners = new Set<Listener>();
-const debounce = new Map<string, ReturnType<typeof setTimeout>>();
-let dirs: { name: string; dir: string }[] = [];
-
 export function subscribe(listener: Listener): () => void {
   listeners.add(listener);
   void ensureWatching();
@@ -29,6 +23,12 @@ export function subscribe(listener: Listener): () => void {
 }
 
 // helpers ---------------------------------------------------------------------
+
+let watcher: FSWatcher | undefined;
+let starting: Promise<void> | undefined;
+const listeners = new Set<Listener>();
+const debounce = new Map<string, ReturnType<typeof setTimeout>>();
+let dirs: { name: string; dir: string }[] = [];
 
 async function ensureWatching(): Promise<void> {
   if (watcher) return;

@@ -69,25 +69,46 @@ describe('Breadcrumbs', () => {
 });
 
 describe('NavTree', () => {
-  it('expands and collapses nested folder children without router coupling', async () => {
+  const nestedNodes = [
+    {
+      id: 'guide',
+      label: 'Guide',
+      href: '/guide',
+      children: [{ id: 'guide-setup', label: 'Setup', href: '/guide/setup' }],
+    },
+  ];
+
+  it('hides nested folder children before expansion', () => {
     // Arrange
-    const nodes = [
-      {
-        id: 'guide',
-        label: 'Guide',
-        href: '/guide',
-        children: [{ id: 'guide-setup', label: 'Setup', href: '/guide/setup' }],
-      },
-    ];
+    const nodes = nestedNodes;
 
     // Act
     render(TestNavTreeHost, { props: { nodes } });
+
+    // Assert
     expect(screen.queryByRole('link', { name: 'Setup' })).toBeNull();
+  });
+
+  it('reveals nested folder children when Expand is clicked', async () => {
+    // Arrange
+    render(TestNavTreeHost, { props: { nodes: nestedNodes } });
+
+    // Act
     await fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
 
     // Assert
     expect(screen.getByRole('link', { name: 'Setup' }).getAttribute('href')).toBe('/guide/setup');
+  });
+
+  it('hides nested folder children again when Collapse is clicked', async () => {
+    // Arrange
+    render(TestNavTreeHost, { props: { nodes: nestedNodes } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+
+    // Act
     await fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+
+    // Assert
     expect(screen.queryByRole('link', { name: 'Setup' })).toBeNull();
   });
 });
@@ -114,19 +135,19 @@ describe('ForceGraph', () => {
       { id: 'tag:overview', label: '#overview', kind: 'tag' as const },
     ];
     const edges = [{ source: 'notes/intro', target: 'tag:overview', kind: 'tag' as const, weight: 1, render: true }];
-
-    // Act
     const { container } = render(ForceGraph, {
       props: { nodes, edges, focus: 'notes/intro', width: 256, height: 180, onSelectNode },
     });
     const circle = container.querySelector('circle');
     const rect = container.querySelector('rect');
-    expect(circle).toBeTruthy();
-    expect(rect).toBeTruthy();
-    await fireEvent.click(rect!);
-    await fireEvent.click(circle!);
+
+    // Act
+    if (rect) await fireEvent.click(rect);
+    if (circle) await fireEvent.click(circle);
 
     // Assert
+    expect(circle).toBeTruthy();
+    expect(rect).toBeTruthy();
     expect(onSelectNode).toHaveBeenCalledTimes(1);
     expect(onSelectNode).toHaveBeenCalledWith(expect.objectContaining({ id: 'notes/intro' }));
   });
