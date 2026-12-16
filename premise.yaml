@@ -1,45 +1,8 @@
 workspace:
   name: diffwiki
   kind: monorepo
-  schema-version: '0.2'
+  schema-version: "0.3"
   package_managers:
     - bun
-  providers:
-    ci: github
-    tools: mise
-    tasks: mise
-    infra: none
-    versioning: svu
   release:
     floating_major_tags: false
-  projects:
-    - name: diffwiki
-      template: cloudvoyant/premise-bun:premise-commander-cli
-      path: apps/diffwiki
-      answers:
-        name: diffwiki
-    - name: wiki
-      template: cloudvoyant/premise-bun:premise-tanstack-start-app
-      path: apps/wiki
-      answers:
-        name: wiki
-    - name: diffwiki-core
-      template: cloudvoyant/premise-bun:premise-ts-lib
-      path: libs/diffwiki-core
-      answers:
-        name: diffwiki-core
-    - name: diffwiki-qmd
-      template: cloudvoyant/premise-bun:premise-ts-lib
-      path: libs/diffwiki-qmd
-      answers:
-        name: diffwiki-qmd
-    - name: diffwiki-ripgrep
-      template: cloudvoyant/premise-bun:premise-ts-lib
-      path: libs/diffwiki-ripgrep
-      answers:
-        name: diffwiki-ripgrep
-    - name: ui
-      template: cloudvoyant/premise-bun:premise-ts-lib
-      path: libs/ui
-      answers:
-        name: ui
