@@ -1,7 +1,6 @@
 import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
-import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
   eslint.configs.recommended,
@@ -13,30 +12,24 @@ export default tseslint.config(
       },
     },
   },
-  // React app (apps/wiki) and private UI library (libs/ui) — browser globals + react-hooks rules
+  // SvelteKit app (apps/wiki) and private UI library (libs/ui) — browser globals
   {
-    files: ['apps/wiki/**/*.{ts,tsx}', 'libs/ui/**/*.{ts,tsx}'],
-    plugins: {
-      'react-hooks': reactHooks,
-    },
+    files: ['apps/wiki/**/*.ts', 'libs/ui/**/*.ts'],
     languageOptions: {
       globals: {
         ...globals.browser,
       },
-    },
-    rules: {
-      ...reactHooks.configs.recommended.rules,
     },
   },
   {
     ignores: [
       '**/dist/',
       '**/dist-static/',
+      '**/dist-static-bp/',
       '**/node_modules/',
       '**/vendor/',
-      '**/.tanstack/',
+      '**/.svelte-kit/',
       '**/.output/',
-      '**/routeTree.gen.ts',
     ],
   },
 );

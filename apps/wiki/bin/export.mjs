@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Static site generator. Runs on Node + diffwiki-core + the shipped dist-static
-// bundle (no Vite at export time). Emits _data JSON + search-index.json, copies
-// client assets, then prerenders every route by driving the built server bundle's
-// fetch handler — the same SSR/hydrate path the production bin uses — with an
-// on-disk fetch shim so the static-mode loaders resolve _data from `<out>`.
+// SvelteKit adapter-node bundle (no Vite at export time). Emits _data JSON +
+// search-index.json, copies client assets, then prerenders every route by driving
+// dist-static/handler.js over an ephemeral loopback server with an on-disk _data
+// shim so static-mode loaders resolve _data directly from `<out>`.
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { mkdir, writeFile, cp, readFile, access } from 'node:fs/promises';
@@ -45,9 +46,6 @@ const excludeGlobs = splitGlobs(flag('--exclude', ''));
 
 process.env.DIFFWIKI_STATIC = '1';
 
-// --project [dir]: build only the repo project at `dir` (default cwd) from its
-// diffwiki.yaml. Seeds a tmp DIFFWIKI_HOME on the fly + points DIFFWIKI_PROJECT_DIR
-// at the repo, then the rest of the harness runs unchanged, scoped to the project.
 const projectIdx = argv.indexOf('--project');
 const projectDir =
   projectIdx !== -1
@@ -60,8 +58,6 @@ if (projectDir !== undefined) {
   projectHome = (await seedProjectHome(projectDir)).home;
   process.env.DIFFWIKI_HOME = projectHome;
   process.env.DIFFWIKI_PROJECT_DIR = projectDir;
-  // Remove the throwaway home on ANY exit — a mid-build throw must not leak it,
-  // not just the success path at the end of this script.
   process.on('exit', () => {
     try {
       rmSync(projectHome, { recursive: true, force: true });
@@ -73,32 +69,15 @@ if (projectDir !== undefined) {
 }
 
 const pkgRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-// The prebuilt Vite bundle to prerender against. Defaults to the package's
-// dist-static; DIFFWIKI_STATIC_DIR lets a caller (e.g. the base-path e2e harness)
-// point at a dedicated bundle built with a matching base, without clobbering the
-// shared dist-static.
 const staticDir = process.env.DIFFWIKI_STATIC_DIR
   ? path.resolve(process.env.DIFFWIKI_STATIC_DIR)
   : path.join(pkgRoot, 'dist-static');
 const dataDir = path.join(outDir, '_data');
 const baseMarker = path.join(staticDir, '.diffwiki-base');
 
-/**
- * Ensure the static Vite bundle exists AND was built with the requested base. In a
- * workspace (Vite available) it builds/rebuilds as needed so `diffwiki export` uses
- * local packages; a published install ships `dist-static` (base "/") and skips the
- * build. A base marker lets us reuse a cached bundle only when the base matches.
- *
- * CACHING CAVEAT: reuse keys ONLY on the base marker — it does NOT detect source
- * staleness. If you edit app source but keep the same base, a bare
- * `node bin/export.mjs` re-run will reuse the previously built bundle and export
- * stale output. `mise run export` avoids this (its task rebuilds dist-static
- * first); for a direct re-run after source edits, set DIFFWIKI_FORCE_BUILD=1 to
- * force a fresh Vite build.
- */
 async function ensureDistStatic() {
   const forceBuild = process.env.DIFFWIKI_FORCE_BUILD === '1';
-  const built = await access(path.join(staticDir, 'server', 'server.js'))
+  const built = await access(path.join(staticDir, 'handler.js'))
     .then(() => true)
     .catch(() => false);
   const builtBase = built ? await readFile(baseMarker, 'utf8').then((s) => s.trim()).catch(() => '/') : null;
@@ -108,21 +87,29 @@ async function ensureDistStatic() {
     const require = createRequire(import.meta.url);
     const vitePkgDir = path.dirname(require.resolve('vite/package.json'));
     const viteBin = path.join(vitePkgDir, 'bin', 'vite.js');
-    await execFileAsync(process.execPath, [viteBin, 'build', '--outDir', staticDir], {
+    await execFileAsync(process.execPath, [viteBin, 'build'], {
       cwd: pkgRoot,
-      env: { ...process.env, VITE_DIFFWIKI_STATIC: '1', DIFFWIKI_BASE: base },
+      env: {
+        ...process.env,
+        VITE_DIFFWIKI_STATIC: '1',
+        DIFFWIKI_BASE: base,
+        DIFFWIKI_OUT_DIR: staticDir,
+      },
     });
     await writeFile(baseMarker, base);
   } catch (err) {
     if (built) {
-      console.warn(`[diffwiki] could not rebuild dist-static (${err.message}); using the existing bundle — base "${base}" may not match.`);
+      console.warn(
+        `[diffwiki] could not rebuild dist-static (${err.message}); using the existing bundle — base "${base}" may not match.`,
+      );
     } else {
-      throw new Error('dist-static is missing and could not be built (needs the workspace + Vite). Run `mise run export`, or build the app first.');
+      throw new Error(
+        'dist-static is missing and could not be built (needs the workspace + Vite). Run `mise run export`, or build the app first.',
+      );
     }
   }
 }
 
-// Validate the collection selection UPFRONT — fail before building/generating anything.
 const allNames = (await listCollections()).map((c) => c.name);
 const selection = resolveCollectionSelection(allNames, { filter: filterGlobs, exclude: excludeGlobs });
 if (selection.errors.length > 0) {
@@ -149,15 +136,13 @@ await writeFile(
   path.join(outDir, 'search-index.json'),
   JSON.stringify((await buildSearchIndex()).filter((d) => included.has(d.collection))),
 );
-// Whole-wiki knowledge graph, filtered to the selected collections (both endpoints
-// of every edge must survive the filter, otherwise the overlay would draw an edge
-// to a node that was excluded from the export).
+
 const fullGraph = await buildLinkGraph();
-// Keep every surviving article node plus all tag hubs (a tag is not a page, so it
-// is never emitted and can never 404); then drop any edge whose endpoints did not
-// both survive, and finally prune tag hubs left with no surviving membership edge.
 const articleNodes = fullGraph.nodes.filter((n) => n.kind === 'article' && included.has(n.coll));
-const survivingIds = new Set([...articleNodes.map((n) => n.id), ...fullGraph.nodes.filter((n) => n.kind === 'tag').map((n) => n.id)]);
+const survivingIds = new Set([
+  ...articleNodes.map((n) => n.id),
+  ...fullGraph.nodes.filter((n) => n.kind === 'tag').map((n) => n.id),
+]);
 const includedEdges = fullGraph.edges.filter((e) => survivingIds.has(e.source) && survivingIds.has(e.target));
 const connectedTagIds = new Set(includedEdges.filter((e) => e.kind === 'tag').map((e) => e.target));
 const includedNodes = [...articleNodes, ...fullGraph.nodes.filter((n) => n.kind === 'tag' && connectedTagIds.has(n.id))];
@@ -174,10 +159,10 @@ for (const ct of nav) {
   const coll = ct.collection.name;
   routes.add(`/${coll}`);
   await mkdir(path.join(dataDir, 'doc', coll), { recursive: true });
-  // Prune each page's sidebar graph preview to the SAME included set as the overlay
-  // graph.json above — otherwise a subset export (--filter/--exclude) could preview a
-  // neighbour in an excluded collection whose page was never emitted (404 on click).
-  await writeFile(path.join(dataDir, 'doc', coll, 'index.json'), JSON.stringify(await resolvePage(coll, '', { include: included })));
+  await writeFile(
+    path.join(dataDir, 'doc', coll, 'index.json'),
+    JSON.stringify(await resolvePage(coll, '', { include: included })),
+  );
   const paths = [];
   collectPaths(ct.nodes, paths);
   for (const p of paths) {
@@ -189,59 +174,51 @@ for (const ct of nav) {
   }
 }
 
-// The /search route is query-driven; prerender its empty shell so the static host
-// serves /search/index.html (the client fills results from the index on navigate).
 routes.add('/search');
 
 // 2. Copy hashed client assets into the output root.
-await cp(path.join(staticDir, 'client'), outDir, { recursive: true });
+//    When kit.paths.base is set (e.g. /my-wiki), adapter-node nests client
+//    output under client/<base>/; unwrap that prefix so outDir can be deployed
+//    directly at the sub-path root (e.g. GitHub Pages).
+const baseSubdir = base.replace(/^\/|\/$/g, '');
+const clientDir = baseSubdir ? path.join(staticDir, 'client', baseSubdir) : path.join(staticDir, 'client');
+await cp(clientDir, outDir, { recursive: true });
 
-// 3. Prerender. Shim fetch so static-mode loaders read _data from disk.
-const origin = 'http://localhost';
-globalThis.__DIFFWIKI_ORIGIN__ = origin;
-const realFetch = globalThis.fetch;
-const dataMarker = `${base}_data/`;
-globalThis.fetch = async (input, init) => {
-  const url = typeof input === 'string' ? input : input.url;
-  const u = new URL(url, origin);
-  if (u.pathname.startsWith(dataMarker)) {
-    try {
-      const body = await readFile(path.join(dataDir, u.pathname.slice(dataMarker.length)), 'utf8');
-      return new Response(body, { headers: { 'content-type': 'application/json' } });
-    } catch {
-      return new Response('null', { status: 404 });
-    }
-  }
-  if (u.pathname === `${base}search-index.json`) {
-    try {
-      const body = await readFile(path.join(outDir, 'search-index.json'), 'utf8');
-      return new Response(body, { headers: { 'content-type': 'application/json' } });
-    } catch {
-      return new Response('[]', { status: 404 });
-    }
-  }
-  return realFetch(input, init);
-};
+// 3. Prerender via the built adapter-node handler on an ephemeral loopback port.
+//    DIFFWIKI_EXPORT_OUT_DIR lets hooks.server.ts serve _data/* and search-index.json
+//    directly from `<out>` for both external HTTP requests and SvelteKit internal fetch.
+process.env.DIFFWIKI_EXPORT_OUT_DIR = outDir;
+const { handler } = await import(path.join(staticDir, 'handler.js'));
 
-const { default: serverEntry } = await import(path.join(staticDir, 'server', 'server.js'));
-const basePrefix = base.replace(/\/$/, '');
+const prerenderServer = http.createServer((req, res) => {
+  handler(req, res);
+});
+
+await new Promise((resolve) => prerenderServer.listen(0, '127.0.0.1', resolve));
+const address = prerenderServer.address();
+const port = typeof address === 'object' && address ? address.port : 0;
+const origin = `http://127.0.0.1:${port}`;
+
 let count = 0;
-for (const route of routes) {
-  const url = `${origin}${basePrefix}${route === '/' ? '/' : route}`;
-  let res = await serverEntry.fetch(new Request(url));
-  // Follow one internal redirect — the router normalises some routes (e.g.
-  // `/search` → `/search?q=` from search-param defaults), whose 307 body is empty.
-  const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
-  if (location) res = await serverEntry.fetch(new Request(new URL(location, origin).toString()));
-  const html = await res.text();
-  const rel = route === '/' ? 'index.html' : `${route.replace(/^\//, '')}/index.html`;
-  const file = path.join(outDir, rel);
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, html);
-  count += 1;
+try {
+  const basePrefix = base.replace(/\/$/, '');
+  for (const route of routes) {
+    const url = `${origin}${basePrefix}${route === '/' ? '/' : route}`;
+    const res = await fetch(url, { redirect: 'follow' });
+    if (!res.ok) {
+      throw new Error(`Prerender failed for ${route}: HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const rel = route === '/' ? 'index.html' : `${route.replace(/^\//, '')}/index.html`;
+    const file = path.join(outDir, rel);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, html);
+    count += 1;
+  }
+} finally {
+  prerenderServer.closeIdleConnections?.();
+  await new Promise((resolve) => prerenderServer.close(resolve));
 }
 
 await writeFile(path.join(outDir, '.nojekyll'), '');
 console.log(`Exported ${count} routes to ${outDir}`);
-// Temp project home (if any) is removed by the process-exit handler registered
-// where it was seeded — robust to mid-build failures, not just this success path.

@@ -15,8 +15,8 @@ export interface ForceGraphEdge {
 }
 
 export interface ForceGraphProps {
-  nodes: ForceGraphNode[];
-  edges: ForceGraphEdge[];
+  nodes: readonly ForceGraphNode[];
+  edges: readonly ForceGraphEdge[];
   focus?: string;
   width: number;
   height: number;
@@ -24,5 +24,5 @@ export interface ForceGraphProps {
   interactive?: boolean;
   recenterSignal?: number;
   onSelectNode?: (node: ForceGraphNode) => void;
-  className?: string;
+  class?: string;
 }

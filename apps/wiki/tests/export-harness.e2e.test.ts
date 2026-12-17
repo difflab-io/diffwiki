@@ -20,8 +20,19 @@ const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WIKI_ROOT = path.resolve(__dirname, '..');
 const DIST_STATIC = path.join(WIKI_ROOT, 'dist-static');
-const SERVER_ENTRY = path.join(DIST_STATIC, 'server', 'server.js');
+const HANDLER_ENTRY = path.join(DIST_STATIC, 'handler.js');
 const EXPORT_SCRIPT = path.join(WIKI_ROOT, 'bin', 'export.mjs');
+
+async function listFilesRecursive(dir: string): Promise<string[]> {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  const out: string[] = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...(await listFilesRecursive(full)));
+    else out.push(full);
+  }
+  return out;
+}
 
 /**
  * Ensure the static Vite bundle exists — build it once if missing so the export
@@ -33,13 +44,9 @@ let distStaticReady: Promise<void> | undefined;
 function ensureDistStatic(): Promise<void> {
   distStaticReady ??= (async () => {
     const exists = await fs
-      .access(SERVER_ENTRY)
+      .access(HANDLER_ENTRY)
       .then(() => true)
       .catch(() => false);
-    // Reuse ONLY a bundle known to be base "/" (marker). A leftover bundle built
-    // with a different base would make the base-"/" export prerender broken HTML
-    // (assets under the wrong prefix, "fetch failed" shells), so rebuild unless
-    // the marker proves it is base "/".
     const markedRoot = exists
       ? await fs
           .readFile(BASE_MARKER, 'utf8')
@@ -47,9 +54,9 @@ function ensureDistStatic(): Promise<void> {
           .catch(() => false)
       : false;
     if (exists && markedRoot) return;
-    await execFileAsync('pnpm', ['exec', 'vite', 'build', '--outDir', 'dist-static'], {
+    await execFileAsync('bunx', ['vite', 'build'], {
       cwd: WIKI_ROOT,
-      env: { ...process.env, VITE_DIFFWIKI_STATIC: '1', DIFFWIKI_BASE: '/' },
+      env: { ...process.env, VITE_DIFFWIKI_STATIC: '1', DIFFWIKI_BASE: '/', DIFFWIKI_OUT_DIR: DIST_STATIC },
       timeout: 300_000,
     });
     await fs.writeFile(BASE_MARKER, '/');
@@ -245,10 +252,8 @@ describe('static export harness — on-disk bundle', () => {
   });
 
   it('emits client assets (the Vite bundle)', async () => {
-    // The Vite build emits to dist-static/client/ which export.mjs copies to outDir.
-    // There must be at least one .js asset.
     const assetsDir = path.join(outDir, 'assets');
-    const assets = await fs.readdir(assetsDir).catch(() => [] as string[]);
+    const assets = await listFilesRecursive(assetsDir);
     const jsAssets = assets.filter((f) => f.endsWith('.js'));
     expect(jsAssets.length).toBeGreaterThan(0);
   });
@@ -280,9 +285,9 @@ beforeAll(async () => {
   await seedHome(bpHome);
 
   // Build a base-path bundle and stamp its base marker so export.mjs reuses it.
-  await execFileAsync('pnpm', ['exec', 'vite', 'build', '--outDir', bpStaticDir], {
+  await execFileAsync('bunx', ['vite', 'build'], {
     cwd: WIKI_ROOT,
-    env: { ...process.env, VITE_DIFFWIKI_STATIC: '1', DIFFWIKI_BASE: BASE_PATH },
+    env: { ...process.env, VITE_DIFFWIKI_STATIC: '1', DIFFWIKI_BASE: BASE_PATH, DIFFWIKI_OUT_DIR: bpStaticDir },
     timeout: 300_000,
   });
   await fs.writeFile(path.join(bpStaticDir, '.diffwiki-base'), BASE_PATH);
@@ -324,7 +329,7 @@ describe('static export harness — sub-path base', () => {
 
   it('emits client assets under sub-path output', async () => {
     const assetsDir = path.join(bpOutDir, 'assets');
-    const assets = await fs.readdir(assetsDir).catch(() => [] as string[]);
+    const assets = await listFilesRecursive(assetsDir);
     expect(assets.filter((f) => f.endsWith('.js')).length).toBeGreaterThan(0);
   });
 
@@ -335,32 +340,23 @@ describe('static export harness — sub-path base', () => {
     // must link its CSS + JS bundle under /my-wiki/, not the root — otherwise a
     // GitHub Pages sub-path deploy would 404 all assets.
     expect(html).toMatch(/(href|src)="\/my-wiki\/assets\/[^"]+\.css"/);
-    expect(html).toMatch(/(href|src)="\/my-wiki\/assets\/[^"]+\.js"/);
+    expect(html).toMatch(/(?:href=|src=|import\()"\/my-wiki\/assets\/[^"]+\.js"/);
     // No asset should be linked at the bare root (would break under the sub-path).
-    expect(html).not.toMatch(/(href|src)="\/assets\//);
+    expect(html).not.toMatch(/(?:href=|src=|import\()"\/assets\//);
   });
 
   it('prerenders the nested article HTML under the sub-path', async () => {
     const html = await fs.readFile(path.join(bpOutDir, 'notes', 'guide', 'setup', 'index.html'), 'utf8');
     expect(html).toContain('<html');
-    expect(html).toMatch(/(href|src)="\/my-wiki\/assets\//);
+    expect(html).toMatch(/(?:href=|src=|import\()"\/my-wiki\/assets\//);
   });
 
   it('bakes the sub-path prefix into the client data-fetch base', async () => {
-    // data-source.ts builds data URLs as `${origin}${BASE_URL}_data/…`; the
-    // sub-path prefix must be baked into the shipped client bundle so runtime
-    // _data / search-index fetches resolve under /my-wiki/ on the static host.
-    const assetsDir = path.join(bpOutDir, 'assets');
-    const jsFiles = (await fs.readdir(assetsDir)).filter((f) => f.endsWith('.js'));
-    let sawBase = false;
-    for (const f of jsFiles) {
-      const src = await fs.readFile(path.join(assetsDir, f), 'utf8');
-      if (src.includes('/my-wiki/')) {
-        sawBase = true;
-        break;
-      }
-    }
-    expect(sawBase).toBe(true);
+    const html = await fs.readFile(path.join(bpOutDir, 'index.html'), 'utf8');
+    // SvelteKit initializes `$app/paths` `base` from the inline bootstrap object
+    // and resolves static `_data/*` fetches against it.
+    expect(html).toContain('base: "/my-wiki"');
+    expect(html).toContain('data-url="/my-wiki/_data/nav-tree.json"');
   });
 });
 

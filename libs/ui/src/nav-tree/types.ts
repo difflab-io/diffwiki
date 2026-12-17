@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { Snippet } from 'svelte';
 
 // types -----------------------------------------------------------------------
 
@@ -6,23 +6,26 @@ export interface NavTreeNode {
   id: string;
   label: string;
   href?: string;
-  badge?: ReactNode;
-  trailing?: ReactNode;
-  children?: NavTreeNode[];
+  badge?: Snippet;
+  trailing?: Snippet;
+  children?: readonly NavTreeNode[];
 }
 
 export interface NavTreeLinkProps {
+  node: NavTreeNode;
   href: string;
-  className?: string;
-  style?: CSSProperties;
-  onClick?: () => void;
-  children: ReactNode;
+  class: string;
+  style?: string;
+  onclick?: () => void;
+  content: Snippet;
 }
 
 export interface NavTreeProps {
-  nodes: NavTreeNode[];
-  renderLink?: (props: NavTreeLinkProps) => ReactNode;
+  nodes: readonly NavTreeNode[];
+  link?: Snippet<[NavTreeLinkProps]>;
+  badge?: Snippet<[NavTreeNode]>;
+  trailing?: Snippet<[NavTreeNode]>;
   expandedIds?: ReadonlySet<string>;
   onToggleExpand?: (id: string, open: boolean) => void;
-  className?: string;
+  class?: string;
 }

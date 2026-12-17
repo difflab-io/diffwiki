@@ -7,7 +7,7 @@ export interface TocItem {
 }
 
 export interface TableOfContentsProps {
-  items: TocItem[];
+  items: readonly TocItem[];
   title?: string;
-  className?: string;
+  class?: string;
 }
