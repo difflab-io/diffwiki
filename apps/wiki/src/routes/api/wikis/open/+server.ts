@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit';
-import { InvalidTargetError, LegacyMigrationRequiredError, WikiSourceNotFoundError } from 'diffwiki-core';
 import { IS_STATIC } from '$lib/data-source';
-import { openRemoteWiki } from '$lib/server/wikis';
+import { classifyOpenWikiError, openRemoteWiki } from '$lib/server/wikis';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request }) => {
@@ -24,16 +23,10 @@ export const POST: RequestHandler = async ({ request }) => {
     const result = await openRemoteWiki(url, subPath);
     return json(result, { status: 200 });
   } catch (err) {
-    if (err instanceof InvalidTargetError) {
-      return json({ error: err.message, code: err.name }, { status: 400 });
-    }
-    if (err instanceof WikiSourceNotFoundError) {
-      return json({ error: err.message, code: err.name }, { status: 422 });
-    }
-    if (err instanceof LegacyMigrationRequiredError) {
-      return json({ error: err.message, code: 'LEGACY_MIGRATION_REQUIRED' }, { status: 409 });
-    }
-    const message = err instanceof Error ? err.message : String(err);
-    return json({ error: message }, { status: 500 });
+    const classified = classifyOpenWikiError(err);
+    return json(
+      { error: classified.message, ...(classified.code ? { code: classified.code } : {}) },
+      { status: classified.status },
+    );
   }
 };

@@ -115,13 +115,17 @@ export async function findWikiById(id: string): Promise<WikiEntry | undefined> {
 export async function findWikiByRemote(remoteUrl: string, subPath?: string): Promise<WikiEntry | undefined> {
   const normUrl = normalizeGitRemoteUrl(remoteUrl);
   const normSub = subPath ? normalizeSubPath(subPath) : undefined;
-  const all = await listWikis();
-  return all.find((w) => {
-    if (!w.source.remoteUrl) return false;
-    if (normalizeGitRemoteUrl(w.source.remoteUrl) !== normUrl) return false;
-    if (normSub === undefined) return true;
-    return normalizeSubPath(w.subPath) === normSub;
-  });
+  const matching = (await listWikis()).filter(
+    (w) => w.source.remoteUrl && normalizeGitRemoteUrl(w.source.remoteUrl) === normUrl,
+  );
+  if (normSub !== undefined) {
+    return matching.find((w) => normalizeSubPath(w.subPath) === normSub);
+  }
+  const rootDefaults = new Set(['.', 'wiki', 'docs']);
+  return (
+    matching.find((w) => rootDefaults.has(normalizeSubPath(w.subPath))) ??
+    matching.find((w) => !normalizeSubPath(w.subPath).includes('/'))
+  );
 }
 
 /** Throw `WikiReadOnlyError` when `entry.writable` is false. */

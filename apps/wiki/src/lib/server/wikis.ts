@@ -1,12 +1,25 @@
 import {
   buildNavTree,
   buildWikis,
+  InvalidTargetError,
   invalidateLinkGraph,
+  LegacyMigrationRequiredError,
   openWikiByUrl,
   refreshWiki,
   showSystemEnabled,
+  WikiAlreadyAddedError,
+  WikiExistsError,
+  WikiSourceNotFoundError,
   type WikiInfo,
 } from 'diffwiki-core';
+
+// types -----------------------------------------------------------------------
+
+export interface OpenWikiHttpError {
+  status: number;
+  message: string;
+  code?: string;
+}
 
 // api -------------------------------------------------------------------------
 
@@ -16,6 +29,22 @@ export async function getWikis(): Promise<WikiInfo[]> {
 
 export async function getNavTree() {
   return buildNavTree({ showSystem: await showSystemEnabled() });
+}
+
+export function classifyOpenWikiError(err: unknown): OpenWikiHttpError {
+  if (err instanceof InvalidTargetError) {
+    return { status: 400, message: err.message, code: err.name };
+  }
+  if (err instanceof WikiSourceNotFoundError) {
+    return { status: 422, message: err.message, code: err.name };
+  }
+  if (err instanceof LegacyMigrationRequiredError) {
+    return { status: 409, message: err.message, code: 'LEGACY_MIGRATION_REQUIRED' };
+  }
+  if (err instanceof WikiAlreadyAddedError || err instanceof WikiExistsError) {
+    return { status: 409, message: err.message, code: err.name };
+  }
+  return { status: 500, message: err instanceof Error ? err.message : String(err) };
 }
 
 export async function openRemoteWiki(url: string, subPath?: string): Promise<{ wiki: WikiInfo; created: boolean }> {

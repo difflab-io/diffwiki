@@ -159,8 +159,17 @@ export async function isRepoDirtyOrUnpushed(
   repoRoot: string,
   runner: CommandRunner = defaultCommandRunner,
 ): Promise<RepoDirtyStatus> {
+  const exists = await fs
+    .stat(repoRoot)
+    .then((st) => st.isDirectory())
+    .catch(() => false);
+  if (!exists) return { dirty: false, unpushed: false };
+
   const statusRes = await runner('git', ['status', '--porcelain'], { cwd: repoRoot });
-  const dirty = statusRes.exitCode === 0 && statusRes.stdout.trim().length > 0;
+  if (statusRes.exitCode !== 0) {
+    return { dirty: true, unpushed: false, reason: 'unable to verify git status' };
+  }
+  const dirty = statusRes.stdout.trim().length > 0;
   let unpushed = false;
   const upstreamRes = await runner('git', ['rev-list', '--count', '@{upstream}..HEAD'], { cwd: repoRoot });
   if (upstreamRes.exitCode === 0) {

@@ -8,8 +8,11 @@ import {
   addWiki,
   buildSearchIndex,
   defaultCommandRunner,
+  DirtyWikiCloneError,
   findWikiById,
   isLinkedWorktree,
+  openWikiByUrl,
+  removeWiki,
   repoId,
   resolveCwdWiki,
   WikiAlreadyAddedError,
@@ -105,6 +108,12 @@ describe('wikis integration', () => {
       await g(seedDir, ['config', 'user.email', 'test@example.com']);
       await g(seedDir, ['config', 'user.name', 'Test']);
       await fs.writeFile(path.join(seedDir, 'docs/index.md'), '---\ntitle: Remote Docs\n---\n# Remote Docs\n', 'utf8');
+      await fs.mkdir(path.join(seedDir, 'packages/sub'), { recursive: true });
+      await fs.writeFile(
+        path.join(seedDir, 'packages/sub/index.md'),
+        '---\ntitle: Sub Package\n---\n# Sub Package\n',
+        'utf8',
+      );
       await g(seedDir, ['add', '.']);
       await g(seedDir, ['commit', '-m', 'seed docs']);
       await g(seedDir, ['remote', 'add', 'origin', bareDir]);
@@ -172,6 +181,36 @@ describe('wikis integration', () => {
 
         // Assert
         expect(entry.writable).toBe(false);
+      });
+    });
+
+    describe('when a nested monorepo subpath is registered before opening the root URL', () => {
+      it('then opening the root URL registers the root wiki without colliding with the subpath entry', async () => {
+        // Arrange
+        const sub = await addWiki({
+          target: 'https://github.com/acme/docs.git',
+          subPath: 'packages/sub',
+          runner,
+        });
+
+        // Act
+        const openedRoot = await openWikiByUrl({ url: 'https://github.com/acme/docs.git', runner });
+
+        // Assert
+        expect(openedRoot.created).toBe(true);
+        expect(openedRoot.wiki.slug).not.toBe(sub.slug);
+        expect(openedRoot.wiki.subPath).toBe('docs');
+      });
+    });
+
+    describe('when a managed clone loses its .git directory before remove --delete-clone', () => {
+      it('then fails safe with DirtyWikiCloneError unless --force is passed', async () => {
+        // Arrange
+        const entry = await addWiki({ target: 'https://github.com/acme/docs.git', runner });
+        await fs.rm(path.join(entry.repoRoot, '.git'), { recursive: true, force: true });
+
+        // Act & Assert
+        await expect(removeWiki(entry.slug, { deleteClone: true, runner })).rejects.toBeInstanceOf(DirtyWikiCloneError);
       });
     });
   });
