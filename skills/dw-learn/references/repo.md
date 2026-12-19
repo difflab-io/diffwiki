@@ -21,9 +21,9 @@ Learn durable knowledge from a code repository (this repo, another local path, o
 Follow `source-capture.md`. Save the actual relevant code/document excerpts with repository, file, line range, commit, and any local changes before mining. Retain enough context to interpret the snippet. A short inventory can guide routing, but cannot substitute for the source or establish a cause, preference, or general rule. Keep this packet until the drafted articles' metadata captures it. It is not a session transcript.
 
 ## 4. Route
-See `skills/dw-remember/references/routing.md` — route to the best-fit existing collection by subject; don't assume a fixed structure.
-- The user's OWN repo → its diffwiki collection.
-- An EXTERNAL repo → the best-fit topic collection if one exists, else a collection named for the repo (`diffwiki collection create <repo-name>`). Tag external entries with the repo name and `external`.
+See `skills/dw-remember/references/routing.md` — route to a writable wiki and topic folder by subject; don't assume a fixed structure.
+- The user's OWN repo → its diffwiki wiki (if writable).
+- An EXTERNAL repo → a nested topic folder inside the user's writable `personal` wiki (e.g. `personal/<topic>/<repo-name>`). Tag external entries with the repo name and `external`.
 
 ## 5. Mine
 Run `references/mine.md` over the extracted notes: architecture/how-to → guide; setup/run → recipe-with-steps; conventions/gotchas → guide or recipe. Dedupe via `dw-recall`, draft via `dw-remember`.

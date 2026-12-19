@@ -3,9 +3,10 @@
 Capture THIS live session (both the structured summary article in `transcripts` and the verbatim raw session + review artifacts in `transcripts` metadata), then mine general learnings via `references/mine.md`.
 
 ## 1. Ensure the `transcripts` store
-If `diffwiki collection list` lacks `transcripts`, create it hidden:
+If `diffwiki list` lacks `transcripts`, register a hidden local wiki for it:
 ```bash
-diffwiki collection create transcripts --hidden
+mkdir -p ~/.diffwiki/wikis/transcripts/repo
+diffwiki add ~/.diffwiki/wikis/transcripts/repo -n transcripts --hidden
 ```
 
 ## 2. Identify the project and active harness
@@ -47,8 +48,8 @@ Read `references/source-capture.md`. Allocate a `history` metadata record attach
 ```bash
 diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>.md" --template history --json
 ```
-1. **Copy or attach the literal raw harness session and session artifacts** into `~/.diffwiki/meta/transcripts/.meta/attachments/<record-id>/` (redacting any secrets/tokens first) and link them from the metadata record.
-2. **Fill the returned metadata record** (`~/.diffwiki/meta/transcripts/.meta/records/<record-id>.md`) with:
+1. **Copy or attach the literal raw harness session and session artifacts** into `~/.diffwiki/wikis/transcripts/meta/.meta/attachments/<record-id>/` (redacting any secrets/tokens first) and link them from the metadata record.
+2. **Fill the returned metadata record** (`~/.diffwiki/wikis/transcripts/meta/.meta/records/<record-id>.md`) with:
    - Exact verbatim user requests and stated rationale from the session,
    - Verbatim human reviewer comments and `.difflab/plans/*/revisions/*.md` `## Feedback` + `.difflab/reviews/*/REVIEW.md` excerpts,
    - Key raw tool/command outputs and source snippets with file/line locators, and
@@ -61,4 +62,4 @@ diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>.md" --template h
 ## 6. Propose general learning candidates (`references/mine.md`)
 Pass the captured evidence into `references/mine.md`.
 - **Focus on GENERAL, reusable learnings** in `session` mode (language/framework patterns, library usage, tooling recipes, and general engineering/agent lessons from human review feedback) — do **not** propose repo-specific architecture or implementation details of the current repo.
-- Present the candidate list upfront (showing title, nested target collection path, shape, and `CREATE`/`UPDATE` action) and wait for user selection unless `--yes` / `--auto` or prior auto-draft permission was given.
+- Present the candidate list upfront (showing title, target writable wiki + topic folder, shape, and `CREATE`/`UPDATE` action) and wait for user selection unless `--yes` / `--auto` or prior auto-draft permission was given.

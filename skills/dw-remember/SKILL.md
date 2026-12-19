@@ -1,6 +1,6 @@
 ---
 name: dw-remember
-description: Create or update diffwiki knowledge. Triggers on "dw remember", "remember this", "add to the wiki", "capture this", "save a recipe/guide". Routes to the best-fit collection by subject, picks the right template shape, writes a draft, and shows it. Accepts --research to gather references first.
+description: Create or update diffwiki knowledge. Triggers on "dw remember", "remember this", "add to the wiki", "capture this", "save a recipe/guide". Routes to a writable wiki and topic folder by subject, picks the right template shape, writes a draft, and shows it. Accepts --research to gather references first.
 ---
 
 # dw-remember
@@ -16,9 +16,9 @@ Turn one piece of knowledge into one tight, template-conformant diffwiki draft. 
 
 1. **Clarify the memory.** If the user was vague, ask one question: what exactly should be captured, and is it new or an update? If a calling agent invoked you, use the payload as-is.
 
-2. **Route** (see `references/routing.md`). List the collections that exist (`diffwiki collection list` + the repo `diffwiki.yaml`) and pick the **best-fit by subject** — the repo's own collection for project-specific knowledge, or the parent topic collection with a **nested subpath** for reusable ecosystem knowledge (e.g. `react/tanstack`, `python/pydantic`, `typescript/vitest`). Do NOT assume a fixed structure. If nothing fits well, propose creating a new collection. **Always show the proposed target collection path** (`<collection>[/<subpath>]:<Title>`) and confirm if ambiguous.
+2. **Route** (see `references/routing.md`). List the remembered wikis (`diffwiki list --json` + the repo `diffwiki.yaml`) and pick the **best-fit writable wiki and topic folder** by subject — the repo's own wiki for project-specific knowledge, or a nested topic folder inside the user's writable personal wiki (e.g. `personal/react/tanstack`, `personal/python/pydantic`, `personal/typescript/vitest`) for reusable ecosystem knowledge. Never route writes to a read-only wiki (`writable: false`). **Always show the proposed target wiki path** (`<wiki>[/<subpath>]:<Title>`) and confirm if ambiguous.
 
-3. **Preserve inputs and pick the template.** Read `references/source-capture.md` and retain the raw input packet before summarizing. On UPDATE, read the existing article and its metadata. Discover article shapes with `diffwiki templates list --json`; use the effective template `path` (see `references/templates.md`). If the list is empty, run `diffwiki templates init`.
+3. **Preserve inputs and pick the template.** Read `references/source-capture.md` and retain the raw input packet before summarizing. On UPDATE, read the existing article and its metadata under `~/.diffwiki/wikis/<wiki>/meta/`. Discover article shapes with `diffwiki templates list --json`; use the effective template `path` (see `references/templates.md`). If the list is empty, run `diffwiki templates init`.
 
 4. **Research (if asked).** Dispatch the `dw-researcher` agent with the topic and shape; collect its verified reference list + facts.
 
@@ -26,20 +26,21 @@ Turn one piece of knowledge into one tight, template-conformant diffwiki draft. 
 
 6. **Write as a draft.** Extract the body (content after the closing `---` of the frontmatter) from the agent's output. `<Title>` is a short human-readable phrase in Title Case (e.g. `Query Invalidation`) — NEVER a path or slug; the CLI slugifies the filename and keeps the leaf title in frontmatter. Read the suggested tags from the agent's frontmatter. NEW:
    ```bash
-   diffwiki article create "<collection[/subpath]>:<Title>" -b "$(cat /tmp/dw-body.md)" -t "<tag1>,<tag2>" --status draft
+   diffwiki article create "<wiki[/subpath]>:<Title>" -b "$(cat /tmp/dw-body.md)" -t "<tag1>,<tag2>" --status draft
    ```
-   UPDATE (target is `collection[/subpath]:slug`):
+   UPDATE (target is `wiki[/subpath]:slug`):
    ```bash
-   diffwiki article update "<collection[/subpath]>:<slug>" -b "$(cat /tmp/dw-body.md)" -t "<tag1>,<tag2>" --status draft
+   diffwiki article update "<wiki[/subpath]>:<slug>" -b "$(cat /tmp/dw-body.md)" -t "<tag1>,<tag2>" --status draft
    ```
    Tags: the shape tag + topic tags from the agent's frontmatter; NEVER `diffwiki-template`.
 
-7. **Capture sources, then tighten.** Use the exact saved article filename to allocate/fill history and any external-extract records through `references/source-capture.md`. Keep collection-wide captures linked rather than duplicated. Run `diffwiki lint -c <collection>`. If the entry has any ✖, dispatch `dw-reviewer` (which enforces `references/technical-writing-guide.md` and a second shortening pass), update the article, and re-run lint (max 2 passes). Tighten only article prose, never raw source records. Reindex and report the source paths with the draft. If capture fails, keep the packet and saved article path for retry.
+7. **Capture sources, then tighten.** Use the exact saved article filename to allocate/fill history and any external-extract records through `references/source-capture.md`. Keep wiki-wide captures linked rather than duplicated. Run `diffwiki lint -w <wiki>`. If the entry has any ✖, dispatch `dw-reviewer` (which enforces `references/technical-writing-guide.md` and a second shortening pass), update the article, and re-run lint (max 2 passes). Tighten only article prose, never raw source records. Reindex (`diffwiki meta reindex <wiki>`) and report the source paths with the draft. If capture fails, keep the packet and saved article path for retry.
 
-8. **Show it (direct invocation only).** If a human invoked this skill directly (not another agent), print the drafted entry and its target collection path (`<collection>[/<subpath>]`) so they can review: `diffwiki article edit "<collection[/subpath]>:<slug>" --editor cat` OR read and print the file. State that it is a **draft** and how to promote it (`diffwiki article update "<collection[/subpath]>:<slug>" --status published`).
+8. **Show it (direct invocation only).** If a human invoked this skill directly (not another agent), print the drafted entry and its target wiki path (`<wiki>[/<subpath>]`) so they can review: `diffwiki edit "<wiki[/subpath]>:<slug>" --editor cat` OR read and print the file. State that it is a **draft** and how to promote it (`diffwiki article update "<wiki[/subpath]>:<slug>" --status published`).
 
 ## Rules
 - Every entry ships `--status draft`. Promotion to `published` is a separate, human/reviewer act.
+- Never write to a read-only wiki (`writable: false`); route to a writable wiki instead or inform the user.
 - Follow `references/technical-writing-guide.md` on every draft and update: invoke `/simple-english`, keep artifacts terse, avoid walls of text and inline file/class lists, prefer diagrams, and always take a second pass to shorten further.
 - Do not edit article frontmatter directly. Use CLI flags for the saved article. The author's returned frontmatter supplies suggested values; source-record Markdown follows `references/source-capture.md`.
 - One entry per invocation. If the knowledge spans shapes, create multiple entries and link them.

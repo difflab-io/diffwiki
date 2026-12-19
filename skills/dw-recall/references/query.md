@@ -1,9 +1,9 @@
 # dw-recall — filtering + output contract
 
-## Collection filter
-- Source order: explicit caller override → repo `diffwiki.yaml` `context.collections` → none (all collections).
-- The CLI accepts a comma-separated set: `-c my-repo,knowledge-base,typescript`.
-- Names must match `diffwiki collection list`; an unknown name errors — drop it and retry.
+## Wiki and prefix filters
+- Source order: explicit caller override → repo `diffwiki.yaml` `context.wikis` → none (all wikis).
+- The CLI accepts a comma-separated set: `-w my-repo,personal` and an optional folder prefix `--prefix typescript/vitest`.
+- Slugs must match `diffwiki list`; an unknown slug errors — drop it and retry.
 
 ## Engine
 - The engine is whatever `diffwiki` resolves (config `defaultSearch`, else first plugin, else native BM25). Pass `-t hybrid|semantic|keyword` only if the caller asks and the engine supports it.
@@ -12,12 +12,12 @@
 ## Output contract (agent-callable)
 Compact list form:
 ```
-<title> (<collection>) — <path>
+<title> (<wiki>) — <path>
   <snippet>
 ```
 Body form (top N), each block:
 ```
-### <title> — <collection>/<slug>
+### <title> — <wiki>/<slug>
 <body with frontmatter stripped>
 ```
 Keep total output tight; recall exists to fill context efficiently, not to dump the wiki.

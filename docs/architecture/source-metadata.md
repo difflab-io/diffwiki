@@ -86,30 +86,29 @@ the original evidence packet. `dw-dream` reads original evidence before maintena
 and writes one small `dream-learning` record for each actual change. No-op runs write
 no learning. Dry runs write proposals only.
 
-All metadata lives under `${DIFFWIKI_HOME:-~/.diffwiki}/meta`, even when an article
-collection lives in an external repository. Back up this tree separately from repo files.
+All metadata lives under `${DIFFWIKI_HOME:-~/.diffwiki}/wikis/<slug>/meta`, even when a wiki's Git checkout lives outside `~/.diffwiki`. Back up this tree separately from repo files.
 
 ```text
 ~/.diffwiki/
-├── collections/notes/guide/setup.mdx      # example article
 ├── templates/*-template.md               # optional user overrides
-└── meta/
-    ├── META.md                          # all source collections
+└── wikis/
     └── notes/
-        ├── guide/setup.mdx              # exact-path source manifest, not article copy
-        └── .meta/
-            ├── META.md                  # raw sources, dream learnings, page links
-            ├── records/
-            │   └── <UTC-time>-<random>.md
-            └── attachments/<record-id>/ # optional convention; user-managed files
+        ├── repo/guide/setup.mdx          # example article (when managed)
+        └── meta/
+            ├── guide/setup.mdx           # exact-path source manifest, not article copy
+            └── .meta/
+                ├── META.md               # raw sources, dream learnings, page links
+                ├── records/
+                │   └── <UTC-time>-<random>.md
+                └── attachments/<record-id>/ # optional convention; user-managed files
 ```
 
 ### Interfaces and Contracts
 
 ```sh
-diffwiki meta init [collection] [--json]
-diffwiki meta new <collection[:exact-file.md]> --template <kind> [--json]
-diffwiki meta reindex [collection] [--json]
+diffwiki meta init [wiki] [--json]
+diffwiki meta new <wiki[:exact-file.md]> --template <kind> [--json]
+diffwiki meta reindex [wiki] [--json]
 diffwiki templates list --category article|meta|all --json
 ```
 

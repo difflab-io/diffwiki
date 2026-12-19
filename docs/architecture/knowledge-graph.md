@@ -1,7 +1,7 @@
 # Knowledge Graph
 
 <!-- Component type: library + feature -->
-<!-- Path: packages/diffwiki-core/src/graph.ts + apps/wiki/src/components/{force-graph,graph-overlay,knowledge-graph}.tsx + apps/wiki/src/lib/graph-view.ts -->
+<!-- Path: libs/diffwiki-core/src/graph.ts + apps/wiki/src/lib/components/{ForceGraph,GraphOverlay,KnowledgeGraph}.svelte + apps/wiki/src/lib/graph-view.ts -->
 
 ## Overview
 
@@ -65,9 +65,9 @@ Node shape:
 
 ```ts
 interface GraphNode {
-  id: string;                    // "coll/slug" for an article, "tag:<name>" for a hub
+  id: string;                    // "wiki/slug" for an article, "tag:<name>" for a hub
   kind: 'article' | 'tag';
-  coll: string;                  // empty for a tag hub
+  wiki: string;                  // empty for a tag hub
   slug: string;                  // empty for a tag hub
   title: string;                 // "#<name>" for a hub
 }
