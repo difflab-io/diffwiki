@@ -1,14 +1,38 @@
-import { DiffwikiError, SyncConflictError } from 'diffwiki-core';
+import { DiffwikiError, ensureHome, SyncConflictError } from 'diffwiki-core';
+import { detectUiDriftLocal } from './ui-server';
+import { version as cliVersion } from './version';
+
+// types -----------------------------------------------------------------------
+
+export interface WithErrorsOptions {
+  /** Whether to run `ensureHome()` + startup UI drift check before the command (default: true). */
+  guardHome?: boolean;
+}
 
 // api -------------------------------------------------------------------------
 
 /**
- * Wrap an async Commander action: expected DiffwikiErrors become a clean stderr
- * line + non-zero exit; anything unexpected is rethrown so it surfaces loudly.
+ * Wrap an async Commander action: runs the startup home guard and lightweight
+ * local UI drift notice for normal commands, formats expected DiffwikiErrors to
+ * stderr + non-zero exit, and rethrows unexpected errors loudly.
  */
-export function withErrors<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
+export function withErrors<A extends unknown[]>(
+  fn: (...args: A) => Promise<void>,
+  opts: WithErrorsOptions = {},
+): (...args: A) => Promise<void> {
+  const guardHome = opts.guardHome ?? true;
   return async (...args: A): Promise<void> => {
     try {
+      if (guardHome) {
+        await ensureHome({ cliVersion });
+        const jsonRequested = hasJsonFlag(args);
+        if (!jsonRequested) {
+          const drift = await detectUiDriftLocal(cliVersion);
+          if (drift) {
+            console.error(`! ${drift}`);
+          }
+        }
+      }
       await fn(...args);
     } catch (error) {
       if (error instanceof SyncConflictError) {
@@ -38,6 +62,15 @@ export const splitTags = (raw: string[]): string[] =>
     .filter((t) => t.length > 0);
 
 // helpers ---------------------------------------------------------------------
+
+function hasJsonFlag(args: unknown[]): boolean {
+  for (const arg of args) {
+    if (arg && typeof arg === 'object' && 'json' in arg && (arg as { json?: unknown }).json === true) {
+      return true;
+    }
+  }
+  return process.argv.includes('--json');
+}
 
 function formatSyncConflictError(error: SyncConflictError): string {
   const lines = ['✖ SyncConflictError: rebase stopped with unresolved conflict(s):'];

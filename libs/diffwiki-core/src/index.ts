@@ -17,12 +17,17 @@ export * from './paths';
 export { ensureHome } from './home';
 export {
   seedTemplates,
+  refreshTemplates,
+  inspectTemplateDrift,
   listTemplateShapes,
   listTemplates,
   type SeedResult,
   type TemplateInfo,
   type TemplateCategory,
+  type RefreshTemplatesOptions,
 } from './templates';
+export * from './skills';
+export * from './migrate';
 export * from './config';
 export * from './meta';
 
@@ -52,7 +57,7 @@ export type { RankableFields, SearchDoc } from './bm25';
 export * from './search';
 
 // Diagnostics
-export { doctor } from './doctor';
+export { doctor, type DoctorOptions } from './doctor';
 
 // Linter
 export { lintArticle, lintCollections } from './lint';

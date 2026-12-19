@@ -1,18 +1,23 @@
 /**
- * Authoring-template seeding.
+ * Authoring-template seeding and non-destructive refresh.
  *
- * The wiki authoring templates ship bundled with the CLI and are seeded into
- * `~/.diffwiki/templates` (user-overridable) by `diffwiki templates init`.
- * The dw-* skills/agents then resolve templates from there. This module owns
- * the copy logic; the CLI supplies the bundled source directory.
+ * The wiki authoring templates ship bundled with the CLI and live in
+ * `~/.diffwiki/templates` (user-overridable). SHA-256 baselines stored in
+ * `config.json` (`assetChecksums`) let upgrades refresh unmodified defaults
+ * while preserving user customizations.
  *
  * @module
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { templatesDir } from './paths';
+import { readConfig, writeConfig } from './config';
 import { parseFrontmatter } from './frontmatter';
+import { templatesDir } from './paths';
+import type { AssetBaseline, AssetRefreshResult } from './types';
+
+// types -----------------------------------------------------------------------
 
 export interface SeedResult {
   /** Files copied into the templates dir this run. */
@@ -21,37 +26,6 @@ export interface SeedResult {
   skipped: string[];
   /** Absolute templates directory that was seeded. */
   dir: string;
-}
-
-/**
- * Copy bundled template files (`*.md`) from `srcDir` into `~/.diffwiki/templates`,
- * **never overwriting** an existing file — a user's own template always wins.
- * Creates the destination directory if needed.
- */
-export async function seedTemplates(srcDir: string): Promise<SeedResult> {
-  const dir = templatesDir();
-  await fs.mkdir(dir, { recursive: true });
-  const files = (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md')).sort();
-  const seeded: string[] = [];
-  const skipped: string[] = [];
-  for (const file of files) {
-    const dest = path.join(dir, file);
-    try {
-      await fs.access(dest);
-      skipped.push(file); // already present — user override wins
-      continue;
-    } catch {
-      /* not present — seed it */
-    }
-    await fs.copyFile(path.join(srcDir, file), dest);
-    seeded.push(file);
-  }
-  return { seeded, skipped, dir };
-}
-
-/** The template shape names bundled at `srcDir`, e.g. `['guide', 'recipe', …]`. */
-export async function listTemplateShapes(srcDir: string): Promise<string[]> {
-  return (await listTemplates(srcDir)).map((info) => info.shape).sort();
 }
 
 export type TemplateCategory = 'article' | 'meta';
@@ -71,12 +45,145 @@ export interface TemplateInfo {
   category: TemplateCategory;
 }
 
+export interface RefreshTemplatesOptions {
+  dryRun?: boolean;
+  force?: boolean;
+  cliVersion?: string;
+}
+
+// api -------------------------------------------------------------------------
+
+/**
+ * Copy bundled template files (`*.md`) from `srcDir` into `~/.diffwiki/templates`,
+ * **never overwriting** an existing file — a user's own template always wins.
+ * Records SHA-256 baselines in `config.json` (`assetChecksums`) for newly seeded files.
+ */
+export async function seedTemplates(srcDir: string, opts?: { cliVersion?: string }): Promise<SeedResult> {
+  const dir = templatesDir();
+  await fs.mkdir(dir, { recursive: true });
+  const files = (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md')).sort();
+  const seeded: string[] = [];
+  const skipped: string[] = [];
+  const config = await readConfig();
+  const checksums: Record<string, AssetBaseline> = { ...(config.assetChecksums ?? {}) };
+  let checksumsChanged = false;
+
+  for (const file of files) {
+    const src = path.join(srcDir, file);
+    const dest = path.join(dir, file);
+    try {
+      await fs.access(dest);
+      skipped.push(file);
+      continue;
+    } catch {
+      /* not present — seed it */
+    }
+    const content = await fs.readFile(src);
+    await fs.writeFile(dest, content);
+    seeded.push(file);
+    checksums[templateKey(file)] = {
+      sha256: sha256Buffer(content),
+      ...(opts?.cliVersion ? { cliVersion: opts.cliVersion } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    checksumsChanged = true;
+  }
+
+  if (checksumsChanged) {
+    await writeConfig({ ...config, assetChecksums: checksums });
+  }
+  return { seeded, skipped, dir };
+}
+
+/**
+ * Refresh bundled authoring templates in `~/.diffwiki/templates` using SHA-256
+ * baselines in `config.json`. Missing templates are seeded, unmodified bundled
+ * templates are updated, and user-customized templates are preserved unless
+ * `force: true` is passed.
+ */
+export async function refreshTemplates(
+  srcDir: string,
+  opts: RefreshTemplatesOptions = {},
+): Promise<AssetRefreshResult> {
+  const dir = templatesDir();
+  const dryRun = Boolean(opts.dryRun);
+  const force = Boolean(opts.force);
+  const files = await listBundledMarkdown(srcDir);
+
+  if (!dryRun) {
+    await fs.mkdir(dir, { recursive: true });
+  }
+
+  const config = await readConfig();
+  const checksums: Record<string, AssetBaseline> = { ...(config.assetChecksums ?? {}) };
+  let checksumsChanged = false;
+
+  const seeded: string[] = [];
+  const updated: string[] = [];
+  const unchanged: string[] = [];
+  const keptCustom: string[] = [];
+
+  for (const file of files) {
+    const key = templateKey(file);
+    const srcBuf = await fs.readFile(path.join(srcDir, file));
+    const srcHash = sha256Buffer(srcBuf);
+    const dest = path.join(dir, file);
+    const destBuf = await readFileOrNull(dest);
+
+    if (destBuf === null) {
+      seeded.push(file);
+      if (!dryRun) {
+        await fs.writeFile(dest, srcBuf);
+        checksums[key] = baseline(srcHash, opts.cliVersion);
+        checksumsChanged = true;
+      }
+      continue;
+    }
+
+    const destHash = sha256Buffer(destBuf);
+    if (destHash === srcHash) {
+      unchanged.push(file);
+      if (!dryRun && checksums[key]?.sha256 !== srcHash) {
+        checksums[key] = baseline(srcHash, opts.cliVersion);
+        checksumsChanged = true;
+      }
+      continue;
+    }
+
+    const savedHash = checksums[key]?.sha256;
+    if (force || (savedHash && destHash === savedHash)) {
+      updated.push(file);
+      if (!dryRun) {
+        await fs.writeFile(dest, srcBuf);
+        checksums[key] = baseline(srcHash, opts.cliVersion);
+        checksumsChanged = true;
+      }
+      continue;
+    }
+
+    keptCustom.push(file);
+  }
+
+  if (!dryRun && checksumsChanged) {
+    await writeConfig({ ...config, assetChecksums: checksums });
+  }
+
+  return { seeded, updated, unchanged, keptCustom, dirs: [dir] };
+}
+
+/** Read-only check for outdated bundled templates vs user customizations. */
+export async function inspectTemplateDrift(srcDir: string): Promise<AssetRefreshResult> {
+  return refreshTemplates(srcDir, { dryRun: true });
+}
+
+/** The template shape names bundled at `srcDir`, e.g. `['guide', 'recipe', …]`. */
+export async function listTemplateShapes(srcDir: string): Promise<string[]> {
+  return (await listTemplates(srcDir)).map((info) => info.shape).sort();
+}
+
 /**
  * List the templates bundled at `srcDir` with their self-describing metadata
- * (`shape`, `purpose`, `budget`) read from each file's frontmatter. This is the
- * discovery API: skills call it (via `diffwiki templates list`) instead of
- * hard-coding shape names, so dropping in a template with frontmatter
- * makes it discoverable. Falls back to the filename stem when `shape:` is absent.
+ * (`shape`, `purpose`, `budget`) read from each file's frontmatter.
  */
 export async function listTemplates(
   srcDir: string,
@@ -113,4 +220,40 @@ export async function listTemplates(
       out.push({ shape, purpose, budget, file, path: filePath, category: templateCategory });
   }
   return out;
+}
+
+// helpers ---------------------------------------------------------------------
+
+function templateKey(file: string): string {
+  return `templates/${file}`;
+}
+
+function sha256Buffer(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function baseline(sha256: string, cliVersion?: string): AssetBaseline {
+  return {
+    sha256,
+    ...(cliVersion ? { cliVersion } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function listBundledMarkdown(srcDir: string): Promise<string[]> {
+  try {
+    return (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md')).sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function readFileOrNull(filePath: string): Promise<Buffer | null> {
+  try {
+    return await fs.readFile(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
 }

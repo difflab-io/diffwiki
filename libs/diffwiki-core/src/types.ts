@@ -32,6 +32,31 @@ export interface Registry {
   collections: CollectionEntry[];
 }
 
+export interface AssetBaseline {
+  sha256: string;
+  cliVersion?: string;
+  updatedAt: string;
+}
+
+export interface AppliedMigration {
+  id: string;
+  fromVersion: string;
+  toVersion: string;
+  appliedAt: string;
+  summary?: string;
+  copiedFiles?: number;
+  verifiedChecksums?: number;
+  legacyPathsRetained?: string[];
+}
+
+export interface AssetRefreshResult {
+  seeded: string[];
+  updated: string[];
+  unchanged: string[];
+  keptCustom: string[];
+  dirs: string[];
+}
+
 export interface Config {
   defaultCollection?: string;
   defaultSearch?: string;
@@ -43,6 +68,12 @@ export interface Config {
   syncRepo?: string;
   /** Resolved user branch slug (<username> in user/<username>) for global wiki sync. */
   syncUser?: string;
+  /** SemVer CLI version this ~/.diffwiki home is synced to (e.g. "0.22.0"). */
+  version?: string;
+  /** Append-only log of migration scripts already executed on this home. */
+  appliedMigrations?: AppliedMigration[];
+  /** Portable SHA-256 baselines keyed by "templates/<file>" or "skills/<skill>/<file>". */
+  assetChecksums?: Record<string, AssetBaseline>;
 }
 
 export interface Article {

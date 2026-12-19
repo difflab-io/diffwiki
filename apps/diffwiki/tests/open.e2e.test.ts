@@ -39,9 +39,21 @@ afterEach(async () => {
  * - openBrowser (just capture the URL it would open)
  */
 async function runOpen(args: string[], fakeUrl: string): Promise<{ openedUrl: string; consoleOut: string }> {
-  // Inject a fake UI state so the 'open' command skips startUi.
-  const fakeState: uiServer.UiState = { pid: process.pid, port: 9999, url: fakeUrl, startedAt: 'x' };
-  vi.spyOn(uiServer, 'readState').mockResolvedValue(fakeState);
+  // Inject a fake current UI state so the 'open' command skips startUi.
+  const fakeState: uiServer.UiState = {
+    pid: process.pid,
+    port: 9999,
+    url: fakeUrl,
+    startedAt: 'x',
+    version: '0.20.0',
+    home,
+  };
+  vi.spyOn(uiServer, 'inspectUiServer').mockResolvedValue({
+    status: 'current',
+    state: fakeState,
+    health: { ok: true, version: '0.20.0', home },
+    reasons: [],
+  });
   vi.spyOn(uiServer, 'isAlive').mockReturnValue(true);
 
   let openedUrl = '';

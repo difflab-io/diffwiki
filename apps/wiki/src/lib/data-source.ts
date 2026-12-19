@@ -1,7 +1,15 @@
 import { base } from '$app/paths';
 import { rankDocs, type SearchDoc } from 'diffwiki-core/bm25';
 import type { SearchMode } from 'diffwiki-core';
-import type { CollectionInfo, CollectionTree, LinkGraph, PageData, SearchResultItem, SiteConfig } from './types';
+import type {
+  AppHealthResponse,
+  CollectionInfo,
+  CollectionTree,
+  LinkGraph,
+  PageData,
+  SearchResultItem,
+  SiteConfig,
+} from './types';
 
 // types -----------------------------------------------------------------------
 
@@ -55,6 +63,11 @@ export function loadGraph(fetchFn: typeof fetch = fetch): Promise<LinkGraph> {
 
 export function loadSite(fetchFn: typeof fetch = fetch): Promise<SiteConfig> {
   return IS_STATIC ? readStaticJson<SiteConfig>('site.json', fetchFn) : readApiJson('/api/site', fetchFn);
+}
+
+export function loadHealth(fetchFn: typeof fetch = fetch): Promise<AppHealthResponse | null> {
+  if (IS_STATIC) return Promise.resolve(null);
+  return readApiJson<AppHealthResponse>('/api/health', fetchFn).catch(() => null);
 }
 
 export function loadPage(coll: string, slug: string, fetchFn: typeof fetch = fetch): Promise<PageData | null> {

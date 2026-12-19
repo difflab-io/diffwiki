@@ -102,3 +102,48 @@ export class ForgeUnavailableError extends DiffwikiError {
     super(`${forge} CLI is unavailable or unauthenticated: ${detail}`);
   }
 }
+
+export class LegacyMigrationRequiredError extends DiffwikiError {
+  readonly detectedVersion: string;
+  readonly targetVersion: string;
+  readonly pendingMigrations: string[];
+
+  constructor(detectedVersion: string, targetVersion: string, pendingMigrations: string[]) {
+    const list = pendingMigrations.length > 0 ? ` (${pendingMigrations.join(', ')})` : '';
+    super(
+      `diffwiki home at version ${detectedVersion} requires migration to ${targetVersion}${list}. Run \`diffwiki migrate\` or \`diffwiki update\`.`,
+    );
+    this.detectedVersion = detectedVersion;
+    this.targetVersion = targetVersion;
+    this.pendingMigrations = pendingMigrations;
+  }
+}
+
+export class HomeVersionTooNewError extends DiffwikiError {
+  readonly detectedVersion: string;
+  readonly targetVersion: string;
+
+  constructor(detectedVersion: string, targetVersion: string) {
+    super(
+      `diffwiki home version ${detectedVersion} is newer than this CLI (${targetVersion}). Upgrade with \`diffwiki update\`.`,
+    );
+    this.detectedVersion = detectedVersion;
+    this.targetVersion = targetVersion;
+  }
+}
+
+export class MigrationVerificationError extends DiffwikiError {
+  readonly mismatches: string[];
+
+  constructor(detail: string, mismatches: string[] = []) {
+    const suffix = mismatches.length > 0 ? `\n${mismatches.map((m) => `  - ${m}`).join('\n')}` : '';
+    super(`migration verification failed: ${detail}${suffix}`);
+    this.mismatches = mismatches;
+  }
+}
+
+export class MigrationConflictError extends DiffwikiError {
+  constructor(detail: string) {
+    super(`migration conflict: ${detail}`);
+  }
+}

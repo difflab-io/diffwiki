@@ -1,14 +1,15 @@
 import fs from 'node:fs/promises';
-import { registryPath, resolveHome } from './paths';
-import { ensureCollectionMeta } from './meta';
+import { atomicWriteFile } from './config';
 import { DiffwikiError } from './errors';
+import { ensureCollectionMeta } from './meta';
+import { assertHomeCurrent } from './migrate';
+import { registryPath, resolveHome } from './paths';
 import type { CollectionEntry, Registry } from './types';
 
-function isMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException)?.code === 'ENOENT';
-}
+// api -------------------------------------------------------------------------
 
 export async function readRegistry(): Promise<Registry> {
+  await assertHomeCurrent();
   try {
     const parsed = JSON.parse(await fs.readFile(registryPath(), 'utf8')) as Partial<Registry>;
     return { version: parsed.version ?? 1, collections: parsed.collections ?? [] };
@@ -20,7 +21,7 @@ export async function readRegistry(): Promise<Registry> {
 
 export async function writeRegistry(registry: Registry): Promise<void> {
   await fs.mkdir(resolveHome(), { recursive: true });
-  await fs.writeFile(registryPath(), `${JSON.stringify(registry, null, 2)}\n`, 'utf8');
+  await atomicWriteFile(registryPath(), `${JSON.stringify(registry, null, 2)}\n`);
 }
 
 /** Insert or replace the entry with the same name. */
@@ -46,4 +47,10 @@ export async function unregisterCollection(name: string): Promise<void> {
   const registry = await readRegistry();
   registry.collections = registry.collections.filter((c) => c.name !== name);
   await writeRegistry(registry);
+}
+
+// helpers ---------------------------------------------------------------------
+
+function isMissing(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException)?.code === 'ENOENT';
 }

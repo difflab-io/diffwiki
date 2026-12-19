@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { seedTemplates, listTemplateShapes, listTemplates, templatesDir } from '../src';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { seedTemplates, refreshTemplates, listTemplateShapes, listTemplates, templatesDir } from '../src';
+import type { AssetRefreshResult } from '../src';
 
 let home: string;
 let src: string;
@@ -94,5 +95,47 @@ describe('listTemplates', () => {
     expect(recipe?.shape).toBe('recipe');
     expect(recipe?.purpose).toBe('');
     expect(recipe?.budget).toBeUndefined();
+  });
+});
+
+describe('given seeded templates updated by a newer CLI version', () => {
+  let refreshHome: string;
+  let refreshSrc: string;
+  let result: AssetRefreshResult;
+
+  beforeAll(async () => {
+    // Arrange
+    refreshHome = await fs.mkdtemp(path.join(os.tmpdir(), 'dw-tpl-refresh-home-'));
+    refreshSrc = await fs.mkdtemp(path.join(os.tmpdir(), 'dw-tpl-refresh-src-'));
+    process.env.DIFFWIKI_HOME = refreshHome;
+    await fs.writeFile(path.join(refreshSrc, 'guide-template.md'), 'GUIDE v1', 'utf8');
+    await fs.writeFile(path.join(refreshSrc, 'recipe-template.md'), 'RECIPE v1', 'utf8');
+    await seedTemplates(refreshSrc, { cliVersion: '0.22.0' });
+
+    // User customizes recipe-template.md while guide-template.md stays unmodified
+    await fs.writeFile(path.join(templatesDir(), 'recipe-template.md'), 'USER RECIPE', 'utf8');
+    await fs.writeFile(path.join(refreshSrc, 'guide-template.md'), 'GUIDE v2', 'utf8');
+    await fs.writeFile(path.join(refreshSrc, 'recipe-template.md'), 'RECIPE v2', 'utf8');
+
+    // Act
+    result = await refreshTemplates(refreshSrc, { cliVersion: '0.23.0' });
+  });
+
+  afterAll(async () => {
+    delete process.env.DIFFWIKI_HOME;
+    await fs.rm(refreshHome, { recursive: true, force: true });
+    await fs.rm(refreshSrc, { recursive: true, force: true });
+  });
+
+  it('then unmodified templates update to the new bundled content', async () => {
+    // Assert
+    expect(result.updated).toEqual(['guide-template.md']);
+    expect(await fs.readFile(path.join(refreshHome, 'templates', 'guide-template.md'), 'utf8')).toBe('GUIDE v2');
+  });
+
+  it('then user-edited templates stay untouched and report as keptCustom', async () => {
+    // Assert
+    expect(result.keptCustom).toEqual(['recipe-template.md']);
+    expect(await fs.readFile(path.join(refreshHome, 'templates', 'recipe-template.md'), 'utf8')).toBe('USER RECIPE');
   });
 });

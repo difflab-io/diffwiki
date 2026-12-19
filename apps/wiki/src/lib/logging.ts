@@ -22,7 +22,9 @@ import { configureSync, getConsoleSink, getConfig } from '@logtape/logtape';
  * same LogTape global once configured, so server-side core logs still route.
  */
 type WebLogLevel = 'debug' | 'info' | 'warning' | 'error' | 'fatal';
-const WEB_LOG_LEVEL: WebLogLevel = (import.meta.env?.VITE_DIFFWIKI_LOG as WebLogLevel) || 'warning';
+const ENV_LOG_LEVEL =
+  (typeof process !== 'undefined' ? process.env?.DIFFWIKI_LOG : undefined) || import.meta.env?.VITE_DIFFWIKI_LOG;
+const WEB_LOG_LEVEL: WebLogLevel = (ENV_LOG_LEVEL as WebLogLevel) || 'warning';
 
 /** Fast-path guard for repeat calls within the same module instance. */
 let configured = false;

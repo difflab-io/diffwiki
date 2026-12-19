@@ -9,6 +9,12 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 
 - Workspace structure is managed by Premise (`premise.yaml`): `apps/*`,
   `libs/*`, and `e2e/*` with Bun workspaces and per-project `mise.toml` files.
+- Root `mise.toml` sets `DIFFWIKI_HOME` to `.tmp/diffwiki-home` so local
+  development and migration testing never touch `~/.diffwiki`. Use
+  `mise run store:import` (copy-only, skips `ui.json`), `mise run store:reset`,
+  `mise run store:status`, and `mise run dev:{cli,ui,ui:prod,migrate}` for local
+  work; pass `live` to `dev:cli` or `dev:ui` only when intentionally targeting
+  `~/.diffwiki`.
 - Keep custom UI primitives in private `libs/ui` (`@diffwiki/ui`) free of
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.

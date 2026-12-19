@@ -1,28 +1,53 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { configPath, resolveHome } from './paths';
+import path from 'node:path';
+import { resolveHome } from './paths';
 import { findCollection } from './collections';
-import { CollectionNotFoundError } from './errors';
+import { CollectionNotFoundError, DiffwikiError } from './errors';
 import { listEnabledPlugins } from './plugins/registry';
 import { NATIVE_ENGINE } from './types';
 import type { Config } from './types';
 
+// types -----------------------------------------------------------------------
+
+const RESERVED_CONFIG_KEYS = new Set(['version', 'appliedMigrations', 'assetChecksums']);
+
 // api -------------------------------------------------------------------------
 
-export async function readConfig(): Promise<Config> {
+/** Write a file atomically via a sibling temp file and rename. */
+export async function atomicWriteFile(targetPath: string, content: string): Promise<void> {
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(targetPath)}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`,
+  );
   try {
-    return JSON.parse(await fs.readFile(configPath(), 'utf8')) as Config;
+    await fs.writeFile(tmpPath, content, 'utf8');
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function readConfig(home = resolveHome()): Promise<Config> {
+  try {
+    return JSON.parse(await fs.readFile(path.join(home, 'config.json'), 'utf8')) as Config;
   } catch (err) {
     if (isMissing(err)) return {};
     throw err;
   }
 }
 
-export async function writeConfig(config: Config): Promise<void> {
-  await fs.mkdir(resolveHome(), { recursive: true });
-  await fs.writeFile(configPath(), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+export async function writeConfig(config: Config, home = resolveHome()): Promise<void> {
+  await atomicWriteFile(path.join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
 }
 
 export async function setConfigValue(key: string, value: string): Promise<void> {
+  if (RESERVED_CONFIG_KEYS.has(key)) {
+    throw new DiffwikiError(`config key "${key}" is managed internally by diffwiki`);
+  }
   // Fail fast: a defaultCollection must point at a registered collection, otherwise the
   // mistake only surfaces later at `add` time (or via `doctor`).
   if (key === 'defaultCollection' && !(await findCollection(value))) {
@@ -48,6 +73,9 @@ export async function setConfigValue(key: string, value: string): Promise<void> 
 }
 
 export async function clearConfigValue(key: string): Promise<void> {
+  if (RESERVED_CONFIG_KEYS.has(key)) {
+    throw new DiffwikiError(`config key "${key}" is managed internally by diffwiki`);
+  }
   const config = (await readConfig()) as Record<string, unknown>;
   if (!(key in config)) return;
   delete config[key];

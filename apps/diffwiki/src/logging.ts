@@ -54,11 +54,13 @@ function resolveCliLevel(argv: readonly string[]): DiffwikiLogLevel {
   return resolveLogLevel(flagValue ? { DIFFWIKI_LOG: flagValue } : process.env);
 }
 
-/** Format a LogTape record as `LEVEL [category] message` for a single stderr/file line. */
+/** Format a LogTape record as `LEVEL [category] message {props}` for a single stderr/file line. */
 function formatLine(record: LogRecord): string {
   const category = record.category.join('.');
   const message = record.message.map((part) => (typeof part === 'string' ? part : String(part))).join('');
-  return `${record.level.toUpperCase()} [${category}] ${message}`;
+  const propKeys = Object.keys(record.properties);
+  const props = propKeys.length > 0 ? ` ${JSON.stringify(record.properties)}` : '';
+  return `${record.level.toUpperCase()} [${category}] ${message}${props}`;
 }
 
 /**

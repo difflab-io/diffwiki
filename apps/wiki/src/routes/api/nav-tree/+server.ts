@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { getNavTree } from '$lib/server/collections';
+import { withVersionGuard } from '$lib/server/health';
 
-export async function GET() {
-  return json(await getNavTree());
+export function GET() {
+  return withVersionGuard(async () => json(await getNavTree()));
 }

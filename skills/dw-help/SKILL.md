@@ -31,11 +31,14 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki search index` | Rebuild the search plugin index |
    | `diffwiki templates list` | List available authoring and metadata shapes |
    | `diffwiki templates init` | Seed templates to `~/.diffwiki/templates/` |
+   | `diffwiki templates refresh` | Refresh unmodified bundled templates while keeping user overrides |
+   | `diffwiki update` | Upgrade the CLI, run pending migrations, restart stale UI servers, and refresh templates/skills (`--skip-install`, `--migrate-only`, `--check`) |
+   | `diffwiki migrate` | Run pending versioned home migration scripts (`--dry-run`, `--json`) |
    | `diffwiki meta` | Capture and reindex raw source records beside collections |
    | `diffwiki context` | Manage recall context (`context.collections`) |
    | `diffwiki lint` | Check entries against template rules |
    | `diffwiki config` | Read and write global configuration |
-   | `diffwiki doctor` | Check configuration and plugin health |
+   | `diffwiki doctor` | Check configuration, home version, UI server, shims, templates, skills, and plugin health (`--fix`, `--json`) |
    | `diffwiki site preview` | Preview the repo wiki site |
    | `diffwiki site export` | Build the static site |
 

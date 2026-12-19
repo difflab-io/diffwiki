@@ -6,6 +6,7 @@
   import type { Snippet } from 'svelte';
   import AppShell from '$lib/components/AppShell.svelte';
   import LiveReload from '$lib/components/LiveReload.svelte';
+  import MigrationNotice from '$lib/components/MigrationNotice.svelte';
   import RouteProgress from '$lib/components/RouteProgress.svelte';
   import type { LayoutData } from './$types';
 
@@ -58,7 +59,11 @@
 </script>
 
 <RouteProgress />
-<AppShell tree={data.tree} site={data.site}>
-  {@render children()}
-</AppShell>
-<LiveReload />
+{#if data.health && !data.health.ok}
+  <MigrationNotice health={data.health} />
+{:else}
+  <AppShell tree={data.tree} site={data.site}>
+    {@render children()}
+  </AppShell>
+  <LiveReload />
+{/if}
