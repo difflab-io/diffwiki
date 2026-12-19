@@ -1,0 +1,227 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  addWiki,
+  buildSearchIndex,
+  defaultCommandRunner,
+  findWikiById,
+  isLinkedWorktree,
+  repoId,
+  resolveCwdWiki,
+  WikiAlreadyAddedError,
+  wikiGitStatus,
+  WorktreeNotAllowedError,
+  type CommandRunner,
+} from '../src/index';
+
+const exec = promisify(execFile);
+const g = (cwd: string, args: string[]) => exec('git', args, { cwd });
+
+describe('wikis integration', () => {
+  let home: string;
+  let root: string;
+
+  beforeEach(async () => {
+    home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-wikis-home-')));
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-wikis-root-')));
+    process.env.DIFFWIKI_HOME = home;
+  });
+
+  afterEach(async () => {
+    delete process.env.DIFFWIKI_HOME;
+    await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  describe('given a monorepo with two wiki subdirs', () => {
+    let monoRepo: string;
+
+    beforeEach(async () => {
+      monoRepo = path.join(root, 'monorepo');
+      await fs.mkdir(path.join(monoRepo, 'apps/a/docs'), { recursive: true });
+      await fs.mkdir(path.join(monoRepo, 'apps/b/docs'), { recursive: true });
+      await g(monoRepo, ['init', '-b', 'main']);
+      await g(monoRepo, ['config', 'user.email', 'test@example.com']);
+      await g(monoRepo, ['config', 'user.name', 'Test']);
+      await fs.writeFile(path.join(monoRepo, 'apps/a/diffwiki.yaml'), 'title: App A\npath: docs\n', 'utf8');
+      await fs.writeFile(path.join(monoRepo, 'apps/a/docs/intro.md'), '---\ntitle: Intro A\n---\n# Intro A\n', 'utf8');
+      await fs.writeFile(path.join(monoRepo, 'apps/b/diffwiki.yaml'), 'title: App B\npath: docs\n', 'utf8');
+      await fs.writeFile(path.join(monoRepo, 'apps/b/docs/intro.md'), '---\ntitle: Intro B\n---\n# Intro B\n', 'utf8');
+      await g(monoRepo, ['add', '.']);
+      await g(monoRepo, ['commit', '-m', 'init monorepo']);
+    });
+
+    describe('when registering the same repo and subpath twice', () => {
+      it('then throws WikiAlreadyAddedError', async () => {
+        // Arrange
+        await addWiki({ target: path.join(monoRepo, 'apps/a') });
+
+        // Act & Assert
+        await expect(addWiki({ target: path.join(monoRepo, 'apps/a') })).rejects.toBeInstanceOf(WikiAlreadyAddedError);
+      });
+    });
+
+    describe('when registering both distinct subpaths', () => {
+      it('then both persist with unique ids and slugs and index independently', async () => {
+        // Arrange
+        const pathA = path.join(monoRepo, 'apps/a');
+        const pathB = path.join(monoRepo, 'apps/b');
+
+        // Act
+        const wikiA = await addWiki({ target: pathA });
+        const wikiB = await addWiki({ target: pathB });
+        const index = await buildSearchIndex();
+
+        // Assert
+        expect(wikiA.id).not.toBe(wikiB.id);
+        expect(wikiA.slug).not.toBe(wikiB.slug);
+        expect(await findWikiById(wikiA.id)).toMatchObject({ slug: wikiA.slug, subPath: 'apps/a/docs' });
+        expect(await findWikiById(wikiB.id)).toMatchObject({ slug: wikiB.slug, subPath: 'apps/b/docs' });
+        expect(index.some((d) => d.wiki === wikiA.slug && d.title === 'Intro A')).toBe(true);
+        expect(index.some((d) => d.wiki === wikiB.slug && d.title === 'Intro B')).toBe(true);
+      });
+    });
+  });
+
+  describe('given a remote wiki with stubbed ForgeAdapter.canPush()', () => {
+    let bareDir: string;
+    let gitConfigPath: string;
+    let ghPushMode: 'true' | 'false' | 'unauth';
+    let runner: CommandRunner;
+
+    beforeEach(async () => {
+      bareDir = path.join(root, 'remote.git');
+      gitConfigPath = path.join(root, 'gitconfig');
+      ghPushMode = 'false';
+
+      await g(root, ['init', '--bare', '-b', 'main', bareDir]);
+      const seedDir = path.join(root, 'seed');
+      await fs.mkdir(path.join(seedDir, 'docs'), { recursive: true });
+      await g(seedDir, ['init', '-b', 'main']);
+      await g(seedDir, ['config', 'user.email', 'test@example.com']);
+      await g(seedDir, ['config', 'user.name', 'Test']);
+      await fs.writeFile(path.join(seedDir, 'docs/index.md'), '---\ntitle: Remote Docs\n---\n# Remote Docs\n', 'utf8');
+      await g(seedDir, ['add', '.']);
+      await g(seedDir, ['commit', '-m', 'seed docs']);
+      await g(seedDir, ['remote', 'add', 'origin', bareDir]);
+      await g(seedDir, ['push', 'origin', 'main']);
+
+      await fs.writeFile(
+        gitConfigPath,
+        [`[url "${bareDir}"]`, '\tinsteadOf = https://github.com/acme/docs.git', ''].join('\n'),
+        'utf8',
+      );
+
+      runner = async (cmd, args, opts) => {
+        if (cmd === 'gh') {
+          if (ghPushMode === 'unauth') {
+            return { exitCode: 1, stdout: '', stderr: 'not logged into any GitHub hosts' };
+          }
+          if (args[0] === 'api' && args[1] === 'repos/acme/docs') {
+            return { exitCode: 0, stdout: `${ghPushMode}\n`, stderr: '' };
+          }
+          return { exitCode: 0, stdout: '', stderr: '' };
+        }
+        return defaultCommandRunner(cmd, args, {
+          ...opts,
+          env: { ...opts?.env, GIT_CONFIG_GLOBAL: gitConfigPath, GIT_CONFIG_NOSYSTEM: '1' },
+        });
+      };
+    });
+
+    describe('when canPush() returns true', () => {
+      it('then writable caches as true', async () => {
+        // Arrange
+        ghPushMode = 'true';
+
+        // Act
+        const entry = await addWiki({ target: 'https://github.com/acme/docs.git', runner });
+
+        // Assert
+        expect(entry.writable).toBe(true);
+        expect(entry.writableCheckedAt).toBeTruthy();
+        expect(entry.managed).toBe(true);
+      });
+    });
+
+    describe('when canPush() returns false', () => {
+      it('then writable caches as false', async () => {
+        // Arrange
+        ghPushMode = 'false';
+
+        // Act
+        const entry = await addWiki({ target: 'https://github.com/acme/docs.git', runner });
+
+        // Assert
+        expect(entry.writable).toBe(false);
+        expect(entry.writableCheckedAt).toBeTruthy();
+      });
+    });
+
+    describe('when forge is unauthenticated', () => {
+      it('then writable caches as false', async () => {
+        // Arrange
+        ghPushMode = 'unauth';
+
+        // Act
+        const entry = await addWiki({ target: 'https://github.com/acme/docs.git', runner });
+
+        // Assert
+        expect(entry.writable).toBe(false);
+      });
+    });
+  });
+
+  describe('given a local git repo with docs/', () => {
+    let repo: string;
+
+    beforeEach(async () => {
+      repo = path.join(root, 'local-docs');
+      await fs.mkdir(path.join(repo, 'docs'), { recursive: true });
+      await g(repo, ['init', '-b', 'main']);
+      await g(repo, ['config', 'user.email', 'test@example.com']);
+      await g(repo, ['config', 'user.name', 'Test']);
+      await fs.writeFile(path.join(repo, 'docs/intro.md'), '---\ntitle: Intro\n---\n# Intro\n', 'utf8');
+      await g(repo, ['add', '.']);
+      await g(repo, ['commit', '-m', 'init']);
+    });
+
+    describe('when adding from a linked worktree', () => {
+      it('then throws WorktreeNotAllowedError', async () => {
+        // Arrange
+        const wt = path.join(root, 'wt');
+        await g(repo, ['worktree', 'add', wt]);
+
+        // Act & Assert
+        try {
+          expect(await isLinkedWorktree(wt)).toBe(true);
+          await expect(addWiki({ target: wt })).rejects.toBeInstanceOf(WorktreeNotAllowedError);
+        } finally {
+          await g(repo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+        }
+      });
+    });
+
+    describe('when resolving cwd wiki and git status', () => {
+      it('then finds the registered wiki and returns active branch', async () => {
+        // Arrange
+        const entry = await addWiki({ target: repo });
+
+        // Act
+        const resolved = await resolveCwdWiki(path.join(repo, 'docs'));
+        const status = await wikiGitStatus(entry);
+        const idFirst = await repoId(repo);
+        const idSecond = await repoId(repo);
+
+        // Assert
+        expect(resolved?.slug).toBe(entry.slug);
+        expect(status?.branch).toBeTruthy();
+        expect(idFirst).toBe(idSecond);
+      });
+    });
+  });
+});

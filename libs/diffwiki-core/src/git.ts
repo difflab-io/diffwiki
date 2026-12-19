@@ -2,53 +2,64 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { DiffwikiError } from './errors';
+import { defaultCommandRunner, type CommandRunner } from './forge';
 import { getLogger } from './logger';
+
+// types -----------------------------------------------------------------------
+
+export interface UpstreamStatus {
+  branch?: string;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+}
+
+export interface FileTimestamps {
+  /** ISO-8601 creation date — git first-add commit, else filesystem birthtime. */
+  created?: string;
+  /** ISO-8601 update date — git last commit, else filesystem mtime. */
+  updated?: string;
+}
+
+export interface RepoDirtyStatus {
+  dirty: boolean;
+  unpushed: boolean;
+  reason?: string;
+}
+
+// api -------------------------------------------------------------------------
 
 const execFileAsync = promisify(execFile);
 const log = getLogger('git');
-
-/**
- * Run a git command in `cwd`; trimmed stdout, or undefined on any failure.
- *
- * Failures degrade gracefully (a missing/broken git install just drops branch
- * info from the sidebar rather than erroring), but they are logged at debug level
- * so a broken git install is diagnosable instead of silently swallowed.
- */
-async function git(cwd: string, args: string[]): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync('git', args, { cwd });
-    return stdout.trim();
-  } catch (err) {
-    log.debug('git {args} failed in {cwd}: {error}', {
-      args: args.join(' '),
-      cwd,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return undefined;
-  }
-}
+const timestampCache = new Map<string, FileTimestamps>();
 
 /** Absolute working-tree root, or undefined when `cwd` is not inside a git repo. */
 export async function gitToplevel(cwd: string): Promise<string | undefined> {
   return git(cwd, ['rev-parse', '--show-toplevel']);
 }
 
-/**
- * True when `cwd` sits inside a *linked* worktree (not the primary working tree).
- * In the primary tree `--absolute-git-dir` and `--git-common-dir` resolve to the
- * same directory; in a linked worktree the git-dir is `<common>/worktrees/<name>`.
- */
+/** True when `cwd` sits inside a linked worktree (not the primary working tree). */
 export async function isLinkedWorktree(cwd: string): Promise<boolean> {
   const gitDir = await git(cwd, ['rev-parse', '--absolute-git-dir']);
   const commonDir = await git(cwd, ['rev-parse', '--git-common-dir']);
   if (!gitDir || !commonDir) return false;
   const commonAbs = path.isAbsolute(commonDir) ? commonDir : path.resolve(cwd, commonDir);
-  return path.resolve(gitDir) !== path.resolve(commonAbs);
+  const [realGit, realCommon] = await Promise.all([
+    fs.realpath(gitDir).catch(() => path.resolve(gitDir)),
+    fs.realpath(commonAbs).catch(() => path.resolve(commonAbs)),
+  ]);
+  return realGit !== realCommon;
+}
+
+/** Origin remote URL, or undefined if no `origin` remote is configured. */
+export async function remoteOriginUrl(cwd: string): Promise<string | undefined> {
+  return git(cwd, ['remote', 'get-url', 'origin']);
 }
 
 /** Short repo name from the `origin` remote URL (basename, `.git` stripped), or undefined. */
 export async function repoRemoteName(cwd: string): Promise<string | undefined> {
-  const url = await git(cwd, ['remote', 'get-url', 'origin']);
+  const url = await remoteOriginUrl(cwd);
   if (!url) return undefined;
   const base = url.replace(/\/+$/, '').split(/[/:]/).pop() ?? '';
   const name = base.replace(/\.git$/, '');
@@ -57,13 +68,13 @@ export async function repoRemoteName(cwd: string): Promise<string | undefined> {
 
 /**
  * A stable identifier for the repo, independent of checkout location. Prefers the
- * root (first) commit hash — identical across clones/worktrees; falls back to the
- * normalised origin URL when there is no commit yet. Undefined when neither exists.
+ * root (first) commit hash; falls back to the normalised origin URL when there is
+ * no commit yet. Undefined when neither exists.
  */
 export async function repoId(cwd: string): Promise<string | undefined> {
   const roots = await git(cwd, ['rev-list', '--max-parents=0', 'HEAD']);
   if (roots) return `commit:${roots.split('\n')[0]}`;
-  const url = await git(cwd, ['remote', 'get-url', 'origin']);
+  const url = await remoteOriginUrl(cwd);
   if (url) return `remote:${url.replace(/\.git$/, '').replace(/\/+$/, '')}`;
   return undefined;
 }
@@ -74,11 +85,18 @@ export async function currentBranch(cwd: string): Promise<string | undefined> {
   return name && name !== 'HEAD' ? name : undefined;
 }
 
-export interface UpstreamStatus {
-  branch?: string;
-  ahead: number;
-  behind: number;
-  hasUpstream: boolean;
+/** Detect the default remote branch name (falls back to current branch or 'main'). */
+export async function defaultRemoteBranch(cwd: string): Promise<string> {
+  const sym = await git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD']);
+  if (sym) {
+    const match = /refs\/remotes\/origin\/(.+)$/.exec(sym);
+    if (match?.[1]) return match[1];
+  }
+  for (const candidate of ['main', 'master']) {
+    const exists = await git(cwd, ['rev-parse', '--verify', `refs/remotes/origin/${candidate}`]);
+    if (exists) return candidate;
+  }
+  return (await currentBranch(cwd)) ?? 'main';
 }
 
 /**
@@ -87,7 +105,6 @@ export interface UpstreamStatus {
  */
 export async function upstreamStatus(cwd: string): Promise<UpstreamStatus> {
   const branch = await currentBranch(cwd);
-  // left-right count of @{upstream}...HEAD → "<behind>\t<ahead>".
   const counts = await git(cwd, ['rev-list', '--left-right', '--count', '@{upstream}...HEAD']);
   if (!counts) return { branch, ahead: 0, behind: 0, hasUpstream: false };
   const [behind, ahead] = counts.split(/\s+/).map((n) => Number.parseInt(n, 10) || 0);
@@ -104,37 +121,64 @@ export async function ensureGitRepo(cwd: string): Promise<string> {
   return after;
 }
 
-export interface FileTimestamps {
-  /** ISO-8601 creation date — git first-add commit, else filesystem birthtime. */
-  created?: string;
-  /** ISO-8601 update date — git last commit, else filesystem mtime. */
-  updated?: string;
+/** Clone a remote repository into `destDir`. Rejects on non-zero git exit. */
+export async function cloneRepo(
+  remoteUrl: string,
+  destDir: string,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<void> {
+  await fs.mkdir(path.dirname(destDir), { recursive: true });
+  log.debug(`cloning ${remoteUrl} into ${destDir}`);
+  const res = await runner('git', ['clone', '--', remoteUrl, destDir]);
+  if (res.exitCode !== 0) {
+    throw new DiffwikiError(`git clone failed for "${remoteUrl}": ${(res.stderr || res.stdout).trim()}`);
+  }
 }
 
-/** True when a Date is unusable as a birthtime (invalid or at/near the epoch). */
-function isEpochish(d: Date): boolean {
-  return !Number.isFinite(d.getTime()) || d.getTime() <= 0;
+/** Fast-forward pull a remote repository (used for read-only clones and refresh). */
+export async function pullFastForward(
+  repoRoot: string,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<{ branch: string; updated: boolean }> {
+  const fetchRes = await runner('git', ['fetch', 'origin'], { cwd: repoRoot });
+  if (fetchRes.exitCode !== 0) {
+    throw new DiffwikiError(`git fetch failed in ${repoRoot}: ${(fetchRes.stderr || fetchRes.stdout).trim()}`);
+  }
+  const branch = (await currentBranch(repoRoot)) ?? (await defaultRemoteBranch(repoRoot));
+  const before = (await runner('git', ['rev-parse', 'HEAD'], { cwd: repoRoot })).stdout.trim();
+  const pullRes = await runner('git', ['merge', '--ff-only', `origin/${branch}`], { cwd: repoRoot });
+  if (pullRes.exitCode !== 0) {
+    throw new DiffwikiError(`fast-forward pull failed in ${repoRoot}: ${(pullRes.stderr || pullRes.stdout).trim()}`);
+  }
+  const after = (await runner('git', ['rev-parse', 'HEAD'], { cwd: repoRoot })).stdout.trim();
+  return { branch, updated: before !== after };
 }
 
-/**
- * Per-path memo of resolved timestamps. `fileTimestamps` runs in the per-render
- * request path, so caching by absolute path avoids re-spawning git for repeated
- * views of the same file within a process. Timestamps come from committed git
- * history (or stat at first read) and don't change often enough to warrant
- * invalidation for a long-lived dev server; the cache is process-scoped only.
- */
-const timestampCache = new Map<string, FileTimestamps>();
+/** Inspect whether a Git repository has uncommitted changes or unpushed commits. */
+export async function isRepoDirtyOrUnpushed(
+  repoRoot: string,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<RepoDirtyStatus> {
+  const statusRes = await runner('git', ['status', '--porcelain'], { cwd: repoRoot });
+  const dirty = statusRes.exitCode === 0 && statusRes.stdout.trim().length > 0;
+  let unpushed = false;
+  const upstreamRes = await runner('git', ['rev-list', '--count', '@{upstream}..HEAD'], { cwd: repoRoot });
+  if (upstreamRes.exitCode === 0) {
+    unpushed = (Number.parseInt(upstreamRes.stdout.trim(), 10) || 0) > 0;
+  } else {
+    const anyCommits = await runner('git', ['rev-list', '--count', '--all', '--not', '--remotes'], { cwd: repoRoot });
+    if (anyCommits.exitCode === 0) {
+      unpushed = (Number.parseInt(anyCommits.stdout.trim(), 10) || 0) > 0;
+    }
+  }
+  if (!dirty && !unpushed) return { dirty: false, unpushed: false };
+  const reasons: string[] = [];
+  if (dirty) reasons.push('uncommitted changes');
+  if (unpushed) reasons.push('unpushed commits');
+  return { dirty, unpushed, reason: reasons.join(' and ') };
+}
 
-/**
- * Creation/update timestamps for a file, preferring git history (stable across
- * clones and worktrees) and falling back to filesystem stat. Git created date is
- * the earliest add-commit (`--follow` tracks renames); updated is the latest
- * commit touching the file. When git yields nothing (untracked / no repo), uses
- * birthtime/mtime. Never throws — returns `{}` if even stat fails.
- *
- * Results are memoised per absolute path (process-scoped) and the two git
- * `log` execs run concurrently, since this runs in the render request path.
- */
+/** Creation/update timestamps for a file, preferring git history with filesystem fallback. */
 export async function fileTimestamps(absPath: string): Promise<FileTimestamps> {
   const cached = timestampCache.get(absPath);
   if (cached) return cached;
@@ -142,7 +186,6 @@ export async function fileTimestamps(absPath: string): Promise<FileTimestamps> {
   const dir = path.dirname(absPath);
   const base = path.basename(absPath);
 
-  // The two log queries are independent — run them concurrently.
   const [addLog, lastLog] = await Promise.all([
     git(dir, ['log', '--follow', '--diff-filter=A', '--format=%aI', '--', base]),
     git(dir, ['log', '-1', '--format=%aI', '--', base]),
@@ -160,11 +203,31 @@ export async function fileTimestamps(absPath: string): Promise<FileTimestamps> {
       if (!updated) updated = st.mtime.toISOString();
       if (!created) created = isEpochish(st.birthtime) ? st.mtime.toISOString() : st.birthtime.toISOString();
     } catch {
-      /* stat failed — leave whatever git produced (possibly nothing) */
+      /* stat failed — leave whatever git produced */
     }
   }
 
   const result: FileTimestamps = { created, updated };
   timestampCache.set(absPath, result);
   return result;
+}
+
+// helpers ---------------------------------------------------------------------
+
+async function git(cwd: string, args: string[]): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync('git', args, { cwd });
+    return stdout.trim();
+  } catch (err) {
+    log.debug('git {args} failed in {cwd}: {error}', {
+      args: args.join(' '),
+      cwd,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return undefined;
+  }
+}
+
+function isEpochish(d: Date): boolean {
+  return !Number.isFinite(d.getTime()) || d.getTime() <= 0;
 }

@@ -20,12 +20,12 @@ process.stdin.on('end', () => {
       name: 'stub-plugin',
       kind: 'search',
       version: '0.0.0',
-      capabilities: { searchTypes: ['stub'], collectionFilter: true, events: false },
+      capabilities: { searchTypes: ['stub'], wikiFilter: true, events: false },
     };
   } else if (op === 'search') {
-    const first = (params.collections || [])[0];
-    const collection = first ? first.name : 'unknown';
-    result = { hits: [{ collection, relPath: 'a.md', title: 'Alpha', tags: [] }] };
+    const first = (params.wikis || [])[0];
+    const wiki = first ? first.slug : 'unknown';
+    result = { hits: [{ wiki, relPath: 'a.md', title: 'Alpha', tags: [] }] };
   } else if (op === 'health') {
     result = {
       ready: true,

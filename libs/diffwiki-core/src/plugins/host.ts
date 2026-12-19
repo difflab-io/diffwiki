@@ -1,75 +1,32 @@
 /**
  * Host-side plugin invocation and search-provider loading.
  *
- * `invokePlugin()` spawns a plugin subprocess, writes a single JSON request to
- * stdin (then closes it), reads the JSON response from stdout, and lets the
- * process exit. Progress/diagnostic logs arrive on STDERR as structured
- * `{log:{level,message}}` JSON lines; the host forwards each to a LogTape logger
- * scoped by plugin name and keeps the raw stderr for on-error context.
- *
- * `loadSearchProvider()` returns a `SearchProvider` backed by one-shot
- * invocations — each method call spawns the plugin fresh. `listSearchModes()`
- * reads cached capabilities from the registry rather than spawning each plugin.
- *
  * @module
  */
 
 import { spawn } from 'node:child_process';
 import path, { basename } from 'node:path';
 import { getLogger } from '../logger';
-import { NATIVE_ENGINE } from '../types';
-import type {
-  CollectionEntry,
-  PluginCapabilities,
-  PluginHealth,
-  PluginReadiness,
-  QueryHit,
-  SearchMode,
-  SearchProvider,
+import {
+  NATIVE_ENGINE,
+  type PluginCapabilities,
+  type PluginHealth,
+  type PluginReadiness,
+  type QueryHit,
+  type SearchMode,
+  type SearchProvider,
+  type WikiEntry,
 } from '../types';
 import { findEnabledPlugin, listEnabledPlugins } from './registry';
 
-// ---------------------------------------------------------------------------
-// invokePlugin
-// ---------------------------------------------------------------------------
+// types -----------------------------------------------------------------------
 
-/**
- * The LogTape Logger method names, keyed by the level a plugin reports. LogTape
- * 2.x names the level `warning`, but its Logger method is `warn`, so both `warn`
- * and `warning` map to `.warn`. Unknown levels map to `info`.
- */
-const LEVEL_METHOD = {
-  trace: 'trace',
-  debug: 'debug',
-  info: 'info',
-  warn: 'warn',
-  warning: 'warn',
-  error: 'error',
-  fatal: 'fatal',
-} as const satisfies Record<string, 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'>;
-
-/** A structured log line a plugin may emit on stderr. */
 interface WireLog {
   log?: { level?: unknown; message?: unknown };
 }
 
-/** Default timeout for most ops (describe, health, event). */
-export const DEFAULT_TIMEOUT_MS = 30_000;
-
-/** Timeout for search ops (may trigger an incremental re-embed). */
-export const SEARCH_TIMEOUT_MS = 120_000;
-
-/** Timeout for long ops (setup, index -- model download + full embed). */
-export const LONG_TIMEOUT_MS = 1_800_000;
-
-/** Options for `invokePlugin`. */
 export interface InvokeOptions {
-  /** Timeout in milliseconds. Defaults to `DEFAULT_TIMEOUT_MS` (30s). */
   timeoutMs?: number;
-  /**
-   * Plugin name used as the log scope when forwarding the child's `{log}` lines.
-   * Defaults to the basename of the spawned binary (`command[1]` or `command[0]`).
-   */
   name?: string;
 }
 
@@ -79,20 +36,31 @@ interface WireResponse {
   error?: { message?: string };
 }
 
-/**
- * Invoke a single operation on a plugin subprocess.
- *
- * Spawns the plugin using `command` (an argv array), writes `{op, params}` as
- * a single JSON line to stdin, closes stdin, then reads one JSON response line
- * from stdout. The process exits after responding.
- *
- * @param command - The argv to spawn (e.g. `['node', '/path/to/bin.js']`).
- * @param op - The operation name (e.g. `'describe'`, `'search'`, `'index'`).
- * @param params - The operation parameters.
- * @param opts - Optional timeout override and log scope (`name`).
- * @returns The `result` field from the plugin's response.
- * @throws If the plugin exits with an error, times out, or returns `ok: false`.
- */
+interface WireWiki {
+  slug: string;
+  path: string;
+}
+
+interface WireHit {
+  wiki: string;
+  relPath: string;
+  title: string;
+  snippet?: string;
+  score?: number;
+  docid?: string;
+  tags?: string[];
+  rawChunk?: string;
+  cleanedChunk?: string;
+  line?: number;
+  snippetFromBody?: boolean;
+}
+
+// api -------------------------------------------------------------------------
+
+export const DEFAULT_TIMEOUT_MS = 30_000;
+export const SEARCH_TIMEOUT_MS = 120_000;
+export const LONG_TIMEOUT_MS = 1_800_000;
+
 export async function invokePlugin<T = unknown>(
   command: string[],
   op: string,
@@ -112,9 +80,6 @@ export async function invokePlugin<T = unknown>(
     let stderrLine = '';
     let settled = false;
 
-    // Forward a single stderr line that is a `{log:{level,message}}` object to a
-    // LogTape logger scoped by the plugin name. An unknown/absent level maps to
-    // `info`. Non-JSON / non-log lines stay in the accumulated raw stderr.
     const forwardLog = (line: string): void => {
       const trimmedLine = line.trim();
       if (!trimmedLine.startsWith('{')) return;
@@ -153,7 +118,6 @@ export async function invokePlugin<T = unknown>(
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk;
-      // Forward each complete line as it arrives; hold the trailing partial line.
       stderrLine += chunk;
       let nl: number;
       while ((nl = stderrLine.indexOf('\n')) !== -1) {
@@ -167,7 +131,6 @@ export async function invokePlugin<T = unknown>(
     });
 
     child.on('close', (code: number | null) => {
-      // Forward any trailing stderr line the child emitted without a newline.
       if (stderrLine.length > 0) {
         forwardLog(stderrLine);
         stderrLine = '';
@@ -199,7 +162,6 @@ export async function invokePlugin<T = unknown>(
       });
     });
 
-    // Write the request and close stdin so the plugin knows input is complete.
     const request = JSON.stringify({ op, params });
     child.stdin.write(request + '\n', (err) => {
       if (err && !settled) {
@@ -211,80 +173,10 @@ export async function invokePlugin<T = unknown>(
   });
 }
 
-// ---------------------------------------------------------------------------
-// loadSearchProvider / listSearchModes
-// ---------------------------------------------------------------------------
-
-/** Wire-format collection sent to the plugin. */
-interface WireCollection {
-  name: string;
-  path: string;
-}
-
-/** Wire-format search hit received from the plugin. */
-interface WireHit {
-  collection: string;
-  relPath: string;
-  title: string;
-  snippet?: string;
-  score?: number;
-  docid?: string;
-  tags?: string[];
-  rawChunk?: string;
-  cleanedChunk?: string;
-  line?: number;
-  snippetFromBody?: boolean;
-}
-
-function toWireCollections(collections: CollectionEntry[]): WireCollection[] {
-  return collections.map((c) => ({ name: c.name, path: c.path }));
-}
-
-/**
- * Map raw wire hits from a plugin response to `QueryHit[]`, resolving relative
- * paths to absolute paths against the collection entries.
- */
-function mapHits(result: unknown, collections: CollectionEntry[]): QueryHit[] {
-  const raw = (result as { hits?: unknown } | undefined)?.hits;
-  const hits = Array.isArray(raw) ? raw : [];
-  const out: QueryHit[] = [];
-  for (const item of hits) {
-    if (typeof item !== 'object' || item === null) continue;
-    const h = item as Partial<WireHit>;
-    if (typeof h.collection !== 'string' || typeof h.relPath !== 'string') continue;
-    const title = typeof h.title === 'string' ? h.title : h.relPath;
-    const coll = collections.find((c) => c.name === h.collection);
-    const abs = coll ? path.join(coll.path, h.relPath) : h.relPath;
-    out.push({
-      collection: h.collection,
-      path: abs,
-      title,
-      tags: Array.isArray(h.tags) ? h.tags.filter((t): t is string => typeof t === 'string') : [],
-      snippet: typeof h.snippet === 'string' ? h.snippet : undefined,
-      score: typeof h.score === 'number' ? h.score : undefined,
-      docid: typeof h.docid === 'string' ? h.docid : undefined,
-      rawChunk: typeof h.rawChunk === 'string' ? h.rawChunk : undefined,
-      cleanedChunk: typeof h.cleanedChunk === 'string' ? h.cleanedChunk : undefined,
-      line: typeof h.line === 'number' ? h.line : undefined,
-      snippetFromBody: h.snippetFromBody === true ? true : undefined,
-    });
-  }
-  return out;
-}
-
-/**
- * Load a search provider backed by one-shot subprocess invocations. Each method
- * on the returned `SearchProvider` spawns the plugin binary, sends one JSON
- * request, and reads the response. Returns `null` if no matching enabled plugin
- * is found or the plugin fails its `describe` handshake.
- *
- * @param name - Optional plugin name. If omitted, the first enabled search plugin is used.
- */
 export async function loadSearchProvider(name?: string): Promise<SearchProvider | null> {
   const record = await findEnabledPlugin('search', name);
   if (!record) return null;
 
-  // Validate the plugin can respond to describe.
   let capabilities: PluginCapabilities;
   try {
     const desc = await invokePlugin<{
@@ -306,29 +198,30 @@ export async function loadSearchProvider(name?: string): Promise<SearchProvider 
     name: record.name,
     capabilities,
 
-    async handleSearch(term, collections, opts) {
+    async handleSearch(term, wikis, opts) {
       const result = await invokePlugin(
         record.command,
         'search',
         {
           term,
-          collections: toWireCollections(collections),
-          collection: opts?.collection,
+          wikis: toWireWikis(wikis),
+          wiki: opts?.wiki,
+          prefix: opts?.prefix,
           type: opts?.type,
           limit: opts?.limit,
           expansions: opts?.expansions,
         },
         { timeoutMs: SEARCH_TIMEOUT_MS, name: record.name },
       );
-      return mapHits(result, collections);
+      return mapHits(result, wikis);
     },
 
-    async reindex(collections, opts) {
+    async reindex(wikis, opts) {
       const result = await invokePlugin<{ indexed?: number }>(
         record.command,
         'index',
         {
-          collections: toWireCollections(collections),
+          wikis: toWireWikis(wikis),
           embed: opts?.embed,
         },
         { timeoutMs: LONG_TIMEOUT_MS, name: record.name },
@@ -336,31 +229,31 @@ export async function loadSearchProvider(name?: string): Promise<SearchProvider 
       return result?.indexed ?? 0;
     },
 
-    async emitEvent(event, collection, relPath, collections) {
+    async emitEvent(event, wiki, relPath, wikis) {
       try {
-        const entry = collections.find((c) => c.name === collection);
+        const entry = wikis.find((w) => w.slug === wiki);
         await invokePlugin(
           record.command,
           'event',
           {
             event,
-            collection: entry ? { name: entry.name, path: entry.path } : { name: collection, path: '' },
+            wiki: entry ? { slug: entry.slug, path: entry.path } : { slug: wiki, path: '' },
             relPath,
-            collections: toWireCollections(collections),
+            wikis: toWireWikis(wikis),
           },
           { name: record.name },
         );
       } catch {
-        // hooks are best-effort -- never surface into a mutation
+        /* hooks are best-effort -- never surface into a mutation */
       }
     },
 
-    async health(collections): Promise<PluginHealth> {
+    async health(wikis): Promise<PluginHealth> {
       const result = await invokePlugin<{
         ready?: boolean;
         readiness?: PluginReadiness;
         diagnostics?: PluginHealth['diagnostics'];
-      }>(record.command, 'health', { collections: toWireCollections(collections) }, { name: record.name });
+      }>(record.command, 'health', { wikis: toWireWikis(wikis) }, { name: record.name });
       return {
         ready: result?.ready === true,
         readiness: result?.readiness,
@@ -372,12 +265,6 @@ export async function loadSearchProvider(name?: string): Promise<SearchProvider 
   return provider;
 }
 
-/**
- * List all available search modes, starting with native BM25. Reads cached
- * capabilities from the plugin registry rather than spawning each plugin.
- * Plugins without cached capabilities (registered before the SDK refactor) are
- * skipped -- re-register to populate them.
- */
 export async function listSearchModes(): Promise<SearchMode[]> {
   const modes: SearchMode[] = [{ plugin: NATIVE_ENGINE, type: 'basic', label: 'native · bm25' }];
   const plugins = await listEnabledPlugins('search');
@@ -389,4 +276,48 @@ export async function listSearchModes(): Promise<SearchMode[]> {
     }
   }
   return modes;
+}
+
+// helpers ---------------------------------------------------------------------
+
+const LEVEL_METHOD = {
+  trace: 'trace',
+  debug: 'debug',
+  info: 'info',
+  warn: 'warn',
+  warning: 'warn',
+  error: 'error',
+  fatal: 'fatal',
+} as const satisfies Record<string, 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'>;
+
+function toWireWikis(wikis: WikiEntry[]): WireWiki[] {
+  return wikis.map((w) => ({ slug: w.slug, path: w.path }));
+}
+
+function mapHits(result: unknown, wikis: WikiEntry[]): QueryHit[] {
+  const raw = (result as { hits?: unknown } | undefined)?.hits;
+  const hits = Array.isArray(raw) ? raw : [];
+  const out: QueryHit[] = [];
+  for (const item of hits) {
+    if (typeof item !== 'object' || item === null) continue;
+    const h = item as Partial<WireHit>;
+    if (typeof h.wiki !== 'string' || typeof h.relPath !== 'string') continue;
+    const title = typeof h.title === 'string' ? h.title : h.relPath;
+    const wiki = wikis.find((w) => w.slug === h.wiki);
+    const abs = wiki ? path.join(wiki.path, h.relPath) : h.relPath;
+    out.push({
+      wiki: h.wiki,
+      path: abs,
+      title,
+      tags: Array.isArray(h.tags) ? h.tags.filter((t): t is string => typeof t === 'string') : [],
+      snippet: typeof h.snippet === 'string' ? h.snippet : undefined,
+      score: typeof h.score === 'number' ? h.score : undefined,
+      docid: typeof h.docid === 'string' ? h.docid : undefined,
+      rawChunk: typeof h.rawChunk === 'string' ? h.rawChunk : undefined,
+      cleanedChunk: typeof h.cleanedChunk === 'string' ? h.cleanedChunk : undefined,
+      line: typeof h.line === 'number' ? h.line : undefined,
+      snippetFromBody: h.snippetFromBody === true ? true : undefined,
+    });
+  }
+  return out;
 }

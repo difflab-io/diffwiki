@@ -4,30 +4,30 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addTags,
+  ArticleNotFoundError,
   createArticle,
-  createCollection,
   doctor,
-  findCollection,
+  findWiki,
   getConfigValue,
-  initRepoWiki,
-  listCollections,
+  initWiki,
+  InvalidTargetError,
+  listWikis,
+  NoDefaultWikiError,
   parseAddTarget,
   parsePathTarget,
   query,
-  readRepoConfig,
+  readProjectConfig,
+  registerWiki,
   removeArticle,
-  removeCollection,
   removeTags,
+  removeWiki,
   setConfigValue,
   setTags,
   slugify,
   updateArticleBody,
-  CollectionExistsError,
-  CollectionNotEmptyError,
-  CollectionNotFoundError,
-  NoDefaultCollectionError,
-  ArticleNotFoundError,
-  InvalidTargetError,
+  WikiNotFoundError,
+  WikiReadOnlyError,
+  type WikiEntry,
 } from '../src/index';
 import { parseArticle } from '../src/frontmatter';
 
@@ -43,6 +43,24 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
+async function seedWiki(slug: string, opts?: { writable?: boolean; managed?: boolean }): Promise<WikiEntry> {
+  const dir = path.join(home, 'wikis', slug, 'repo');
+  await fs.mkdir(dir, { recursive: true });
+  const entry: WikiEntry = {
+    id: `path:${dir}#.`,
+    slug,
+    source: { kind: 'local' },
+    path: dir,
+    repoRoot: dir,
+    subPath: '.',
+    managed: opts?.managed ?? true,
+    writable: opts?.writable ?? true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  await registerWiki(entry);
+  return entry;
+}
+
 describe('slugify', () => {
   it('slugs headings and titles', () => {
     expect(slugify('# Hello, World!')).toBe('hello-world');
@@ -51,30 +69,25 @@ describe('slugify', () => {
 });
 
 describe('target parsing', () => {
-  it('parses add targets with optional collection', () => {
-    expect(parseAddTarget('notes:My Title')).toEqual({ collection: 'notes', title: 'My Title' });
+  it('parses add targets with optional wiki', () => {
+    expect(parseAddTarget('notes:My Title')).toEqual({ wiki: 'notes', title: 'My Title' });
     expect(parseAddTarget('My Title')).toEqual({ title: 'My Title' });
   });
   it('requires both parts for path targets', () => {
-    expect(parsePathTarget('notes:a.md')).toEqual({ collection: 'notes', file: 'a.md' });
+    expect(parsePathTarget('notes:a.md')).toEqual({ wiki: 'notes', file: 'a.md' });
     expect(() => parsePathTarget('a.md')).toThrow();
   });
   it('rejects an empty title on add targets', () => {
     expect(() => parseAddTarget('notes:')).toThrow(InvalidTargetError);
   });
-  it('rejects an empty collection on path targets', () => {
+  it('rejects an empty wiki on path targets', () => {
     expect(() => parsePathTarget(':title')).toThrow(InvalidTargetError);
   });
 });
 
-describe('collections & articles', () => {
-  it('rejects duplicate collections', async () => {
-    await createCollection('notes');
-    await expect(createCollection('notes')).rejects.toBeInstanceOf(CollectionExistsError);
-  });
-
+describe('wikis & articles', () => {
   it('creates, updates, tags, and removes an article', async () => {
-    await createCollection('notes');
+    await seedWiki('notes');
     const article = await createArticle({ target: 'notes:Hello World', tags: ['a', 'b'], body: '# Hi\n\nbody' });
     expect(article.path.endsWith('hello-world.md')).toBe(true);
 
@@ -95,8 +108,17 @@ describe('collections & articles', () => {
     await expect(removeArticle('notes:hello-world')).rejects.toBeInstanceOf(ArticleNotFoundError);
   });
 
+  it('rejects article mutations on read-only wikis with WikiReadOnlyError', async () => {
+    const ro = await seedWiki('readonly', { writable: false });
+    await fs.writeFile(path.join(ro.path, 'existing.md'), '---\ntitle: Existing\n---\n# Existing\n', 'utf8');
+    await expect(createArticle({ target: 'readonly:Blocked', tags: [] })).rejects.toBeInstanceOf(WikiReadOnlyError);
+    await expect(updateArticleBody('readonly:existing', 'nope')).rejects.toBeInstanceOf(WikiReadOnlyError);
+    await expect(addTags('readonly:existing', ['x'])).rejects.toBeInstanceOf(WikiReadOnlyError);
+    await expect(removeArticle('readonly:existing')).rejects.toBeInstanceOf(WikiReadOnlyError);
+  });
+
   it('never writes created/updated frontmatter on create, body, or tag edits', async () => {
-    await createCollection('notes');
+    await seedWiki('notes');
     const article = await createArticle({ target: 'notes:Timestamped', tags: ['a'], body: '# x' });
     const noTimestamps = async () => {
       const raw = await fs.readFile(article.path, 'utf8');
@@ -113,140 +135,114 @@ describe('collections & articles', () => {
   });
 
   it('resolves title-based lookups the same way add slugifies them', async () => {
-    await createCollection('notes');
+    await seedWiki('notes');
     const article = await createArticle({ target: 'notes:My Title', tags: [], body: '# x' });
     expect(article.path.endsWith('my-title.md')).toBe(true);
 
-    // The natural update mirrors the add target (original title, not the slug).
     await updateArticleBody('notes:My Title', '# x\n\nchanged');
     expect(parseArticle(await fs.readFile(article.path, 'utf8')).body).toContain('changed');
   });
 
-  it('uses the default collection when none is given', async () => {
-    await createCollection('notes');
-    await setConfigValue('defaultCollection', 'notes');
+  it('uses the default wiki when none is given', async () => {
+    await seedWiki('notes');
+    await setConfigValue('defaultWiki', 'notes');
     const article = await createArticle({ target: 'Just a title', tags: [] });
-    expect(article.collection).toBe('notes');
+    expect(article.wiki).toBe('notes');
   });
 
-  it('errors without a default collection', async () => {
-    await expect(createArticle({ target: 'Orphan', tags: [] })).rejects.toBeInstanceOf(NoDefaultCollectionError);
+  it('errors without a default wiki', async () => {
+    await expect(createArticle({ target: 'Orphan', tags: [] })).rejects.toBeInstanceOf(NoDefaultWikiError);
   });
 
-  it('removes an article from the default collection when no collection prefix is given', async () => {
-    // Arrange
-    await createCollection('notes');
-    await setConfigValue('defaultCollection', 'notes');
+  it('removes an article from the default wiki when no wiki prefix is given', async () => {
+    await seedWiki('notes');
+    await setConfigValue('defaultWiki', 'notes');
     const article = await createArticle({ target: 'Temporary Note', tags: ['a'] });
 
-    // Act
     const removed = await removeArticle('temporary-note');
 
-    // Assert
     expect(removed).toBe(article.path);
     await expect(removeArticle('temporary-note')).rejects.toBeInstanceOf(ArticleNotFoundError);
   });
 
-  it('rejects removing without a collection prefix when defaultCollection is unset', async () => {
-    // Arrange
-    await createCollection('notes');
+  it('rejects removing without a wiki prefix when defaultWiki is unset', async () => {
+    await seedWiki('notes');
     await createArticle({ target: 'notes:Orphan Note', tags: [] });
 
-    // Act & Assert
-    await expect(removeArticle('orphan-note')).rejects.toBeInstanceOf(NoDefaultCollectionError);
+    await expect(removeArticle('orphan-note')).rejects.toBeInstanceOf(NoDefaultWikiError);
   });
 
-  it('resolves nested collection paths and writes the leaf title to frontmatter', async () => {
-    // Arrange
-    await createCollection('react');
+  it('resolves nested wiki folder paths and writes the leaf title to frontmatter', async () => {
+    await seedWiki('personal');
 
-    // Act
-    const a = await createArticle({ target: 'react/tanstack:Query Keys', tags: ['react'], body: '# Query Keys\n' });
-    const b = await createArticle({ target: 'react:nextjs/App Router', tags: ['react'], body: '# App Router\n' });
+    const a = await createArticle({ target: 'personal/tanstack:Query Keys', tags: ['react'], body: '# Query Keys\n' });
+    const b = await createArticle({ target: 'personal:nextjs/App Router', tags: ['react'], body: '# App Router\n' });
 
-    // Assert
-    expect(a.collection).toBe('react');
+    expect(a.wiki).toBe('personal');
     expect(a.title).toBe('Query Keys');
-    expect(a.path.replace(/\\/g, '/')).toContain('/react/tanstack/query-keys.md');
+    expect(a.path.replace(/\\/g, '/')).toContain('/tanstack/query-keys.md');
     expect(parseArticle(await fs.readFile(a.path, 'utf8')).title).toBe('Query Keys');
-    expect(b.collection).toBe('react');
+    expect(b.wiki).toBe('personal');
     expect(b.title).toBe('App Router');
-    expect(b.path.replace(/\\/g, '/')).toContain('/react/nextjs/app-router.md');
+    expect(b.path.replace(/\\/g, '/')).toContain('/nextjs/app-router.md');
   });
 
-  it('updates, tags, and removes nested collection targets via coll/sub:slug', async () => {
-    // Arrange
-    await createCollection('react');
-    const created = await createArticle({ target: 'react/tanstack:Query Keys', tags: ['react'] });
+  it('updates, tags, and removes nested wiki targets via wiki/sub:slug', async () => {
+    await seedWiki('personal');
+    const created = await createArticle({ target: 'personal/tanstack:Query Keys', tags: ['react'] });
 
-    // Act
-    await updateArticleBody('react/tanstack:query-keys', '# Updated\n');
-    await addTags('react/tanstack:query-keys', ['tanstack']);
+    await updateArticleBody('personal/tanstack:query-keys', '# Updated\n');
+    await addTags('personal/tanstack:query-keys', ['tanstack']);
     const updated = parseArticle(await fs.readFile(created.path, 'utf8'));
-    const removed = await removeArticle('react/tanstack:query-keys');
+    const removed = await removeArticle('personal/tanstack:query-keys');
 
-    // Assert
     expect(updated.body).toContain('Updated');
     expect(updated.tags).toEqual(['react', 'tanstack']);
     expect(removed).toBe(created.path);
   });
 });
 
-describe('query (dummy)', () => {
-  it('matches on title and tags', async () => {
-    await createCollection('notes');
-    await createArticle({ target: 'notes:Rebasing safely', tags: ['git'], body: '# x' });
-    await createArticle({ target: 'notes:Groceries', tags: ['home'], body: '# y' });
-    expect((await query('rebasing')).map((h) => h.title)).toEqual(['Rebasing safely']);
-    expect(await query('')).toHaveLength(2);
+describe('query (native BM25 + wiki and prefix filters)', () => {
+  it('matches on title, tags, and filters by wiki and path prefix', async () => {
+    await seedWiki('personal');
+    await seedWiki('other');
+    await createArticle({ target: 'personal/svelte:Runes Guide', tags: ['svelte'], body: '# Runes\n' });
+    await createArticle({ target: 'personal/ts:Type Narrowing', tags: ['typescript'], body: '# Narrowing\n' });
+    await createArticle({ target: 'other/svelte:Svelte Note', tags: ['svelte'], body: '# Other\n' });
+
+    const byPrefix = await query('', { wiki: 'personal', prefix: 'svelte' });
+    expect(byPrefix.map((h) => h.title)).toEqual(['Runes Guide']);
+    expect(byPrefix.every((h) => h.wiki === 'personal')).toBe(true);
+
+    const all = await query('');
+    expect(all).toHaveLength(3);
   });
 
-  it('errors on an unregistered explicit collection instead of returning nothing', async () => {
-    await expect(query('anything', { collection: 'ghost' })).rejects.toBeInstanceOf(CollectionNotFoundError);
+  it('errors on an unregistered explicit wiki instead of returning nothing', async () => {
+    await expect(query('anything', { wiki: 'ghost' })).rejects.toBeInstanceOf(WikiNotFoundError);
   });
 });
 
 describe('config validation', () => {
-  it('rejects a defaultCollection that is not registered', async () => {
-    await expect(setConfigValue('defaultCollection', 'ghost')).rejects.toBeInstanceOf(CollectionNotFoundError);
+  it('rejects a defaultWiki that is not registered', async () => {
+    await expect(setConfigValue('defaultWiki', 'ghost')).rejects.toBeInstanceOf(WikiNotFoundError);
   });
-  it('accepts a defaultCollection that exists', async () => {
-    await createCollection('notes');
-    await expect(setConfigValue('defaultCollection', 'notes')).resolves.toBeUndefined();
-  });
-});
-
-describe('readRepoConfig', () => {
-  it('reads back the diffwiki.yaml that init wrote', async () => {
-    const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'repo-'));
-    try {
-      await initRepoWiki({ cwd: repo, collection: 'my-wiki', wikiPath: 'docs/wiki' });
-      const cfg = await readRepoConfig(repo);
-      expect(cfg).toEqual({ collection: 'my-wiki', path: 'docs/wiki' });
-    } finally {
-      await fs.rm(repo, { recursive: true, force: true });
-    }
-  });
-  it('returns undefined when no diffwiki.yaml is present', async () => {
-    const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'repo-'));
-    try {
-      expect(await readRepoConfig(repo)).toBeUndefined();
-    } finally {
-      await fs.rm(repo, { recursive: true, force: true });
-    }
+  it('accepts a defaultWiki that exists', async () => {
+    await seedWiki('notes');
+    await expect(setConfigValue('defaultWiki', 'notes')).resolves.toBeUndefined();
   });
 });
 
-describe('init & doctor', () => {
-  it('initializes a repo wiki, writes diffwiki.yaml, and registers it', async () => {
+describe('initWiki & doctor', () => {
+  it('initializes a local wiki, writes single-path diffwiki.yaml, and registers it', async () => {
     const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'repo-'));
     try {
-      const entry = await initRepoWiki({ cwd: repo, collection: 'my-wiki', wikiPath: 'docs/wiki' });
-      expect(entry.type).toBe('repo');
-      expect(entry.path).toBe(path.join(repo, 'docs/wiki'));
-      const yaml = await fs.readFile(path.join(repo, 'diffwiki.yaml'), 'utf8');
-      expect(yaml).toContain('collection: my-wiki');
-      expect(yaml).toContain('path: docs/wiki');
+      const entry = await initWiki({ cwd: repo, slug: 'my-wiki', wikiPath: 'docs/wiki', title: 'My Wiki' });
+      expect(entry.managed).toBe(false);
+      const realRepo = await fs.realpath(repo);
+      expect(entry.path).toBe(path.join(realRepo, 'docs/wiki'));
+      const cfg = await readProjectConfig(repo);
+      expect(cfg).toEqual({ title: 'My Wiki', path: 'docs/wiki' });
 
       const diagnostics = await doctor();
       expect(diagnostics.some((d) => d.message.includes('my-wiki'))).toBe(true);
@@ -254,79 +250,24 @@ describe('init & doctor', () => {
       await fs.rm(repo, { recursive: true, force: true });
     }
   });
-
-  it('disambiguates a name that a different path already owns', async () => {
-    const repoA = await fs.mkdtemp(path.join(os.tmpdir(), 'repoA-'));
-    const repoB = await fs.mkdtemp(path.join(os.tmpdir(), 'repoB-'));
-    try {
-      const a = await initRepoWiki({ cwd: repoA, collection: 'shared' });
-      const b = await initRepoWiki({ cwd: repoB, collection: 'shared' });
-      expect(a.name).toBe('shared');
-      expect(b.name).toBe('shared-2');
-    } finally {
-      await fs.rm(repoA, { recursive: true, force: true });
-      await fs.rm(repoB, { recursive: true, force: true });
-    }
-  });
 });
 
-describe('removeCollection', () => {
-  it('deletes a global collection directory and deregisters it', async () => {
-    const entry = await createCollection('notes');
+describe('removeWiki', () => {
+  it('unregisters without deleting files on disk by default and clears defaultWiki', async () => {
+    const entry = await seedWiki('notes');
     await createArticle({ target: 'notes:Hello', tags: [], body: '# Hi' });
-    await fs.access(entry.path);
+    await setConfigValue('defaultWiki', 'notes');
 
-    const removed = await removeCollection('notes');
-    expect(removed.name).toBe('notes');
-    await expect(fs.access(entry.path)).rejects.toBeTruthy();
-    expect(await findCollection('notes')).toBeUndefined();
-    expect(await listCollections()).toHaveLength(0);
+    const removed = await removeWiki('notes');
+
+    expect(removed.slug).toBe('notes');
+    await expect(fs.access(entry.path)).resolves.toBeUndefined();
+    expect(await findWiki('notes')).toBeUndefined();
+    expect(await listWikis()).toHaveLength(0);
+    expect(await getConfigValue('defaultWiki')).toBeUndefined();
   });
 
-  it('deregisters a repo wiki without deleting its files', async () => {
-    const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'repo-'));
-    try {
-      const entry = await initRepoWiki({ cwd: repo, collection: 'repo-wiki', wikiPath: 'wiki' });
-      await removeCollection('repo-wiki');
-      expect(await findCollection('repo-wiki')).toBeUndefined();
-      // Repo files are the user's — left intact.
-      await fs.access(entry.path);
-    } finally {
-      await fs.rm(repo, { recursive: true, force: true });
-    }
-  });
-
-  it('throws when the collection does not exist', async () => {
-    await expect(removeCollection('missing')).rejects.toBeInstanceOf(CollectionNotFoundError);
-  });
-
-  it('rejects removing a global collection with leaf articles when requireEmpty is true', async () => {
-    // Arrange
-    const entry = await createCollection('notes');
-    await createArticle({ target: 'notes:Hello', tags: [], body: '# Hi' });
-
-    // Act
-    const action = removeCollection('notes', { requireEmpty: true });
-
-    // Assert
-    await expect(action).rejects.toBeInstanceOf(CollectionNotEmptyError);
-    expect(await findCollection('notes')).toBeDefined();
-    await fs.access(entry.path);
-  });
-
-  it('removes an index-only global collection and clears matching defaultCollection when requireEmpty is true', async () => {
-    // Arrange
-    const entry = await createCollection('empty-coll');
-    await fs.writeFile(path.join(entry.path, 'index.md'), '---\ntitle: Empty\n---\n', 'utf8');
-    await setConfigValue('defaultCollection', 'empty-coll');
-
-    // Act
-    const removed = await removeCollection('empty-coll', { requireEmpty: true });
-
-    // Assert
-    expect(removed.name).toBe('empty-coll');
-    await expect(fs.access(entry.path)).rejects.toBeTruthy();
-    expect(await findCollection('empty-coll')).toBeUndefined();
-    expect(await getConfigValue('defaultCollection')).toBeUndefined();
+  it('throws when the wiki does not exist', async () => {
+    await expect(removeWiki('missing')).rejects.toBeInstanceOf(WikiNotFoundError);
   });
 });

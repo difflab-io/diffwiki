@@ -3,37 +3,53 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  buildCollections,
   buildNavTree,
   buildSearchIndex,
-  createCollection,
+  buildWikis,
   rankDocs,
+  registerWiki,
   resolvePage,
+  type WikiEntry,
 } from '../src/index';
 
 let home: string;
 let demoPath: string;
 
+async function seedWiki(slug: string): Promise<WikiEntry> {
+  const dir = path.join(home, 'wikis', slug, 'repo');
+  await fs.mkdir(dir, { recursive: true });
+  const entry: WikiEntry = {
+    id: `path:${dir}#.`,
+    slug,
+    source: { kind: 'local' },
+    path: dir,
+    repoRoot: dir,
+    subPath: '.',
+    managed: true,
+    writable: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  await registerWiki(entry);
+  return entry;
+}
+
 beforeEach(async () => {
   home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-home-')));
   process.env.DIFFWIKI_HOME = home;
-  const c = await createCollection('demo');
-  demoPath = c.path;
+  const w = await seedWiki('demo');
+  demoPath = w.path;
   await fs.writeFile(
-    path.join(c.path, 'intro.md'),
+    path.join(w.path, 'intro.md'),
     '---\ntitle: Intro\ntags:\n  - overview\n  - getting-started\n---\n# Intro\n\nHello world.\n',
   );
-  // Nested article: a/b/deep.md
-  await fs.mkdir(path.join(c.path, 'a', 'b'), { recursive: true });
+  await fs.mkdir(path.join(w.path, 'a', 'b'), { recursive: true });
   await fs.writeFile(
-    path.join(c.path, 'a', 'b', 'deep.md'),
+    path.join(w.path, 'a', 'b', 'deep.md'),
     '---\ntitle: Deep\ntags:\n  - nested\n---\n# Deep\n\nDeep content.\n',
   );
-  // Folder with no index (so resolvePage returns a listing)
-  await fs.mkdir(path.join(c.path, 'folder'), { recursive: true });
-  await fs.writeFile(path.join(c.path, 'folder', 'child.md'), '---\ntitle: Child\n---\n# Child\n');
-  // Collection index page — its frontmatter title becomes the collection display title.
-  await fs.writeFile(path.join(c.path, 'index.md'), '---\ntitle: Demo Collection\n---\n# Demo Collection\n');
+  await fs.mkdir(path.join(w.path, 'folder'), { recursive: true });
+  await fs.writeFile(path.join(w.path, 'folder', 'child.md'), '---\ntitle: Child\n---\n# Child\n');
+  await fs.writeFile(path.join(w.path, 'index.md'), '---\ntitle: Demo Wiki\n---\n# Demo Wiki\n');
 });
 
 afterEach(async () => {
@@ -42,27 +58,28 @@ afterEach(async () => {
 });
 
 describe('site builders (exporter data)', () => {
-  it('buildNavTree yields a collection with a linked article node', async () => {
+  it('buildNavTree yields a wiki with a linked article node', async () => {
     const nav = await buildNavTree();
-    const demo = nav.find((c) => c.collection.name === 'demo');
+    const demo = nav.find((w) => w.wiki.slug === 'demo');
     expect(demo).toBeDefined();
     expect(demo!.nodes.some((n) => n.path === '/demo/intro')).toBe(true);
   });
 
   it('sorts sibling articles by frontmatter `order` (overriding alphabetical)', async () => {
-    const g = await createCollection('guide');
+    const g = await seedWiki('guide');
     await fs.writeFile(path.join(g.path, 'zeta.md'), '---\ntitle: Zeta\norder: 1\n---\n# Zeta\n');
     await fs.writeFile(path.join(g.path, 'alpha.md'), '---\ntitle: Alpha\norder: 2\n---\n# Alpha\n');
     const nav = await buildNavTree();
-    const guide = nav.find((c) => c.collection.name === 'guide')!;
+    const guide = nav.find((w) => w.wiki.slug === 'guide')!;
     expect(guide.nodes.map((n) => n.path)).toEqual(['/guide/zeta', '/guide/alpha']);
   });
 
-  it('buildCollections lists the collection', async () => {
-    const cols = await buildCollections();
-    const demo = cols.find((c) => c.name === 'demo');
+  it('buildWikis lists the wiki with title and writable state', async () => {
+    const wikis = await buildWikis();
+    const demo = wikis.find((w) => w.slug === 'demo');
     expect(demo).toBeDefined();
-    expect(demo!.title).toBe('Demo Collection');
+    expect(demo!.title).toBe('Demo Wiki');
+    expect(demo!.writable).toBe(true);
   });
 
   it('resolvePage renders a flat doc with highlighted HTML + toc', async () => {
@@ -92,13 +109,12 @@ describe('site builders (exporter data)', () => {
     }
   });
 
-  it('resolvePage returns a root listing when no collection-root index exists', async () => {
+  it('resolvePage returns a root page or listing', async () => {
     const root = await resolvePage('demo', '');
-    // No index.md at root → listing of top-level nodes (intro, a, folder)
     expect(root?.kind === 'doc' || root?.kind === 'listing').toBe(true);
   });
 
-  it('resolvePage returns null for a missing collection', async () => {
+  it('resolvePage returns null for a missing wiki', async () => {
     const result = await resolvePage('ghost', 'whatever');
     expect(result).toBeNull();
   });
@@ -108,8 +124,7 @@ describe('site builders (exporter data)', () => {
     expect(result).toBeNull();
   });
 
-  it('resolvePage returns a root listing for an empty collection', async () => {
-    // Remove all files so the collection dir exists but is empty.
+  it('resolvePage returns a root listing for an empty wiki', async () => {
     await fs.rm(demoPath, { recursive: true, force: true });
     await fs.mkdir(demoPath, { recursive: true });
     const root = await resolvePage('demo', '');
@@ -121,10 +136,9 @@ describe('site builders (exporter data)', () => {
 
   it('buildSearchIndex includes the article with real tags', async () => {
     const idx = await buildSearchIndex();
-    const entry = idx.find((d) => d.collection === 'demo' && d.slug === 'intro');
+    const entry = idx.find((d) => d.wiki === 'demo' && d.slug === 'intro');
     expect(entry).toBeDefined();
     expect(entry!.title).toBe('Intro');
-    // Tags must be populated from frontmatter — not hard-coded [].
     expect(entry!.tags).toEqual(['overview', 'getting-started']);
   });
 
@@ -138,21 +152,18 @@ describe('site builders (exporter data)', () => {
   it('carries tokenized fields so static BM25 ranks the index offline', async () => {
     const idx = await buildSearchIndex();
     const intro = idx.find((d) => d.slug === 'intro');
-    // Body is tokenized into the index (intro.md body is "Hello world.").
     expect(intro!.fields.body).toContain('hello');
-    // The SAME scorer the server uses ranks the built index client-side.
     const ranked = rankDocs('hello', idx);
     expect(ranked[0]?.slug).toBe('intro');
     expect(ranked[0]?.score ?? 0).toBeGreaterThan(0);
-    // A body term unique to the nested doc ranks it first.
     expect(rankDocs('deep content', idx)[0]?.slug).toBe('a/b/deep');
   });
 
   it('omits git branch info under DIFFWIKI_STATIC', async () => {
     process.env.DIFFWIKI_STATIC = '1';
     try {
-      const cols = await buildCollections();
-      expect(cols.every((c) => c.branch === undefined)).toBe(true);
+      const wikis = await buildWikis();
+      expect(wikis.every((w) => w.branch === undefined)).toBe(true);
     } finally {
       delete process.env.DIFFWIKI_STATIC;
     }

@@ -2,17 +2,35 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCollection } from '../src/collections';
-import { buildCollections } from '../src/site';
+import { registerWiki } from '../src/registry';
+import { buildWikis } from '../src/site';
 
-// Mock only the provider loader so search() takes the plugin path with a fake
-// engine we control; everything else (registry, config, filtering) is real.
 vi.mock('../src/plugins/host', () => ({ loadSearchProvider: vi.fn() }));
-import { search } from '../src/query';
 import { loadSearchProvider } from '../src/plugins/host';
-import type { SearchProvider } from '../src/types';
+import { search } from '../src/query';
+import type { Audience, SearchProvider, WikiEntry } from '../src/types';
 
 let home: string;
+
+async function seedWiki(slug: string, audience?: Audience): Promise<WikiEntry> {
+  const dir = path.join(home, 'wikis', slug, 'repo');
+  await fs.mkdir(dir, { recursive: true });
+  const entry: WikiEntry = {
+    id: `path:${dir}#.`,
+    slug,
+    source: { kind: 'local' },
+    path: dir,
+    repoRoot: dir,
+    subPath: '.',
+    managed: true,
+    writable: true,
+    ...(audience ? { audience } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  await registerWiki(entry);
+  return entry;
+}
+
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'dw-home-'));
   process.env.DIFFWIKI_HOME = home;
@@ -23,30 +41,26 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-describe('buildCollections + system audience', () => {
-  it('hides system collections by default, shows them with showSystem', async () => {
-    await createCollection('kb');
-    await createCollection('transcripts', { audience: 'system' });
-    const hidden = await buildCollections();
-    expect(hidden.map((c) => c.name)).toContain('kb');
-    expect(hidden.map((c) => c.name)).not.toContain('transcripts');
-    const shown = await buildCollections({ showSystem: true });
-    expect(shown.map((c) => c.name)).toContain('transcripts');
+describe('buildWikis + system audience', () => {
+  it('hides system wikis by default, shows them with showSystem', async () => {
+    await seedWiki('kb');
+    await seedWiki('transcripts', 'system');
+    const hidden = await buildWikis();
+    expect(hidden.map((w) => w.slug)).toContain('kb');
+    expect(hidden.map((w) => w.slug)).not.toContain('transcripts');
+    const shown = await buildWikis({ showSystem: true });
+    expect(shown.map((w) => w.slug)).toContain('transcripts');
   });
 });
 
 describe('search + system audience', () => {
-  /** A fake engine that ignores `searchable` and returns hits from every collection. */
   function stubProvider(): void {
     const provider = {
       name: 'stub',
-      capabilities: { searchTypes: ['keyword'], collectionFilter: true, events: false },
-      // The transcripts hit gets a deliberately broken path — mirrors the real
-      // bug where mapHits can't resolve an excluded collection — to prove the
-      // drop is by collection audience, not by re-reading the file.
+      capabilities: { searchTypes: ['keyword'], wikiFilter: true, events: false },
       handleSearch: async () => [
-        { collection: 'kb', path: path.join(home, 'collections', 'kb', 'a.md'), title: 'KB', tags: [] },
-        { collection: 'transcripts', path: 'broken/relative/path.md', title: 'Worked on', tags: [] },
+        { wiki: 'kb', path: path.join(home, 'wikis', 'kb', 'repo', 'a.md'), title: 'KB', tags: [] },
+        { wiki: 'transcripts', path: 'broken/relative/path.md', title: 'Worked on', tags: [] },
       ],
       reindex: async () => 0,
       emitEvent: async () => {},
@@ -55,24 +69,24 @@ describe('search + system audience', () => {
     vi.mocked(loadSearchProvider).mockResolvedValue(provider as unknown as SearchProvider);
   }
 
-  it('drops hits from system collections that a plugin returns despite exclusion', async () => {
-    await createCollection('kb');
-    await createCollection('transcripts', { audience: 'system' });
-    await fs.writeFile(path.join(home, 'collections', 'kb', 'a.md'), '---\ntitle: A\n---\n\nbody', 'utf8');
+  it('drops hits from system wikis that a plugin returns despite exclusion', async () => {
+    const kb = await seedWiki('kb');
+    await seedWiki('transcripts', 'system');
+    await fs.writeFile(path.join(kb.path, 'a.md'), '---\ntitle: A\n---\n\nbody', 'utf8');
     stubProvider();
 
     const outcome = await search('anything', { engine: 'stub' });
-    expect(outcome.hits.map((h) => h.collection)).toContain('kb');
-    expect(outcome.hits.map((h) => h.collection)).not.toContain('transcripts');
+    expect(outcome.hits.map((h) => h.wiki)).toContain('kb');
+    expect(outcome.hits.map((h) => h.wiki)).not.toContain('transcripts');
   });
 
-  it('includes system-collection hits when showSystem is set', async () => {
-    await createCollection('kb');
-    await createCollection('transcripts', { audience: 'system' });
-    await fs.writeFile(path.join(home, 'collections', 'kb', 'a.md'), '---\ntitle: A\n---\n\nbody', 'utf8');
+  it('includes system-wiki hits when showSystem is set', async () => {
+    const kb = await seedWiki('kb');
+    await seedWiki('transcripts', 'system');
+    await fs.writeFile(path.join(kb.path, 'a.md'), '---\ntitle: A\n---\n\nbody', 'utf8');
     stubProvider();
 
     const outcome = await search('anything', { engine: 'stub', showSystem: true });
-    expect(outcome.hits.map((h) => h.collection)).toContain('transcripts');
+    expect(outcome.hits.map((h) => h.wiki)).toContain('transcripts');
   });
 });

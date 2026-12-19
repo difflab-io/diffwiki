@@ -22,7 +22,7 @@ process.stdin.on('end', () => {
           name: 'boom-plugin',
           kind: 'search',
           version: '0.0.0',
-          capabilities: { searchTypes: ['boom'], collectionFilter: true, events: false },
+          capabilities: { searchTypes: ['boom'], wikiFilter: true, events: false },
         },
       }) + '\n',
     );

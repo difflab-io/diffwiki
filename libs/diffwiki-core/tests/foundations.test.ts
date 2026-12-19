@@ -3,18 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  findWiki,
   getConfigValue,
-  setConfigValue,
+  listWikis,
   readConfig,
-  resolveHome,
-  createCollection,
-  registerCollection,
-  unregisterCollection,
-  findCollection,
-  listCollections,
   readRegistry,
+  registerWiki,
+  resolveHome,
+  setConfigValue,
+  unregisterWiki,
+  type WikiEntry,
 } from '../src/index';
-import type { CollectionEntry } from '../src/index';
 
 let home: string;
 
@@ -28,10 +27,15 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
-const entry = (name: string): CollectionEntry => ({
-  name,
-  type: 'global',
-  path: path.join(home, 'collections', name),
+const entry = (slug: string): WikiEntry => ({
+  id: `path:${path.join(home, 'wikis', slug, 'repo')}#.`,
+  slug,
+  source: { kind: 'local' },
+  path: path.join(home, 'wikis', slug, 'repo'),
+  repoRoot: path.join(home, 'wikis', slug, 'repo'),
+  subPath: '.',
+  managed: true,
+  writable: true,
   createdAt: '2026-01-01T00:00:00.000Z',
 });
 
@@ -47,10 +51,10 @@ describe('config', () => {
   });
 
   it('round-trips a value', async () => {
-    await createCollection('notes');
-    await setConfigValue('defaultCollection', 'notes');
-    expect(await getConfigValue('defaultCollection')).toBe('notes');
-    expect(await readConfig()).toEqual({ defaultCollection: 'notes' });
+    await registerWiki(entry('notes'));
+    await setConfigValue('defaultWiki', 'notes');
+    expect(await getConfigValue('defaultWiki')).toBe('notes');
+    expect(await readConfig()).toEqual({ defaultWiki: 'notes' });
   });
 
   it('returns undefined for an unset key', async () => {
@@ -60,22 +64,22 @@ describe('config', () => {
 
 describe('registry', () => {
   it('starts empty', async () => {
-    expect(await readRegistry()).toEqual({ version: 1, collections: [] });
-    expect(await listCollections()).toEqual([]);
+    expect(await readRegistry()).toEqual({ version: 2, wikis: [] });
+    expect(await listWikis()).toEqual([]);
   });
 
   it('registers, finds, replaces, and unregisters', async () => {
-    await registerCollection(entry('a'));
-    await registerCollection(entry('b'));
-    expect((await listCollections()).map((c) => c.name).sort()).toEqual(['a', 'b']);
+    await registerWiki(entry('a'));
+    await registerWiki(entry('b'));
+    expect((await listWikis()).map((w) => w.slug).sort()).toEqual(['a', 'b']);
 
     const replaced = { ...entry('a'), path: '/somewhere/else' };
-    await registerCollection(replaced);
-    expect((await findCollection('a'))?.path).toBe('/somewhere/else');
-    expect(await listCollections()).toHaveLength(2);
+    await registerWiki(replaced);
+    expect((await findWiki('a'))?.path).toBe('/somewhere/else');
+    expect(await listWikis()).toHaveLength(2);
 
-    await unregisterCollection('a');
-    expect(await findCollection('a')).toBeUndefined();
-    expect(await listCollections()).toHaveLength(1);
+    await unregisterWiki('a');
+    expect(await findWiki('a')).toBeUndefined();
+    expect(await listWikis()).toHaveLength(1);
   });
 });

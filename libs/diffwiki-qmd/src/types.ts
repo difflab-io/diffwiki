@@ -8,8 +8,8 @@
 // Data types (from bin.ts)
 // ---------------------------------------------------------------------------
 
-export interface Collection {
-  name: string;
+export interface Wiki {
+  slug: string;
   path: string;
 }
 
@@ -25,7 +25,7 @@ export interface QmdRow {
 }
 
 export interface Hit {
-  collection: string;
+  wiki: string;
   relPath: string;
   title: string;
   snippet?: string;

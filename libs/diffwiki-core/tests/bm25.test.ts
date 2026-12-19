@@ -3,14 +3,14 @@ import { rankDocs, tokenize, type SearchDoc } from '../src/bm25';
 
 function doc(slug: string, title: string, body: string, tags: string[] = []): SearchDoc {
   return {
-    collection: 'kb',
+    wiki: 'kb',
     slug,
     title,
     tags,
     fields: {
       title: tokenize(title),
       tags: tokenize(tags.join(' ')),
-      collection: tokenize('kb'),
+      wiki: tokenize('kb'),
       body: tokenize(body),
     },
   };

@@ -15,11 +15,11 @@ import type { FetchFn, SpawnFn } from '../src/daemon.js';
 const noopLog = () => {};
 
 /** Create a real temp collection dir with one md file so `newestMdMtime` > 0. */
-async function makeCollectionDir(): Promise<{ name: string; path: string }> {
-  const dir = await mkdtemp(join(tmpdir(), 'diffwiki-qmd-coll-'));
+async function makeWikiDir(): Promise<{ slug: string; path: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'diffwiki-qmd-wiki-'));
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'a.md'), '# a\n', 'utf8');
-  return { name: 'kb', path: dir };
+  return { slug: 'kb', path: dir };
 }
 
 // Mock the qmd CLI module so the cold path is observable and never real.
@@ -161,10 +161,10 @@ describe('search handler warm/cold routing', () => {
       fetchFn: warmFetch(WARM_ROWS),
       spawnFn: neverSpawn,
     });
-    const result = await handlers.search({ term: 'foo', type: 'keyword', collections: [], limit: 20 }, noopLog);
+    const result = await handlers.search({ term: 'foo', type: 'keyword', wikis: [], limit: 20 }, noopLog);
     expect(result.hits).toEqual([
       {
-        collection: 'kb',
+        wiki: 'kb',
         relPath: 'a.md',
         title: 'Warm A',
         snippet: 'warm snippet',
@@ -187,10 +187,10 @@ describe('search handler warm/cold routing', () => {
       fetchFn: failingMcpFetch,
       spawnFn: neverSpawn,
     });
-    const result = await handlers.search({ term: 'foo', type: 'keyword', collections: [], limit: 20 }, noopLog);
+    const result = await handlers.search({ term: 'foo', type: 'keyword', wikis: [], limit: 20 }, noopLog);
     expect(result.hits).toEqual([
       {
-        collection: 'kb',
+        wiki: 'kb',
         relPath: 'b.md',
         title: 'Cold B',
         snippet: 'cold snippet',
@@ -218,7 +218,7 @@ describe('search handler warm/cold routing', () => {
       fetchFn: spyFetch,
       spawnFn: neverSpawn,
     });
-    const result = await handlers.search({ term: 'foo', type: 'keyword', collections: [], limit: 20 }, noopLog);
+    const result = await handlers.search({ term: 'foo', type: 'keyword', wikis: [], limit: 20 }, noopLog);
     expect(fetchCalled).toBe(false);
     expect(result.hits[0].title).toBe('Cold B');
     const searchCalls = qmdMock.__getCalls().filter((c) => c[1] === 'search');
@@ -226,28 +226,24 @@ describe('search handler warm/cold routing', () => {
   });
 
   it('skips qmd update when the daemon is holding the index (stale content)', async () => {
-    const coll = await makeCollectionDir();
-    collDirs.push(coll.path);
-    // statMtime: md content newer (2) than every index file (1) -> stale, so
-    // ensureFresh would normally run `qmd update`. But the daemon is up, so it
-    // must NOT. Match the base .sqlite plus its WAL/SHM sidecars.
+    const wiki = await makeWikiDir();
+    collDirs.push(wiki.path);
     const statMtime = async (p: string) => (/\.sqlite(-wal|-shm)?$/.test(p) ? 1 : 2);
     const { handlers } = makePluginDefinition({
       home: '/tmp/home',
       statMtime,
-      fetchFn: warmFetch(WARM_ROWS), // /health answers ok -> daemon "up"
+      fetchFn: warmFetch(WARM_ROWS),
       spawnFn: neverSpawn,
     });
-    await handlers.search({ term: 'foo', type: 'keyword', collections: [coll], limit: 20 }, noopLog);
+    await handlers.search({ term: 'foo', type: 'keyword', wikis: [wiki], limit: 20 }, noopLog);
     const updateCalls = qmdMock.__getCalls().filter((c) => c[1] === 'update');
     expect(updateCalls).toHaveLength(0);
   });
 
   it('runs qmd update when stale and no daemon is holding the index', async () => {
-    const coll = await makeCollectionDir();
-    collDirs.push(coll.path);
+    const wiki = await makeWikiDir();
+    collDirs.push(wiki.path);
     const statMtime = async (p: string) => (/\.sqlite(-wal|-shm)?$/.test(p) ? 1 : 2);
-    // /health is down -> daemon not up; force cold (warm off) so no daemon spawn.
     process.env.DIFFWIKI_QMD_WARM = '0';
     const downFetch: FetchFn = async () => ({
       ok: false,
@@ -262,7 +258,7 @@ describe('search handler warm/cold routing', () => {
       fetchFn: downFetch,
       spawnFn: neverSpawn,
     });
-    await handlers.search({ term: 'foo', type: 'keyword', collections: [coll], limit: 20 }, noopLog);
+    await handlers.search({ term: 'foo', type: 'keyword', wikis: [wiki], limit: 20 }, noopLog);
     const updateCalls = qmdMock.__getCalls().filter((c) => c[1] === 'update');
     expect(updateCalls).toHaveLength(1);
   });
@@ -273,7 +269,7 @@ describe('search handler warm/cold routing', () => {
       fetchFn: warmFetch([]),
       spawnFn: neverSpawn,
     });
-    const result = await handlers.health({ collections: [] }, noopLog);
+    const result = await handlers.health({ wikis: [] }, noopLog);
     expect(result.diagnostics.some((d) => /warm daemon running/.test(d.message))).toBe(true);
   });
 });

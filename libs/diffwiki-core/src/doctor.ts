@@ -2,24 +2,24 @@
  * Diagnostics and health checks.
  *
  * `doctor()` inspects the diffwiki home directory, home version / pending
- * migrations, registry, collections, config, bundled templates, installed
- * skills, every registered plugin, and optional runtime diagnostics supplied by
- * the CLI (UI server state, conflicting shims).
+ * migrations, wikis registry, wiki paths & permissions, config, bundled
+ * templates, installed skills, every registered plugin, and optional runtime
+ * diagnostics supplied by the CLI (UI server state, conflicting shims).
  *
  * @module
  */
 
 import fs from 'node:fs/promises';
-import { listCollections } from './collections';
 import { readConfig } from './config';
 import { detectHomeVersionStatus, resolveTargetVersion } from './migrate';
-import { registryPath, resolveHome } from './paths';
+import { resolveHome, wikisRegistryPath } from './paths';
 import { loadSearchProvider } from './plugins/host';
 import { listPlugins } from './plugins/manager';
 import { readRegistry } from './registry';
 import { inspectTemplateDrift } from './templates';
 import { NATIVE_ENGINE } from './types';
 import type { Config, Diagnostic, PluginHealth } from './types';
+import { listWikis } from './wikis';
 
 // types -----------------------------------------------------------------------
 
@@ -62,34 +62,36 @@ export async function doctor(opts: DoctorOptions = {}): Promise<Diagnostic[]> {
   }
 
   out.push(
-    (await exists(registryPath()))
-      ? { level: 'ok', message: `registry present: ${registryPath()}` }
-      : { level: 'warn', message: `registry missing: ${registryPath()}` },
+    (await exists(wikisRegistryPath()))
+      ? { level: 'ok', message: `wikis registry present: ${wikisRegistryPath()}` }
+      : { level: 'warn', message: `wikis registry missing: ${wikisRegistryPath()}` },
   );
 
   const config = await readConfig();
   if (versionStatus.state === 'current' || versionStatus.state === 'fresh') {
     const registry = await readRegistry();
-    for (const c of registry.collections) {
+    for (const w of registry.wikis) {
+      const perm = w.writable ? 'writable' : 'read-only';
+      const src = w.source.remoteUrl ? `${w.source.kind}:${w.source.remoteUrl}` : w.source.kind;
       out.push(
-        (await exists(c.path))
-          ? { level: 'ok', message: `collection "${c.name}" → ${c.path}` }
-          : { level: 'error', message: `collection "${c.name}" points to missing path: ${c.path}` },
+        (await exists(w.path))
+          ? { level: 'ok', message: `wiki "${w.slug}" (${perm}, ${src}) -> ${w.path}` }
+          : { level: 'error', message: `wiki "${w.slug}" points to missing path: ${w.path}` },
       );
     }
 
-    if (config.defaultCollection) {
-      const found = registry.collections.some((c) => c.name === config.defaultCollection);
+    if (config.defaultWiki) {
+      const found = registry.wikis.some((w) => w.slug === config.defaultWiki);
       out.push(
         found
-          ? { level: 'ok', message: `default collection: ${config.defaultCollection}` }
+          ? { level: 'ok', message: `default wiki: ${config.defaultWiki}` }
           : {
               level: 'error',
-              message: `default collection "${config.defaultCollection}" is not registered`,
+              message: `default wiki "${config.defaultWiki}" is not registered`,
             },
       );
     } else {
-      out.push({ level: 'warn', message: 'no default collection set' });
+      out.push({ level: 'warn', message: 'no default wiki set' });
     }
 
     await appendPluginDiagnostics(out, config);
@@ -151,7 +153,6 @@ function readinessLine(name: string, health: PluginHealth): Diagnostic {
   return { level: 'ok', message: `plugin "${name}": ${r.docsIndexed} doc(s) indexed — first search is instant` };
 }
 
-/** Append per-plugin registration + readiness diagnostics and a defaultSearch check. */
 async function appendPluginDiagnostics(out: Diagnostic[], config: Config): Promise<void> {
   let plugins: Array<{
     name: string;
@@ -172,7 +173,7 @@ async function appendPluginDiagnostics(out: Diagnostic[], config: Config): Promi
     out.push({ level: 'warn', message: 'no search plugins installed — using built-in native search' });
   }
 
-  const collections = await listCollections();
+  const wikis = await listWikis();
   for (const p of plugins) {
     if (!p.enabled) {
       out.push({ level: 'warn', message: `plugin "${p.name}" registered but disabled` });
@@ -192,7 +193,7 @@ async function appendPluginDiagnostics(out: Diagnostic[], config: Config): Promi
         out.push({ level: 'error', message: `plugin "${p.name}" failed to load for a health check` });
         continue;
       }
-      const health = await provider.health(collections);
+      const health = await provider.health(wikis);
       for (const d of health.diagnostics) out.push({ level: d.level, message: `${p.name} · ${d.message}` });
       out.push(readinessLine(p.name, health));
     } catch (err) {

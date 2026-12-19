@@ -6,20 +6,11 @@ import { buildLinkGraph, invalidateLinkGraph, localGraph } from '../src/graph';
 
 let home: string;
 
-/**
- * Seed two collections whose link/tag structure exercises every graph edge case:
- *   notes/intro        route link, relative sibling, cross-collection link, + external & dead (dropped)
- *   notes/alpha        relative link back to intro; tag #howto
- *   notes/guide/setup  relative parent link; tag #howto (co-tagged with alpha, unlinked to it)
- *   notes/manual       folder index (manual/index.md) linking its ./deep subpage
- *   notes/manual/deep  leaf subpage
- *   refs/spec          a second collection, so subset filtering has something to exclude
- */
 async function seed(homeDir: string): Promise<void> {
-  const notes = path.join(homeDir, 'collections', 'notes');
+  const notes = path.join(homeDir, 'wikis', 'notes', 'repo');
   const guide = path.join(notes, 'guide');
   const manual = path.join(notes, 'manual');
-  const refs = path.join(homeDir, 'collections', 'refs');
+  const refs = path.join(homeDir, 'wikis', 'refs', 'repo');
   await fs.mkdir(guide, { recursive: true });
   await fs.mkdir(manual, { recursive: true });
   await fs.mkdir(refs, { recursive: true });
@@ -51,19 +42,39 @@ async function seed(homeDir: string): Promise<void> {
   );
   await fs.writeFile(
     path.join(refs, 'spec.md'),
-    `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-collection reference.\n`,
+    `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-wiki reference.\n`,
     'utf8',
   );
 
   const registry = {
-    version: '1',
-    collections: [
-      { name: 'notes', type: 'global', path: notes, createdAt: new Date().toISOString() },
-      { name: 'refs', type: 'global', path: refs, createdAt: new Date().toISOString() },
+    version: 2,
+    wikis: [
+      {
+        id: `path:${notes}#.`,
+        slug: 'notes',
+        source: { kind: 'local' },
+        path: notes,
+        repoRoot: notes,
+        subPath: '.',
+        managed: true,
+        writable: true,
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: `path:${refs}#.`,
+        slug: 'refs',
+        source: { kind: 'local' },
+        path: refs,
+        repoRoot: refs,
+        subPath: '.',
+        managed: true,
+        writable: true,
+        createdAt: new Date().toISOString(),
+      },
     ],
   };
-  await fs.writeFile(path.join(homeDir, 'registry.json'), JSON.stringify(registry), 'utf8');
-  await fs.writeFile(path.join(homeDir, 'config.json'), JSON.stringify({ defaultCollection: 'notes' }), 'utf8');
+  await fs.writeFile(path.join(homeDir, 'wikis.json'), JSON.stringify(registry), 'utf8');
+  await fs.writeFile(path.join(homeDir, 'config.json'), JSON.stringify({ defaultWiki: 'notes' }), 'utf8');
 }
 
 beforeAll(async () => {
@@ -79,7 +90,6 @@ afterAll(async () => {
 });
 
 describe('buildLinkGraph', () => {
-  // Cold build renders every fixture through Shiki; a generous timeout avoids the flaky 5s cap.
   it('emits one node per article, including folder index pages', { timeout: 30_000 }, async () => {
     const g = await buildLinkGraph();
     const ids = g.nodes
@@ -99,12 +109,12 @@ describe('buildLinkGraph', () => {
   it('makes a folder index page a node carrying its links to subpages', async () => {
     const g = await buildLinkGraph();
     const manual = g.nodes.find((n) => n.id === 'notes/manual');
-    expect(manual).toMatchObject({ kind: 'article', coll: 'notes', slug: 'manual', title: 'Manual' });
+    expect(manual).toMatchObject({ kind: 'article', wiki: 'notes', slug: 'manual', title: 'Manual' });
     expect(g.edges).toContainEqual({ source: 'notes/manual', target: 'notes/manual/deep', kind: 'link' });
     expect(localGraph(g, 'notes/manual').nodes.map((n) => n.id)).toContain('notes/manual/deep');
   });
 
-  it('resolves route, relative, cross-collection and parent links, dropping external and dead ones', async () => {
+  it('resolves route, relative, cross-wiki and parent links, dropping external and dead ones', async () => {
     const g = await buildLinkGraph();
     const edges = g.edges
       .filter((e) => e.kind === 'link')
@@ -125,7 +135,7 @@ describe('buildLinkGraph', () => {
     const g = await buildLinkGraph();
     expect(g.nodes.find((n) => n.id === 'tag:howto')).toMatchObject({
       kind: 'tag',
-      coll: '',
+      wiki: '',
       slug: '',
       title: '#howto',
     });
@@ -150,9 +160,9 @@ describe('localGraph', () => {
     const g = await buildLinkGraph();
     const local = localGraph(g, 'notes/alpha');
     const ids = local.nodes.map((n) => n.id).sort();
-    expect(ids).toContain('notes/intro'); // linked
-    expect(ids).toContain('tag:howto'); // own tag hub
-    expect(ids).toContain('notes/guide/setup'); // co-tagged sibling, though unlinked
+    expect(ids).toContain('notes/intro');
+    expect(ids).toContain('tag:howto');
+    expect(ids).toContain('notes/guide/setup');
     expect(local.edges).toContainEqual({ source: 'notes/guide/setup', target: 'tag:howto', kind: 'tag' });
   });
 

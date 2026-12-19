@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { DiffwikiError, ForgeUnavailableError, UnsupportedForgeError } from './errors';
+import { DiffwikiError, ForgeUnavailableError, InvalidTargetError, UnsupportedForgeError } from './errors';
+import { getLogger } from './logger';
 
 // types -----------------------------------------------------------------------
 
@@ -28,6 +29,7 @@ export interface ForgeAdapter {
   readonly repoSlug: string;
   readonly remoteUrl: string;
   ensureAvailable(): Promise<void>;
+  canPush(): Promise<boolean>;
   resolveDefaultUser(): Promise<string | undefined>;
   findOpenChangeRequest(opts: { headBranch: string; baseBranch: string }): Promise<ForgeChangeRequest | null>;
   createChangeRequest(opts: {
@@ -48,7 +50,24 @@ export interface ParsedGitHubRemote {
   remoteUrl: string;
 }
 
+export interface ParsedGitUrl {
+  host: string;
+  owner: string;
+  repo: string;
+  remoteUrl: string;
+  normalizedUrl: string;
+  subPath?: string;
+  forge?: ForgeKind;
+  isFileUrl?: boolean;
+}
+
+export interface ParseGitUrlOptions {
+  allowFileProtocol?: boolean;
+}
+
 // api -------------------------------------------------------------------------
+
+const log = getLogger('forge');
 
 export const defaultCommandRunner: CommandRunner = (cmd, args, opts) =>
   new Promise((resolve) => {
@@ -81,10 +100,14 @@ export class GitHubForge implements ForgeAdapter {
   readonly repoSlug: string;
   readonly remoteUrl: string;
   private readonly host: string;
+  private readonly owner: string;
+  private readonly repo: string;
   private readonly runner: CommandRunner;
 
   constructor(parsed: ParsedGitHubRemote, runner: CommandRunner = defaultCommandRunner) {
     this.host = parsed.host;
+    this.owner = parsed.owner;
+    this.repo = parsed.repo;
     this.repoSlug = parsed.repoSlug;
     this.remoteUrl = parsed.remoteUrl;
     this.runner = runner;
@@ -103,6 +126,23 @@ export class GitHubForge implements ForgeAdapter {
         (auth.stderr || auth.stdout).trim() || 'run `gh auth login` first',
       );
     }
+  }
+
+  async canPush(): Promise<boolean> {
+    const args = [
+      'api',
+      `repos/${this.owner}/${this.repo}`,
+      '--jq',
+      '.permissions.push',
+      ...(this.host !== 'github.com' ? ['--hostname', this.host] : []),
+    ];
+    const res = await this.runner('gh', args);
+    const trimmed = res.stdout.trim().toLowerCase();
+    const writable = res.exitCode === 0 && trimmed === 'true';
+    log.debug(
+      `github canPush ${this.repoSlug}: exit=${res.exitCode} stdout=${trimmed || '(empty)'} writable=${writable}`,
+    );
+    return writable;
   }
 
   async resolveDefaultUser(): Promise<string | undefined> {
@@ -215,7 +255,6 @@ export function parseGitHubRemote(input: string, ghHost = process.env.GH_HOST): 
     allowedHosts.add(ghHost.trim().toLowerCase());
   }
 
-  // 1. Bare "<owner>/<repo>" shorthand (no scheme, colon, or extra slashes).
   const shorthand = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(trimmed);
   if (shorthand && !trimmed.includes('..')) {
     const owner = shorthand[1];
@@ -231,7 +270,6 @@ export function parseGitHubRemote(input: string, ghHost = process.env.GH_HOST): 
     }
   }
 
-  // 2. HTTPS URL: https://<host>/<owner>/<repo>(.git)(/)
   const httpsMatch = /^https:\/\/([^/]+)\/([^/]+)\/([^/]+?)\/?$/i.exec(trimmed);
   if (httpsMatch) {
     const host = httpsMatch[1].toLowerCase();
@@ -249,7 +287,6 @@ export function parseGitHubRemote(input: string, ghHost = process.env.GH_HOST): 
     return null;
   }
 
-  // 3. SCP-like SSH URL: git@<host>:<owner>/<repo>(.git)
   const scpMatch = /^git@([^:]+):([^/]+)\/([^/]+?)\/?$/i.exec(trimmed);
   if (scpMatch) {
     const host = scpMatch[1].toLowerCase();
@@ -267,7 +304,6 @@ export function parseGitHubRemote(input: string, ghHost = process.env.GH_HOST): 
     return null;
   }
 
-  // 4. ssh://git@<host>/<owner>/<repo>(.git)(/)
   const sshMatch = /^ssh:\/\/git@([^/]+)\/([^/]+)\/([^/]+?)\/?$/i.exec(trimmed);
   if (sshMatch) {
     const host = sshMatch[1].toLowerCase();
@@ -296,6 +332,116 @@ export function resolveForge(remoteUrl: string, runner: CommandRunner = defaultC
   throw new UnsupportedForgeError(remoteUrl);
 }
 
+export function tryResolveForge(remoteUrl: string, runner: CommandRunner = defaultCommandRunner): ForgeAdapter | null {
+  const github = parseGitHubRemote(remoteUrl);
+  return github ? new GitHubForge(github, runner) : null;
+}
+
+/**
+ * Parse and validate a remote Git URL (HTTPS, SSH, `<host>/<owner>/<repo>`,
+ * `<owner>/<repo>` shorthand, or test-only `file://` URL). Rejects shell
+ * metacharacters, leading `-`, and traversal segments.
+ */
+export function parseGitUrl(input: string, opts?: ParseGitUrlOptions): ParsedGitUrl {
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.startsWith('-') || /[\s\0`$|;&<>()]/.test(trimmed)) {
+    throw new InvalidTargetError(input, 'expected a valid Git repository URL');
+  }
+
+  const allowFile = opts?.allowFileProtocol === true || process.env.DIFFWIKI_ALLOW_FILE_URLS === '1';
+
+  // Test-only file:// URLs (e.g. file:///tmp/bare-repo.git)
+  if (/^file:\/\//i.test(trimmed)) {
+    if (!allowFile) {
+      throw new InvalidTargetError(input, 'file:// Git URLs are disabled outside tests');
+    }
+    const cleaned = trimmed.replace(/\/+$/, '');
+    const base = stripDotGit(cleaned.split('/').pop() ?? 'repo');
+    if (!base || base === '.' || base === '..') {
+      throw new InvalidTargetError(input, 'invalid file:// repository URL');
+    }
+    return {
+      host: 'local',
+      owner: 'local',
+      repo: base,
+      remoteUrl: cleaned,
+      normalizedUrl: cleaned.replace(/\.git$/i, ''),
+      isFileUrl: true,
+    };
+  }
+
+  // SCP-like SSH: git@<host>:<owner>/<repo>(.git)
+  const scp = /^git@([A-Za-z0-9.-]+):([^/]+)\/([^/]+?)\/?$/i.exec(trimmed);
+  if (scp) {
+    const host = scp[1].toLowerCase();
+    const owner = scp[2];
+    const repo = stripDotGit(scp[3]);
+    assertSafeRepoParts(input, host, owner, repo);
+    return buildParsedUrl(host, owner, repo, `git@${host}:${owner}/${repo}.git`);
+  }
+
+  // ssh://git@<host>/<owner>/<repo>(.git)
+  const ssh = /^ssh:\/\/git@([A-Za-z0-9.-]+)\/([^/]+)\/([^/]+?)\/?$/i.exec(trimmed);
+  if (ssh) {
+    const host = ssh[1].toLowerCase();
+    const owner = ssh[2];
+    const repo = stripDotGit(ssh[3]);
+    assertSafeRepoParts(input, host, owner, repo);
+    return buildParsedUrl(host, owner, repo, `ssh://git@${host}/${owner}/${repo}.git`);
+  }
+
+  // https://<host>/<owner>/<repo>(.git)(/tree/<ref>/<subpath> | /<subpath>)?
+  const https = /^https:\/\/([A-Za-z0-9.-]+)\/([^/]+)\/([^/]+?)(?:\/(.*))?$/i.exec(trimmed);
+  if (https) {
+    const host = https[1].toLowerCase();
+    const owner = https[2];
+    const repo = stripDotGit(https[3]);
+    assertSafeRepoParts(input, host, owner, repo);
+    const subPath = extractOptionalSubPath(input, https[4]);
+    return buildParsedUrl(host, owner, repo, `https://${host}/${owner}/${repo}.git`, subPath);
+  }
+
+  // Host-prefixed path: <host>/<owner>/<repo>[/<subpath>] (host must contain '.')
+  const hostPath = /^([A-Za-z0-9-]+\.[A-Za-z0-9.-]+)\/([^/]+)\/([^/]+?)(?:\/(.*))?$/.exec(trimmed);
+  if (hostPath) {
+    const host = hostPath[1].toLowerCase();
+    const owner = hostPath[2];
+    const repo = stripDotGit(hostPath[3]);
+    assertSafeRepoParts(input, host, owner, repo);
+    const subPath = extractOptionalSubPath(input, hostPath[4]);
+    return buildParsedUrl(host, owner, repo, `https://${host}/${owner}/${repo}.git`, subPath);
+  }
+
+  // Bare GitHub shorthand: <owner>/<repo>
+  const shorthand = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(trimmed);
+  if (shorthand && !trimmed.includes('..') && !shorthand[1].includes('.')) {
+    const owner = shorthand[1];
+    const repo = stripDotGit(shorthand[2]);
+    assertSafeRepoParts(input, 'github.com', owner, repo);
+    return buildParsedUrl('github.com', owner, repo, `https://github.com/${owner}/${repo}.git`);
+  }
+
+  throw new InvalidTargetError(
+    input,
+    'expected https://<host>/<owner>/<repo>, git@<host>:<owner>/<repo>, or <owner>/<repo>',
+  );
+}
+
+/** Normalize a remote URL into a canonical host/owner/repo form for lookup/dedupe. */
+export function normalizeGitRemoteUrl(url: string): string {
+  const trimmed = url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\.git$/i, '');
+  const gh = parseGitHubRemote(trimmed);
+  if (gh) return `https://${gh.host}/${gh.owner}/${gh.repo}`.toLowerCase();
+  const scp = /^git@([^:]+):(.+)$/i.exec(trimmed);
+  if (scp) return `https://${scp[1]}/${scp[2]}`.toLowerCase();
+  const ssh = /^ssh:\/\/git@([^/]+)\/(.+)$/i.exec(trimmed);
+  if (ssh) return `https://${ssh[1]}/${ssh[2]}`.toLowerCase();
+  return trimmed.toLowerCase();
+}
+
 // helpers ---------------------------------------------------------------------
 
 function stripDotGit(segment: string): string {
@@ -308,4 +454,44 @@ function isSafeSegment(segment: string): boolean {
 
 function formatRepoSlug(host: string, owner: string, repo: string): string {
   return host === 'github.com' ? `${owner}/${repo}` : `${host}/${owner}/${repo}`;
+}
+
+function assertSafeRepoParts(raw: string, host: string, owner: string, repo: string): void {
+  if (!host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
+    throw new InvalidTargetError(raw, 'invalid Git host');
+  }
+  if (!isSafeSegment(owner) || !isSafeSegment(repo)) {
+    throw new InvalidTargetError(raw, 'invalid repository owner or name');
+  }
+}
+
+function extractOptionalSubPath(raw: string, tail?: string): string | undefined {
+  if (!tail) return undefined;
+  const cleaned = tail.replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return undefined;
+  let rel = cleaned;
+  // Support GitHub/GitLab web URLs like /tree/<branch>/<subpath> or /-/tree/<branch>/<subpath>
+  const treeMatch = /^(?:-\/)?tree\/[^/]+\/(.+)$/.exec(cleaned);
+  if (treeMatch) rel = treeMatch[1];
+  else if (/^(?:-\/)?tree\/[^/]+$/.test(cleaned)) return undefined;
+  const parts = rel.split('/').filter(Boolean);
+  if (parts.some((p) => p === '.' || p === '..' || p.startsWith('.'))) {
+    throw new InvalidTargetError(raw, 'invalid repository subpath');
+  }
+  return parts.length > 0 ? parts.join('/') : undefined;
+}
+
+function buildParsedUrl(host: string, owner: string, repo: string, remoteUrl: string, subPath?: string): ParsedGitUrl {
+  const ghHost = process.env.GH_HOST?.trim().toLowerCase();
+  const forge: ForgeKind | undefined =
+    host === 'github.com' || (ghHost && host === ghHost) ? 'github' : host === 'gitlab.com' ? 'gitlab' : undefined;
+  return {
+    host,
+    owner,
+    repo,
+    remoteUrl,
+    normalizedUrl: `https://${host}/${owner}/${repo}`.toLowerCase(),
+    ...(subPath ? { subPath } : {}),
+    ...(forge ? { forge } : {}),
+  };
 }
