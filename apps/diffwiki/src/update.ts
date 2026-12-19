@@ -185,6 +185,14 @@ export async function runUpdate(opts: UpdateOptions): Promise<UpdateReport> {
     return runPostInstallTasks({ ...opts, home, dryRun, mode: 'skip-install' });
   }
 
+  return executeFullUpdate({ ...opts, home, dryRun });
+}
+
+// helpers ---------------------------------------------------------------------
+
+async function executeFullUpdate(opts: UpdateOptions & { home: string; dryRun: boolean }): Promise<UpdateReport> {
+  const { home, dryRun } = opts;
+  const warnings: string[] = [];
   const method = detectInstallMethod();
   const target = opts.targetVersion || 'latest';
   const customInstallCmd = process.env.DIFFWIKI_UPDATE_INSTALL_CMD;
@@ -213,17 +221,7 @@ export async function runUpdate(opts: UpdateOptions): Promise<UpdateReport> {
   }
 
   await runExternal(installArgv[0], installArgv.slice(1));
-
-  let reshimmed = false;
-  if (!customInstallCmd && (await hasCommand('mise'))) {
-    try {
-      await runExternal('mise', ['reshim']);
-      reshimmed = true;
-    } catch {
-      warnings.push('mise reshim failed; run `mise reshim` manually if the old binary stays on PATH');
-    }
-  }
-
+  const reshimmed = await maybeReshim(Boolean(customInstallCmd), warnings);
   const nextBin = await resolveReExecBinary();
   if (!nextBin) {
     warnings.push('could not locate newly installed diffwiki binary; running post-install tasks in current process');
@@ -252,7 +250,16 @@ export async function runUpdate(opts: UpdateOptions): Promise<UpdateReport> {
   };
 }
 
-// helpers ---------------------------------------------------------------------
+async function maybeReshim(skipCustom: boolean, warnings: string[]): Promise<boolean> {
+  if (skipCustom || !(await hasCommand('mise'))) return false;
+  try {
+    await runExternal('mise', ['reshim']);
+    return true;
+  } catch {
+    warnings.push('mise reshim failed; run `mise reshim` manually if the old binary stays on PATH');
+    return false;
+  }
+}
 
 async function runPostInstallTasks(
   opts: UpdateOptions & { home: string; dryRun: boolean; mode: 'skip-install' | 'full' },

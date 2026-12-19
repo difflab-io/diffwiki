@@ -1025,61 +1025,10 @@ async function configGetAction(key: string): Promise<void> {
 
 async function doctorAction(opts: { fix?: boolean; json?: boolean }): Promise<void> {
   if (opts.fix) {
-    const versionStatus = await detectHomeVersionStatus({ targetVersion: resolveTargetVersion(version) });
-    if (versionStatus.state === 'current' || versionStatus.state === 'fresh') {
-      if (!opts.json) console.log('Repairing plugins, UI server, and bundled assets…');
-      const repairs = await repairPlugins();
-      if (!opts.json) {
-        for (const r of repairs) {
-          for (const step of r.setup.steps) {
-            console.log(
-              `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
-            );
-          }
-        }
-      }
-      const uiFix = await reconcileUiServer({ restart: true });
-      if (!opts.json && (uiFix.action === 'restarted' || uiFix.action === 'cleared-dead')) {
-        console.log(`✓ ui · ${uiFix.action}`);
-      } else if (!opts.json && uiFix.error) {
-        console.log(`✖ ui · ${uiFix.error}`);
-      }
-      await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
-      await refreshSkills(bundledSkillsDir(), { cliVersion: version });
-      if (!opts.json) console.log('');
-    } else if (!opts.json) {
-      const cmd = versionStatus.state === 'migration-required' ? 'diffwiki migrate' : 'diffwiki update';
-      console.log(`! Skipping --fix mutations while home is ${versionStatus.state}; run \`${cmd}\` first.\n`);
-    }
+    await applyDoctorFixes(Boolean(opts.json));
   }
 
-  const extraDiagnostics: Diagnostic[] = [];
-  const uiInspection = await inspectUiServer();
-  if (uiInspection.status === 'current' && uiInspection.state) {
-    extraDiagnostics.push({
-      level: 'ok',
-      message: `UI server running at ${uiInspection.state.url} (pid ${uiInspection.state.pid}, v${uiInspection.health?.version ?? uiInspection.state.version ?? version})`,
-    });
-  } else if (uiInspection.status !== 'stopped') {
-    extraDiagnostics.push({
-      level: 'warn',
-      message: `UI server ${uiInspection.status}: ${uiInspection.reasons.join('; ')} — run: diffwiki update --skip-install`,
-    });
-  }
-
-  const shims = await detectShims();
-  if (shims.conflicts.length > 1) {
-    extraDiagnostics.push({
-      level: 'warn',
-      message: `multiple diffwiki binaries detected: ${shims.conflicts.map((s) => `${s.path} (${s.version ?? 'unknown'})`).join(', ')}`,
-    });
-  } else if (shims.activePath) {
-    extraDiagnostics.push({
-      level: 'ok',
-      message: `CLI binary: ${shims.activePath} (${shims.installations[0]?.version ?? version})`,
-    });
-  }
-
+  const { uiInspection, shims, extraDiagnostics } = await collectRuntimeDiagnostics();
   const diagnostics = await doctor({
     bundledTemplatesDir: bundledTemplatesDir(),
     bundledSkillsDir: bundledSkillsDir(),
@@ -1109,6 +1058,79 @@ async function doctorAction(opts: { fix?: boolean; json?: boolean }): Promise<vo
   if (diagnostics.some((d) => d.level === 'error')) {
     process.exitCode = 1;
   }
+}
+
+async function applyDoctorFixes(quiet: boolean): Promise<void> {
+  const versionStatus = await detectHomeVersionStatus({ targetVersion: resolveTargetVersion(version) });
+  if (versionStatus.state !== 'current' && versionStatus.state !== 'fresh') {
+    if (!quiet) {
+      const cmd = versionStatus.state === 'migration-required' ? 'diffwiki migrate' : 'diffwiki update';
+      console.log(`! Skipping --fix mutations while home is ${versionStatus.state}; run \`${cmd}\` first.\n`);
+    }
+    return;
+  }
+
+  if (!quiet) console.log('Repairing plugins, UI server, and bundled assets…');
+  const repairs = await repairPlugins();
+  if (!quiet) printPluginRepairs(repairs);
+  const uiFix = await reconcileUiServer({ restart: true });
+  if (!quiet) printUiFixResult(uiFix);
+  await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
+  await refreshSkills(bundledSkillsDir(), { cliVersion: version });
+  if (!quiet) console.log('');
+}
+
+function printPluginRepairs(repairs: Awaited<ReturnType<typeof repairPlugins>>): void {
+  for (const r of repairs) {
+    for (const step of r.setup.steps) {
+      console.log(
+        `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
+      );
+    }
+  }
+}
+
+function printUiFixResult(uiFix: Awaited<ReturnType<typeof reconcileUiServer>>): void {
+  if (uiFix.action === 'restarted' || uiFix.action === 'cleared-dead') {
+    console.log(`✓ ui · ${uiFix.action}`);
+  } else if (uiFix.error) {
+    console.log(`✖ ui · ${uiFix.error}`);
+  }
+}
+
+async function collectRuntimeDiagnostics(): Promise<{
+  uiInspection: Awaited<ReturnType<typeof inspectUiServer>>;
+  shims: Awaited<ReturnType<typeof detectShims>>;
+  extraDiagnostics: Diagnostic[];
+}> {
+  const extraDiagnostics: Diagnostic[] = [];
+  const uiInspection = await inspectUiServer();
+  if (uiInspection.status === 'current' && uiInspection.state) {
+    extraDiagnostics.push({
+      level: 'ok',
+      message: `UI server running at ${uiInspection.state.url} (pid ${uiInspection.state.pid}, v${uiInspection.health?.version ?? uiInspection.state.version ?? version})`,
+    });
+  } else if (uiInspection.status !== 'stopped') {
+    extraDiagnostics.push({
+      level: 'warn',
+      message: `UI server ${uiInspection.status}: ${uiInspection.reasons.join('; ')} — run: diffwiki update --skip-install`,
+    });
+  }
+
+  const shims = await detectShims();
+  if (shims.conflicts.length > 1) {
+    extraDiagnostics.push({
+      level: 'warn',
+      message: `multiple diffwiki binaries detected: ${shims.conflicts.map((s) => `${s.path} (${s.version ?? 'unknown'})`).join(', ')}`,
+    });
+  } else if (shims.activePath) {
+    extraDiagnostics.push({
+      level: 'ok',
+      message: `CLI binary: ${shims.activePath} (${shims.installations[0]?.version ?? version})`,
+    });
+  }
+
+  return { uiInspection, shims, extraDiagnostics };
 }
 
 async function updateAction(opts: {

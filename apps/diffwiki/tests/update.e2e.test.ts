@@ -230,7 +230,7 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
         const crypto = await import('node:crypto');
         const oldGuideHash = crypto.createHash('sha256').update(oldGuide).digest('hex');
         const nextChecksums: Record<string, { sha256: string; cliVersion?: string; updatedAt: string }> = {
-          ...(cfg.assetChecksums ?? {}),
+          ...cfg.assetChecksums,
           'templates/guide-template.md': {
             sha256: oldGuideHash,
             cliVersion: '0.18.0',

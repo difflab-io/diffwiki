@@ -173,27 +173,7 @@ export async function inspectUiServer(
     };
   }
 
-  const reasons: string[] = [];
-  const normalizedExpectedHome = await normalizePath(expectedHome);
-
-  const observedVersion = health?.version ?? state.version;
-  const observedHome = health?.home ?? state.home;
-
-  if (!observedVersion) {
-    reasons.push(`running UI at ${state.url} does not report a version (expected ${expectedVersion})`);
-  } else if (observedVersion !== expectedVersion) {
-    reasons.push(`running UI version ${observedVersion} differs from CLI ${expectedVersion}`);
-  }
-
-  if (!observedHome) {
-    reasons.push(`running UI at ${state.url} does not report DIFFWIKI_HOME (expected ${normalizedExpectedHome})`);
-  } else {
-    const normalizedObservedHome = await normalizePath(observedHome);
-    if (normalizedObservedHome !== normalizedExpectedHome) {
-      reasons.push(`running UI home ${normalizedObservedHome} differs from active home ${normalizedExpectedHome}`);
-    }
-  }
-
+  const reasons = await collectUiMismatchReasons(state, health, expectedVersion, expectedHome);
   if (reasons.length === 0) {
     return { status: 'current', state, health, reasons: [] };
   }
@@ -308,6 +288,46 @@ export async function reconcileUiServer(opts: ReconcileUiOptions = {}): Promise<
     return { action: 'stopped', inspection };
   }
 
+  return restartAndVerifyUi(port, expectedVersion, expectedHome, inspection);
+}
+
+// helpers ---------------------------------------------------------------------
+
+async function collectUiMismatchReasons(
+  state: UiState,
+  health: UiHealthProbe | undefined,
+  expectedVersion: string,
+  expectedHome: string,
+): Promise<string[]> {
+  const reasons: string[] = [];
+  const normalizedExpectedHome = await normalizePath(expectedHome);
+  const observedVersion = health?.version ?? state.version;
+  const observedHome = health?.home ?? state.home;
+
+  if (!observedVersion) {
+    reasons.push(`running UI at ${state.url} does not report a version (expected ${expectedVersion})`);
+  } else if (observedVersion !== expectedVersion) {
+    reasons.push(`running UI version ${observedVersion} differs from CLI ${expectedVersion}`);
+  }
+
+  if (!observedHome) {
+    reasons.push(`running UI at ${state.url} does not report DIFFWIKI_HOME (expected ${normalizedExpectedHome})`);
+  } else {
+    const normalizedObservedHome = await normalizePath(observedHome);
+    if (normalizedObservedHome !== normalizedExpectedHome) {
+      reasons.push(`running UI home ${normalizedObservedHome} differs from active home ${normalizedExpectedHome}`);
+    }
+  }
+
+  return reasons;
+}
+
+async function restartAndVerifyUi(
+  port: number,
+  expectedVersion: string,
+  expectedHome: string,
+  inspection: UiInspection,
+): Promise<UiReconcileResult> {
   const started = await startUi(port);
   const ready = await waitForServer(started.state.url, 30000);
   if (!ready || (await childExited(started.child, 500))) {
@@ -319,29 +339,15 @@ export async function reconcileUiServer(opts: ReconcileUiOptions = {}): Promise<
     };
   }
   const health = await probeUiHealth(started.state.url, 3000);
-  if (health) {
-    const mismatches: string[] = [];
-    if (health.version && health.version !== expectedVersion) {
-      mismatches.push(`version ${health.version} !== expected ${expectedVersion}`);
-    }
-    if (health.home) {
-      const [normHealthHome, normExpectedHome] = await Promise.all([
-        normalizePath(health.home),
-        normalizePath(expectedHome),
-      ]);
-      if (normHealthHome !== normExpectedHome) {
-        mismatches.push(`home ${normHealthHome} !== expected ${normExpectedHome}`);
-      }
-    }
-    if (mismatches.length > 0) {
-      await stopUi();
-      return {
-        action: 'stopped',
-        inspection,
-        health,
-        error: `restarted UI health check mismatch on port ${port}: ${mismatches.join('; ')}`,
-      };
-    }
+  const mismatch = await findHealthMismatch(health, expectedVersion, expectedHome);
+  if (mismatch) {
+    await stopUi();
+    return {
+      action: 'stopped',
+      inspection,
+      health,
+      error: `restarted UI health check mismatch on port ${port}: ${mismatch}`,
+    };
   }
   return {
     action: 'restarted',
@@ -351,7 +357,27 @@ export async function reconcileUiServer(opts: ReconcileUiOptions = {}): Promise<
   };
 }
 
-// helpers ---------------------------------------------------------------------
+async function findHealthMismatch(
+  health: UiHealthProbe | undefined,
+  expectedVersion: string,
+  expectedHome: string,
+): Promise<string | undefined> {
+  if (!health) return undefined;
+  const mismatches: string[] = [];
+  if (health.version && health.version !== expectedVersion) {
+    mismatches.push(`version ${health.version} !== expected ${expectedVersion}`);
+  }
+  if (health.home) {
+    const [normHealthHome, normExpectedHome] = await Promise.all([
+      normalizePath(health.home),
+      normalizePath(expectedHome),
+    ]);
+    if (normHealthHome !== normExpectedHome) {
+      mismatches.push(`home ${normHealthHome} !== expected ${normExpectedHome}`);
+    }
+  }
+  return mismatches.length > 0 ? mismatches.join('; ') : undefined;
+}
 
 function probeUiEndpoint(url: string, timeoutMs = 2000): Promise<ProbeOutcome> {
   return new Promise((resolve) => {

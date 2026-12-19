@@ -65,7 +65,7 @@ export async function seedTemplates(srcDir: string, opts?: { cliVersion?: string
   const seeded: string[] = [];
   const skipped: string[] = [];
   const config = await readConfig();
-  const checksums: Record<string, AssetBaseline> = { ...(config.assetChecksums ?? {}) };
+  const checksums: Record<string, AssetBaseline> = { ...config.assetChecksums };
   let checksumsChanged = false;
 
   for (const file of files) {
@@ -115,7 +115,7 @@ export async function refreshTemplates(
   }
 
   const config = await readConfig();
-  const checksums: Record<string, AssetBaseline> = { ...(config.assetChecksums ?? {}) };
+  const checksums: Record<string, AssetBaseline> = { ...config.assetChecksums };
   let checksumsChanged = false;
 
   const seeded: string[] = [];

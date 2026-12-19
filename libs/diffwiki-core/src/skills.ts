@@ -93,7 +93,7 @@ export async function refreshSkills(
   }
 
   const config = await readConfig();
-  const checksums: Record<string, AssetBaseline> = { ...(config.assetChecksums ?? {}) };
+  const checksums: Record<string, AssetBaseline> = { ...config.assetChecksums };
   let checksumsChanged = false;
 
   const seeded: string[] = [];
