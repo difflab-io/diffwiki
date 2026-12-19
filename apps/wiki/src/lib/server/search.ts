@@ -1,8 +1,8 @@
 import {
-  search,
-  listCollections,
   listSearchModes,
+  listWikis,
   resolveDefaultSearchMode,
+  search,
   showSystemEnabled,
   type SearchMode,
 } from 'diffwiki-core';
@@ -26,7 +26,8 @@ export interface SearchModesResponse {
 
 export interface RunSearchInput {
   q: string;
-  collection?: string;
+  wiki?: string;
+  prefix?: string;
   engine?: string;
   type?: string;
 }
@@ -39,13 +40,19 @@ export async function runSearch(data: RunSearchInput): Promise<SearchResponse> {
 
   const started = Date.now();
   const showSystem = await showSystemEnabled();
-  const [outcome, collections] = await Promise.all([
-    search(q, { engine: data.engine, collection: data.collection, type: data.type, showSystem }),
-    listCollections(),
+  const [outcome, wikis] = await Promise.all([
+    search(q, {
+      engine: data.engine,
+      wiki: data.wiki,
+      prefix: data.prefix,
+      type: data.type,
+      showSystem,
+    }),
+    listWikis(),
   ]);
   const tookMs = Date.now() - started;
 
-  const results = outcome.hits.map((hit) => hitToResult(hit, collections));
+  const results = outcome.hits.map((hit) => hitToResult(hit, wikis));
   return { q: data.q, results, tookMs, engineError: outcome.error, engine: outcome.engine };
 }
 

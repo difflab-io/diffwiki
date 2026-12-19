@@ -3,19 +3,20 @@ import { rankDocs, type SearchDoc } from 'diffwiki-core/bm25';
 import type { SearchMode } from 'diffwiki-core';
 import type {
   AppHealthResponse,
-  CollectionInfo,
-  CollectionTree,
   LinkGraph,
   PageData,
   SearchResultItem,
   SiteConfig,
+  WikiInfo,
+  WikiTree,
 } from './types';
 
 // types -----------------------------------------------------------------------
 
 export interface SearchArgs {
   q: string;
-  c?: string;
+  w?: string;
+  prefix?: string;
   engine?: string;
   type?: string;
 }
@@ -33,12 +34,23 @@ export interface SearchModesResponse {
   default: { engine: string; type: string };
 }
 
+export interface WikisLoadResult {
+  wikis: WikiInfo[];
+  migrationRequired?: string;
+}
+
+export interface OpenWikiResponse {
+  wiki: WikiInfo;
+  created: boolean;
+}
+
 class DataFetchError extends Error {
   constructor(
     public readonly status: number,
     rel: string,
+    public readonly payload?: { error?: string; code?: string },
   ) {
-    super(`data fetch failed: ${rel} (${status})`);
+    super(payload?.error ?? `data fetch failed: ${rel} (${status})`);
     this.name = 'DataFetchError';
   }
 }
@@ -47,14 +59,53 @@ class DataFetchError extends Error {
 
 export const IS_STATIC = import.meta.env.VITE_DIFFWIKI_STATIC === '1';
 
-export function loadNavTree(fetchFn: typeof fetch = fetch): Promise<CollectionTree[]> {
-  return IS_STATIC ? readStaticJson<CollectionTree[]>('nav-tree.json', fetchFn) : readApiJson('/api/nav-tree', fetchFn);
+export function loadNavTree(fetchFn: typeof fetch = fetch): Promise<WikiTree[]> {
+  return IS_STATIC ? readStaticJson<WikiTree[]>('nav-tree.json', fetchFn) : readApiJson('/api/nav-tree', fetchFn);
 }
 
-export function loadCollections(fetchFn: typeof fetch = fetch): Promise<CollectionInfo[]> {
-  return IS_STATIC
-    ? readStaticJson<CollectionInfo[]>('collections.json', fetchFn)
-    : readApiJson('/api/collections', fetchFn);
+export async function loadWikis(fetchFn: typeof fetch = fetch): Promise<WikisLoadResult> {
+  if (IS_STATIC) {
+    const wikis = await readStaticJson<WikiInfo[]>('wikis.json', fetchFn);
+    return { wikis };
+  }
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const res = await fetchFn(`${prefix}/api/wikis`);
+  if (res.status === 409) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    return {
+      wikis: [],
+      migrationRequired: body.error ?? 'Legacy diffwiki layout detected — run `diffwiki migrate`.',
+    };
+  }
+  if (!res.ok) throw new DataFetchError(res.status, '/api/wikis');
+  const wikis = (await res.json()) as WikiInfo[];
+  return { wikis };
+}
+
+export async function openWikiUrl(
+  url: string,
+  subPath?: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<OpenWikiResponse> {
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const res = await fetchFn(`${prefix}/api/wikis/open`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url, ...(subPath ? { subPath } : {}) }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & Partial<OpenWikiResponse>;
+  if (!res.ok) {
+    throw new DataFetchError(res.status, '/api/wikis/open', payload);
+  }
+  return payload as OpenWikiResponse;
+}
+
+export async function refreshWikiRemote(slug: string, fetchFn: typeof fetch = fetch): Promise<WikiInfo> {
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const res = await fetchFn(`${prefix}/api/wikis/${encodeURIComponent(slug)}/refresh`, { method: 'POST' });
+  const payload = (await res.json().catch(() => ({}))) as { error?: string } & Partial<WikiInfo>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/wikis/${slug}/refresh`, payload);
+  return payload as WikiInfo;
 }
 
 export function loadGraph(fetchFn: typeof fetch = fetch): Promise<LinkGraph> {
@@ -70,17 +121,17 @@ export function loadHealth(fetchFn: typeof fetch = fetch): Promise<AppHealthResp
   return readApiJson<AppHealthResponse>('/api/health', fetchFn).catch(() => null);
 }
 
-export function loadPage(coll: string, slug: string, fetchFn: typeof fetch = fetch): Promise<PageData | null> {
+export function loadPage(wiki: string, slug: string, fetchFn: typeof fetch = fetch): Promise<PageData | null> {
   if (!IS_STATIC) {
     const cleanSlug = slug.replace(/^\/+/, '');
-    const encodedColl = encodeURIComponent(coll);
+    const encodedWiki = encodeURIComponent(wiki);
     const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
-    return readApiJson<PageData>(`/api/doc/${encodedColl}${encodedSlug}`, fetchFn).catch((err: unknown) => {
+    return readApiJson<PageData>(`/api/doc/${encodedWiki}${encodedSlug}`, fetchFn).catch((err: unknown) => {
       if (err instanceof DataFetchError && err.status === 404) return null;
       throw err;
     });
   }
-  const rel = slug ? `doc/${coll}/${slug}.json` : `doc/${coll}/index.json`;
+  const rel = slug ? `doc/${wiki}/${slug}.json` : `doc/${wiki}/index.json`;
   return readStaticJson<PageData | null>(rel, fetchFn).catch((err: unknown) => {
     if (err instanceof DataFetchError && err.status === 404) return null;
     throw err;
@@ -91,7 +142,8 @@ export async function loadSearch(args: SearchArgs, fetchFn: typeof fetch = fetch
   if (!IS_STATIC) {
     const params = new URLSearchParams();
     params.set('q', args.q);
-    if (args.c) params.set('c', args.c);
+    if (args.w) params.set('w', args.w);
+    if (args.prefix) params.set('prefix', args.prefix);
     if (args.engine) params.set('engine', args.engine);
     if (args.type) params.set('type', args.type);
     return readApiJson<SearchResponse>(`/api/search?${params.toString()}`, fetchFn);
@@ -100,8 +152,15 @@ export async function loadSearch(args: SearchArgs, fetchFn: typeof fetch = fetch
   if (!q) return { q: args.q, results: [], tookMs: 0 };
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   let docs = await loadStaticIndex(fetchFn);
-  if (args.c) docs = docs.filter((d) => d.collection === args.c);
-  const results = rankDocs(q, docs).map((d) => ({ coll: d.collection, slug: d.slug, title: d.title, score: d.score }));
+  if (args.w) docs = docs.filter((d) => d.wiki === args.w);
+  const normPrefix = args.prefix
+    ?.trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  if (normPrefix) {
+    docs = docs.filter((d) => d.slug === normPrefix || d.slug.startsWith(`${normPrefix}/`));
+  }
+  const results = rankDocs(q, docs).map((d) => ({ wiki: d.wiki, slug: d.slug, title: d.title, score: d.score }));
   const tookMs = Math.round((typeof performance !== 'undefined' ? performance.now() : 0) - t0);
   return { q: args.q, results, tookMs };
 }

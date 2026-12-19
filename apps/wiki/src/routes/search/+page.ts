@@ -1,15 +1,16 @@
-import { loadCollections, loadSearch, loadSearchModes } from '$lib/data-source';
+import { loadSearch, loadSearchModes, loadWikis } from '$lib/data-source';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ fetch, url }) => {
   const q = url.searchParams.get('q') ?? '';
-  const c = url.searchParams.get('c') ?? undefined;
+  const w = url.searchParams.get('w') ?? undefined;
+  const prefix = url.searchParams.get('prefix') ?? undefined;
   const engine = url.searchParams.get('engine') ?? undefined;
   const type = url.searchParams.get('type') ?? undefined;
-  const [search, collections, searchModes] = await Promise.all([
-    loadSearch({ q, c, engine, type }, fetch),
-    loadCollections(fetch),
+  const [search, wikisResult, searchModes] = await Promise.all([
+    loadSearch({ q, w, prefix, engine, type }, fetch),
+    loadWikis(fetch),
     loadSearchModes(fetch),
   ]);
-  return { search, collections, modes: searchModes.modes, defaultMode: searchModes.default };
+  return { search, wikis: wikisResult.wikis, modes: searchModes.modes, defaultMode: searchModes.default };
 };

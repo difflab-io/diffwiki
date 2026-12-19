@@ -1,36 +1,61 @@
-// apps/wiki/tests/e2e/home.spec.ts
+// e2e/wiki/home.spec.ts
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
+import { E2E_SCREENSHOTS_DIR } from './global-setup';
 
 test.describe('Home route (/)', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-  });
+  test.describe('given remembered writable and read-only wikis', () => {
+    test.beforeEach(async ({ page }) => {
+      await page.goto('/');
+    });
 
-  test('renders the diffwiki logo or wordmark', async ({ page }) => {
-    // Both the sidebar branding and the home hero render a "diffwiki" link to "/".
-    // Accept either — at least one must be present.
-    const logoLink = page.getByRole('link', { name: /diffwiki/i }).first();
-    await expect(logoLink).toBeVisible();
-  });
+    test('renders the diffwiki wordmark and search input', async ({ page }) => {
+      // Arrange / Act: home route loaded in beforeEach
+      // Assert
+      await expect(page.getByRole('link', { name: /diffwiki/i }).first()).toBeVisible();
+      const searchInput = page.getByRole('searchbox').or(page.getByPlaceholder(/search/i));
+      await expect(searchInput.first()).toBeVisible();
+    });
 
-  test('renders a search input in the home hero', async ({ page }) => {
-    const searchInput = page.getByRole('searchbox').or(page.getByPlaceholder(/search/i));
-    await expect(searchInput.first()).toBeVisible();
-  });
+    test('renders sidebar Search button navigating to /search', async ({ page }) => {
+      // Arrange
+      const searchButton = page.getByRole('button', { name: /^search$/i });
+      await expect(searchButton).toBeVisible();
 
-  test('the sidebar exposes a Search button (not an input)', async ({ page }) => {
-    const searchButton = page.getByRole('button', { name: /^search$/i });
-    await expect(searchButton).toBeVisible();
-    await expect(async () => {
-      await searchButton.click();
-      await expect(page).toHaveURL(/\/search/, { timeout: 1000 });
-    }).toPass();
-  });
+      // Act / Assert
+      await expect(async () => {
+        await searchButton.click();
+        await expect(page).toHaveURL(/\/search/, { timeout: 1000 });
+      }).toPass();
+    });
 
-  test('renders at least one collection pill', async ({ page }) => {
-    // Collection pills are rendered as links below the search bar.
-    // The fixture seeds a "notes" collection so we can assert its label.
-    const pill = page.getByRole('link', { name: /notes/i }).first();
-    await expect(pill).toBeVisible();
+    test('renders remembered wiki pills with writable and read-only states', async ({ page }) => {
+      // Arrange
+      const pills = page.getByTestId('wiki-pills');
+      const notesPill = pills.locator('a[data-wiki="notes"]');
+      const devlogPill = pills.locator('a[data-wiki="devlog"]');
+
+      // Act
+      await expect(notesPill).toBeVisible();
+      await expect(devlogPill).toBeVisible();
+      await page.screenshot({
+        path: path.join(E2E_SCREENSHOTS_DIR, 'home-remembered-wikis.png'),
+        fullPage: true,
+      });
+
+      // Assert
+      await expect(notesPill).toHaveAttribute('data-writable', 'true');
+      await expect(notesPill.getByTestId('readonly-indicator')).toHaveCount(0);
+      await expect(devlogPill).toHaveAttribute('data-writable', 'false');
+      await expect(devlogPill.getByTestId('readonly-indicator')).toBeVisible();
+    });
+
+    test('renders the inline Git URL open form', async ({ page }) => {
+      // Arrange / Act: home route loaded in beforeEach
+      // Assert
+      const form = page.getByTestId('open-git-url-form');
+      await expect(form).toBeVisible();
+      await expect(form.getByRole('textbox', { name: /open git repository url/i })).toBeVisible();
+    });
   });
 });

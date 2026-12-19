@@ -5,7 +5,7 @@ import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = ({ params }) =>
   withVersionGuard(async () => {
-    const page = await readPage(params.coll, params.slug ?? '');
+    const page = await readPage(params.wiki, params.slug ?? '');
     if (!page) return json({ error: 'Not found' }, { status: 404 });
     return json(page);
   });

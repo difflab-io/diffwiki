@@ -88,8 +88,8 @@
   <UiNavTree nodes={mapped.uiNodes} {expandedIds} onToggleExpand={handleToggleExpand}>
     {#snippet badge(node)}
       {@const dec = mapped.decorations.get(node.id)}
-      {#if dec?.meta?.branch}
-        <GitBadge branch={dec.meta.branch} behind={dec.meta.behind} />
+      {#if dec?.meta?.branch || dec?.meta?.writable === false}
+        <GitBadge branch={dec.meta.branch} behind={dec.meta.behind} writable={dec.meta.writable} />
       {/if}
       {#if dec?.showLock}
         <AudienceIcon audience={dec.audience} />

@@ -10,12 +10,12 @@
   } from '@cloudvoyant/helical-svelte';
   import { DiffwikiMark } from '@diffwiki/ui';
   import { stripBase, withBase } from '$lib/paths';
-  import type { CollectionTree, SiteConfig, TreeNode } from '$lib/types';
+  import type { SiteConfig, TreeNode, WikiTree } from '$lib/types';
   import NavTree from './NavTree.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import SidebarSearchButton from './SidebarSearchButton.svelte';
 
-  let { tree, site }: { tree: CollectionTree[]; site?: SiteConfig } = $props();
+  let { tree, site }: { tree: WikiTree[]; site?: SiteConfig } = $props();
 
   $effect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -33,17 +33,19 @@
   });
 
   const nodes = $derived.by<TreeNode[]>(() => {
-    const mixedTypes = tree.some((ct) => ct.collection.type !== 'repo');
-    return tree.map((ct) => {
-      const label = ct.collection.title ?? ct.collection.name;
+    return tree.map((wt) => {
+      const label = wt.wiki.title ?? wt.wiki.slug;
       return {
-        name: ct.collection.name,
-        title: mixedTypes && ct.collection.type === 'repo' ? `${label} (repo)` : label,
-        path: `/${ct.collection.name}`,
-        audience: ct.collection.audience,
-        status: ct.collection.status,
-        children: ct.nodes,
-        meta: ct.collection.branch ? { branch: ct.collection.branch, behind: ct.collection.behind } : undefined,
+        name: wt.wiki.slug,
+        title: label,
+        path: `/${wt.wiki.slug}`,
+        audience: wt.wiki.audience,
+        status: wt.wiki.status,
+        children: wt.nodes,
+        meta:
+          wt.wiki.branch || !wt.wiki.writable
+            ? { branch: wt.wiki.branch, behind: wt.wiki.behind, writable: wt.wiki.writable }
+            : undefined,
       };
     });
   });
@@ -68,7 +70,7 @@
         {#if nodes.length > 0}
           <NavTree {nodes} />
         {:else}
-          <div class="px-4 py-6 text-xs text-muted-foreground">No collections found.</div>
+          <div class="px-4 py-6 text-xs text-muted-foreground">No wikis found.</div>
         {/if}
       </SidebarGroup>
     </Scroll>

@@ -72,8 +72,7 @@ function ensureDistStatic(): Promise<void> {
  * - registry.json wired to the collection
  */
 async function seedHome(homeDir: string): Promise<string> {
-  const collectionsDir = path.join(homeDir, 'collections');
-  const notesDir = path.join(collectionsDir, 'notes');
+  const notesDir = path.join(homeDir, 'wikis', 'notes', 'repo');
   const guideDir = path.join(notesDir, 'guide');
   const emptyDir = path.join(notesDir, 'empty-folder');
 
@@ -121,12 +120,31 @@ Run \`mise run dev\` to start the UI.
   // a listing with zero entries). This tests the robustness edge.
   // (emptyDir is created above but contains no .md files)
 
+  const now = new Date().toISOString();
   const registry = {
-    version: '1',
-    collections: [{ name: 'notes', type: 'global', path: notesDir, createdAt: new Date().toISOString() }],
+    version: 2,
+    wikis: [
+      {
+        id: `local:${notesDir}:.`,
+        slug: 'notes',
+        title: 'Notes',
+        source: { kind: 'local' },
+        path: notesDir,
+        repoRoot: notesDir,
+        subPath: '.',
+        managed: true,
+        writable: true,
+        createdAt: now,
+      },
+    ],
   };
-  await fs.writeFile(path.join(homeDir, 'registry.json'), JSON.stringify(registry), 'utf8');
-  await fs.writeFile(path.join(homeDir, 'config.json'), JSON.stringify({ defaultCollection: 'notes' }), 'utf8');
+  await fs.writeFile(path.join(homeDir, 'wikis.json'), JSON.stringify(registry), 'utf8');
+  await fs.writeFile(
+    path.join(homeDir, 'schema.json'),
+    JSON.stringify({ schemaVersion: 2, updatedAt: now, history: [] }),
+    'utf8',
+  );
+  await fs.writeFile(path.join(homeDir, 'config.json'), JSON.stringify({ defaultWiki: 'notes' }), 'utf8');
 
   return notesDir;
 }
@@ -164,7 +182,7 @@ describe('static export harness — on-disk bundle', () => {
 
   it('emits search-index.json with real content and tags', async () => {
     const raw = await fs.readFile(path.join(outDir, 'search-index.json'), 'utf8');
-    const idx: { collection: string; slug: string; title: string; tags: string[] }[] = JSON.parse(raw);
+    const idx: { wiki: string; slug: string; title: string; tags: string[] }[] = JSON.parse(raw);
     expect(Array.isArray(idx)).toBe(true);
     expect(idx.length).toBeGreaterThan(0);
 
@@ -182,10 +200,10 @@ describe('static export harness — on-disk bundle', () => {
 
   it('emits _data/nav-tree.json', async () => {
     const raw = await fs.readFile(path.join(outDir, '_data', 'nav-tree.json'), 'utf8');
-    const nav: { collection: { name: string }; nodes: unknown[] }[] = JSON.parse(raw);
+    const nav: { wiki: { slug: string }; nodes: unknown[] }[] = JSON.parse(raw);
     expect(Array.isArray(nav)).toBe(true);
-    const notesColl = nav.find((c) => c.collection.name === 'notes');
-    expect(notesColl).toBeDefined();
+    const notesWiki = nav.find((w) => w.wiki.slug === 'notes');
+    expect(notesWiki).toBeDefined();
   });
 
   it('emits _data/graph.json with nodes, the intro→setup edge, and tag hubs', async () => {
@@ -375,13 +393,12 @@ beforeAll(async () => {
   subHome = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-export-sub-')));
   subOutDir = path.join(subHome, 'dist-sub');
 
-  const collectionsDir = path.join(subHome, 'collections');
-  const notesDir = path.join(collectionsDir, 'notes');
-  const refsDir = path.join(collectionsDir, 'refs');
+  const notesDir = path.join(subHome, 'wikis', 'notes', 'repo');
+  const refsDir = path.join(subHome, 'wikis', 'refs', 'repo');
   await fs.mkdir(notesDir, { recursive: true });
   await fs.mkdir(refsDir, { recursive: true });
 
-  // notes/intro links cross-collection to refs/spec (which will be excluded).
+  // notes/intro links cross-wiki to refs/spec (which will be excluded).
   await fs.writeFile(
     path.join(notesDir, 'intro.md'),
     `---\ntitle: Introduction\n---\n\n# Introduction\n\nSee the [spec](/refs/spec).\n`,
@@ -389,21 +406,49 @@ beforeAll(async () => {
   );
   await fs.writeFile(
     path.join(refsDir, 'spec.md'),
-    `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-collection reference.\n`,
+    `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-wiki reference.\n`,
     'utf8',
   );
 
+  const now = new Date().toISOString();
   const registry = {
-    version: '1',
-    collections: [
-      { name: 'notes', type: 'global', path: notesDir, createdAt: new Date().toISOString() },
-      { name: 'refs', type: 'global', path: refsDir, createdAt: new Date().toISOString() },
+    version: 2,
+    wikis: [
+      {
+        id: `local:${notesDir}:.`,
+        slug: 'notes',
+        title: 'Notes',
+        source: { kind: 'local' },
+        path: notesDir,
+        repoRoot: notesDir,
+        subPath: '.',
+        managed: true,
+        writable: true,
+        createdAt: now,
+      },
+      {
+        id: `local:${refsDir}:.`,
+        slug: 'refs',
+        title: 'Refs',
+        source: { kind: 'local' },
+        path: refsDir,
+        repoRoot: refsDir,
+        subPath: '.',
+        managed: true,
+        writable: true,
+        createdAt: now,
+      },
     ],
   };
-  await fs.writeFile(path.join(subHome, 'registry.json'), JSON.stringify(registry), 'utf8');
-  await fs.writeFile(path.join(subHome, 'config.json'), JSON.stringify({ defaultCollection: 'notes' }), 'utf8');
+  await fs.writeFile(path.join(subHome, 'wikis.json'), JSON.stringify(registry), 'utf8');
+  await fs.writeFile(
+    path.join(subHome, 'schema.json'),
+    JSON.stringify({ schemaVersion: 2, updatedAt: now, history: [] }),
+    'utf8',
+  );
+  await fs.writeFile(path.join(subHome, 'config.json'), JSON.stringify({ defaultWiki: 'notes' }), 'utf8');
 
-  await execFileAsync('node', [EXPORT_SCRIPT, '--out', subOutDir, '--base', '/', '--exclude', 'refs'], {
+  await execFileAsync('node', [EXPORT_SCRIPT, '--out', subOutDir, '--base', '/', '--all', '--exclude', 'refs'], {
     env: { ...process.env, DIFFWIKI_HOME: subHome, DIFFWIKI_STATIC: '1' },
     timeout: 120_000,
   });

@@ -2,6 +2,6 @@ import { resolvePage } from 'diffwiki-core';
 
 // api -------------------------------------------------------------------------
 
-export function readPage(coll: string, slug: string) {
-  return resolvePage(coll, slug);
+export function readPage(wiki: string, slug: string) {
+  return resolvePage(wiki, slug);
 }

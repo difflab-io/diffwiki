@@ -31,7 +31,7 @@
   function handleSelectNode(node: ForceGraphNode) {
     const target = nodeMap.get(node.id);
     if (!target || target.kind === 'tag') return;
-    const dest = target.slug ? `/${target.coll}/${target.slug}` : `/${target.coll}`;
+    const dest = target.slug ? `/${target.wiki}/${target.slug}` : `/${target.wiki}`;
     void goto(withBase(dest));
   }
 

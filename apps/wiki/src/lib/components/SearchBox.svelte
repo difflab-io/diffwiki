@@ -18,12 +18,16 @@
 
   const urlQuery = $derived(page.url.searchParams.get('q') ?? '');
   const initialQuery = page.url.searchParams.get('q') ?? '';
+  let lastUrlQuery = initialQuery;
   let value = $state(initialQuery);
   let isMac = $state(true);
   let inputEl = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
-    value = urlQuery;
+    if (urlQuery !== lastUrlQuery) {
+      lastUrlQuery = urlQuery;
+      value = urlQuery;
+    }
   });
 
   $effect(() => {
@@ -47,14 +51,18 @@
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
-    const q = value.trim();
+    const formValue = inputEl?.value ?? value;
+    const q = formValue.trim();
     if (!q) return;
+    value = q;
     const next = new URLSearchParams();
     next.set('q', q);
-    const c = page.url.searchParams.get('c');
+    const w = page.url.searchParams.get('w');
+    const prefix = page.url.searchParams.get('prefix');
     const engine = page.url.searchParams.get('engine');
     const type = page.url.searchParams.get('type');
-    if (c) next.set('c', c);
+    if (w) next.set('w', w);
+    if (prefix) next.set('prefix', prefix);
     if (engine) next.set('engine', engine);
     if (type) next.set('type', type);
     void goto(`${withBase('/search')}?${next.toString()}`);
