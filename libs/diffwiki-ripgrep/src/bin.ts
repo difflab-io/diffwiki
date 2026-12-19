@@ -90,27 +90,9 @@ export function makePluginDefinition(deps: Deps = {}): {
   const handlers = {
     async search(params: SearchParams): Promise<SearchHandlerResult> {
       const term = params.term ?? '';
-      const wikis = asWikis(params.wikis);
-      const wikiFilter = typeof params.wiki === 'string' && params.wiki.length > 0 ? params.wiki : null;
-      const pathPrefix =
-        typeof params.prefix === 'string' && params.prefix.trim().length > 0
-          ? params.prefix
-              .trim()
-              .replace(/\\/g, '/')
-              .replace(/^\/+|\/+$/g, '')
-          : null;
       const limit = params.limit && params.limit > 0 ? params.limit : 20;
-
-      let roots: string[];
-      let activeWikis: Wiki[];
-      if (wikiFilter !== null) {
-        const found = wikis.find((w) => w.slug === wikiFilter);
-        roots = found ? [found.path] : [];
-        activeWikis = found ? [found] : [];
-      } else {
-        roots = wikis.map((w) => w.path);
-        activeWikis = wikis;
-      }
+      const pathPrefix = normalizeSearchPrefix(params.prefix);
+      const { roots, activeWikis } = resolveSearchScope(asWikis(params.wikis), params.wiki);
 
       if (roots.length === 0 || term.trim().length === 0) {
         return { hits: [] };
@@ -121,48 +103,11 @@ export function makePluginDefinition(deps: Deps = {}): {
         return { hits: [] };
       }
 
-      let ranked = candidates;
-      let fuzzyRanked = false;
-      try {
-        const fzfOut = await fuzzyRank(fzfFn, candidates, term);
-        if (fzfOut.trim().length > 0) {
-          ranked = fzfOut;
-          fuzzyRanked = true;
-        }
-      } catch {
-        /* fzf unavailable — fall back to ripgrep order */
-      }
-
-      const seen = new Set<string>();
-      const hits: Hit[] = [];
-      for (const line of ranked.split('\n')) {
-        if (hits.length >= limit) break;
-        const parsed = parseRgLine(line);
-        if (!parsed) continue;
-        if (seen.has(parsed.path)) continue;
-        seen.add(parsed.path);
-
-        const matched = matchWiki(parsed.path, activeWikis);
-        if (!matched) continue;
-        if (pathPrefix && matched.relPath !== pathPrefix && !matched.relPath.startsWith(`${pathPrefix}/`)) continue;
-
-        const title = await cheapTitle(parsed.path, readFn);
-        const snippet = parsed.text.trim();
-        hits.push({
-          wiki: matched.wiki,
-          relPath: matched.relPath,
-          title,
-          snippet: snippet.length > 0 ? snippet : undefined,
-        });
-      }
-
+      const { ranked, fuzzyRanked } = await rankCandidates(fzfFn, candidates, term);
+      const hits = await collectSearchHits(ranked, activeWikis, pathPrefix, limit, readFn);
       if (fuzzyRanked && hits.length > 0) {
-        const total = hits.length;
-        hits.forEach((hit, i) => {
-          hit.score = Number(((total - i) / total).toFixed(3));
-        });
+        assignRankScores(hits);
       }
-
       return { hits };
     },
 
@@ -256,3 +201,76 @@ export function createPlugin(deps?: Deps): ReturnType<typeof definePlugin> {
 
 // Run when invoked as a binary.
 createPlugin().run();
+
+// helpers ---------------------------------------------------------------------
+
+function normalizeSearchPrefix(prefix: unknown): string | null {
+  if (typeof prefix !== 'string' || prefix.trim().length === 0) return null;
+  return prefix
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+function resolveSearchScope(wikis: Wiki[], wikiParam: unknown): { roots: string[]; activeWikis: Wiki[] } {
+  const wikiFilter = typeof wikiParam === 'string' && wikiParam.length > 0 ? wikiParam : null;
+  if (wikiFilter === null) {
+    return { roots: wikis.map((w) => w.path), activeWikis: wikis };
+  }
+  const found = wikis.find((w) => w.slug === wikiFilter);
+  return found ? { roots: [found.path], activeWikis: [found] } : { roots: [], activeWikis: [] };
+}
+
+async function rankCandidates(
+  fzfFn: NonNullable<Deps['fzfFn']>,
+  candidates: string,
+  term: string,
+): Promise<{ ranked: string; fuzzyRanked: boolean }> {
+  try {
+    const fzfOut = await fuzzyRank(fzfFn, candidates, term);
+    if (fzfOut.trim().length > 0) {
+      return { ranked: fzfOut, fuzzyRanked: true };
+    }
+  } catch {
+    /* fzf unavailable — fall back to ripgrep order */
+  }
+  return { ranked: candidates, fuzzyRanked: false };
+}
+
+async function collectSearchHits(
+  ranked: string,
+  activeWikis: Wiki[],
+  pathPrefix: string | null,
+  limit: number,
+  readFn: NonNullable<Deps['readFn']>,
+): Promise<Hit[]> {
+  const seen = new Set<string>();
+  const hits: Hit[] = [];
+  for (const line of ranked.split('\n')) {
+    if (hits.length >= limit) break;
+    const parsed = parseRgLine(line);
+    if (!parsed || seen.has(parsed.path)) continue;
+    seen.add(parsed.path);
+
+    const matched = matchWiki(parsed.path, activeWikis);
+    if (!matched) continue;
+    if (pathPrefix && matched.relPath !== pathPrefix && !matched.relPath.startsWith(`${pathPrefix}/`)) continue;
+
+    const title = await cheapTitle(parsed.path, readFn);
+    const snippet = parsed.text.trim();
+    hits.push({
+      wiki: matched.wiki,
+      relPath: matched.relPath,
+      title,
+      snippet: snippet.length > 0 ? snippet : undefined,
+    });
+  }
+  return hits;
+}
+
+function assignRankScores(hits: Hit[]): void {
+  const total = hits.length;
+  hits.forEach((hit, i) => {
+    hit.score = Number(((total - i) / total).toFixed(3));
+  });
+}

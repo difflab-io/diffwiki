@@ -40,52 +40,9 @@ export interface ExportOptions {
  */
 export async function runExport(opts: ExportOptions): Promise<void> {
   const out = path.resolve(opts.out);
-  const filter = splitCsv(opts.filter);
-  const exclude = splitCsv(opts.exclude);
-  const explicitWikis = splitCsv(opts.wiki);
-
-  let selectedWikis: string[] | undefined;
-
-  if (!opts.project) {
-    const allWikis = await listWikis();
-    const allSlugs = allWikis.map((w) => w.slug);
-
-    if (explicitWikis.length > 0) {
-      for (const slug of explicitWikis) {
-        if (!allSlugs.includes(slug)) throw new WikiNotFoundError(slug);
-      }
-      selectedWikis = explicitWikis;
-    } else if (opts.all || filter.length > 0 || exclude.length > 0) {
-      if (filter.length > 0 || exclude.length > 0) {
-        const { errors } = resolveWikiSelection(allSlugs, { filter, exclude });
-        if (errors.length > 0) throw new InvalidExportSelectionError(errors);
-      }
-    } else {
-      const cwdWiki = await resolveCwdWiki(process.cwd());
-      const defaultSlug = cwdWiki?.slug ?? (await readConfig()).defaultWiki;
-      if (!defaultSlug) {
-        throw new NoDefaultWikiError();
-      }
-      if (!allSlugs.includes(defaultSlug)) {
-        throw new WikiNotFoundError(defaultSlug);
-      }
-      selectedWikis = [defaultSlug];
-    }
-  }
-
+  const selectedWikis = opts.project ? undefined : await resolveExportWikis(opts);
   const { cmd, args, source, spec } = resolveAppLaunch({ localBin: 'export.mjs' });
-  const appArgs = [...args, 'export', '--out', out, '--base', opts.base];
-  if (selectedWikis && selectedWikis.length > 0) {
-    appArgs.push('--wiki', selectedWikis.join(','));
-  } else if (opts.all) {
-    appArgs.push('--all');
-  }
-  if (opts.filter) appArgs.push('--filter', opts.filter);
-  if (opts.exclude) appArgs.push('--exclude', opts.exclude);
-  if (opts.project) {
-    appArgs.push('--project');
-    if (typeof opts.project === 'string') appArgs.push(opts.project);
-  }
+  const appArgs = buildExportAppArgs(args, out, opts, selectedWikis);
 
   if (source === 'override') console.log(`Exporting via ${spec}`);
   await new Promise<void>((resolve, reject) => {
@@ -97,6 +54,57 @@ export async function runExport(opts: ExportOptions): Promise<void> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function resolveExportWikis(opts: ExportOptions): Promise<string[] | undefined> {
+  const filter = splitCsv(opts.filter);
+  const exclude = splitCsv(opts.exclude);
+  const explicitWikis = splitCsv(opts.wiki);
+  const allSlugs = (await listWikis()).map((w) => w.slug);
+
+  if (explicitWikis.length > 0) {
+    assertKnownSlugs(explicitWikis, allSlugs);
+    return explicitWikis;
+  }
+
+  if (opts.all || filter.length > 0 || exclude.length > 0) {
+    validateSelectionGlobs(allSlugs, filter, exclude);
+    return undefined;
+  }
+
+  const cwdWiki = await resolveCwdWiki(process.cwd());
+  const defaultSlug = cwdWiki?.slug ?? (await readConfig()).defaultWiki;
+  if (!defaultSlug) throw new NoDefaultWikiError();
+  if (!allSlugs.includes(defaultSlug)) throw new WikiNotFoundError(defaultSlug);
+  return [defaultSlug];
+}
+
+function assertKnownSlugs(requested: string[], known: string[]): void {
+  for (const slug of requested) {
+    if (!known.includes(slug)) throw new WikiNotFoundError(slug);
+  }
+}
+
+function validateSelectionGlobs(allSlugs: string[], filter: string[], exclude: string[]): void {
+  if (filter.length === 0 && exclude.length === 0) return;
+  const { errors } = resolveWikiSelection(allSlugs, { filter, exclude });
+  if (errors.length > 0) throw new InvalidExportSelectionError(errors);
+}
+
+function buildExportAppArgs(baseArgs: string[], out: string, opts: ExportOptions, selectedWikis?: string[]): string[] {
+  const appArgs = [...baseArgs, 'export', '--out', out, '--base', opts.base];
+  if (selectedWikis && selectedWikis.length > 0) {
+    appArgs.push('--wiki', selectedWikis.join(','));
+  } else if (opts.all) {
+    appArgs.push('--all');
+  }
+  if (opts.filter) appArgs.push('--filter', opts.filter);
+  if (opts.exclude) appArgs.push('--exclude', opts.exclude);
+  if (opts.project) {
+    appArgs.push('--project');
+    if (typeof opts.project === 'string') appArgs.push(opts.project);
+  }
+  return appArgs;
+}
 
 function splitCsv(v?: string): string[] {
   return (v ?? '')

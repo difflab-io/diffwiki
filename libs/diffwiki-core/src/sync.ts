@@ -17,6 +17,7 @@ import {
   type CommandOutput,
   type CommandRunner,
   type ForgeAdapter,
+  type ForgeChangeRequest,
   type ForgeKind,
 } from './forge';
 import { parseArticle } from './frontmatter';
@@ -384,51 +385,17 @@ export async function pushWiki(slug: string, opts?: PushOptions): Promise<PushRe
   await forge.ensureAvailable();
 
   const prefer = opts?.prefer ?? 'remote';
-  const includeDrafts = opts?.includeDrafts ?? false;
   const branch = await resolveActiveUserBranch(repoRoot, runner);
   const username = branch.replace(/^user\//, '');
   const baseBranch = (await resolveBaseBranch(repoRoot, entry.source.defaultBranch, runner)) ?? 'main';
   const originBaseRef = `refs/remotes/origin/${baseBranch}`;
 
   if (await isRebaseInProgress(repoRoot)) {
-    const conflicts = await listUnmergedFiles(repoRoot, runner);
-    throw new SyncConflictError(conflicts);
+    throw new SyncConflictError(await listUnmergedFiles(repoRoot, runner));
   }
 
-  await ensureOnBranch(repoRoot, branch, runner);
-  await ensureGitIdentity(repoRoot, username, runner);
-  await ensureSyncGitignore(repoRoot, runner);
-  await runGitChecked(repoRoot, ['fetch', '--prune', 'origin'], runner);
-  if (!(await refExists(repoRoot, originBaseRef, runner))) {
-    await seedEmptyRemoteBranch(repoRoot, baseBranch, runner);
-  }
-  await syncLocalBaseRef(repoRoot, baseBranch, runner);
-
-  const diskDrafts = await collectDraftsUnder(repoRoot, entry.path);
-  await runGitChecked(repoRoot, ['add', '-A'], runner);
-
-  let excludedDrafts: string[] = [];
-  if (!includeDrafts) {
-    const committedDrafts = await findCommittedDraftPathsSinceBase(repoRoot, originBaseRef, entry.subPath, runner);
-    const allDrafts = Array.from(new Set([...diskDrafts, ...committedDrafts])).sort();
-    excludedDrafts = diskDrafts;
-    for (const relPath of allDrafts) {
-      const inBase = (await runGit(repoRoot, ['cat-file', '-e', `${originBaseRef}:${relPath}`], runner)).exitCode === 0;
-      if (inBase) {
-        await runGitChecked(repoRoot, ['reset', '-q', originBaseRef, '--', relPath], runner);
-      } else {
-        await runGit(repoRoot, ['rm', '--cached', '-f', '--ignore-unmatch', '--', relPath], runner);
-      }
-    }
-  }
-
-  const hasStaged = (await runGit(repoRoot, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
-  let committed = false;
-  if (hasStaged) {
-    const commitMsg = opts?.message ?? `chore(wiki): sync ${entry.slug} updates`;
-    await runGitChecked(repoRoot, ['commit', '-m', commitMsg], runner);
-    committed = true;
-  }
+  await preparePushRepo(repoRoot, branch, username, baseBranch, originBaseRef, runner);
+  const { committed, excludedDrafts } = await stageAndCommitPushChanges(entry, originBaseRef, opts, runner);
 
   const isAncestor =
     (await runGit(repoRoot, ['merge-base', '--is-ancestor', originBaseRef, 'HEAD'], runner)).exitCode === 0;
@@ -437,67 +404,24 @@ export async function pushWiki(slug: string, opts?: PushOptions): Promise<PushRe
   }
 
   const aheadCount = await countAheadCommits(repoRoot, originBaseRef, 'HEAD', runner);
-  const remoteBranchRef = `refs/remotes/origin/${branch}`;
-  const remoteBranchSha = (await refExists(repoRoot, remoteBranchRef, runner))
-    ? await revParse(repoRoot, remoteBranchRef, runner)
-    : undefined;
-  const headSha = await revParse(repoRoot, 'HEAD', runner);
+  let pushed = await pushBranchIfAhead(repoRoot, branch, aheadCount, runner);
 
-  let pushed = false;
-  if (aheadCount > 0 && remoteBranchSha !== headSha) {
-    await pushUserBranch(repoRoot, branch, runner);
-    pushed = true;
-  }
-
-  let openPr = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch });
-  let prCreated = false;
-  if (openPr) {
-    if (opts?.title !== undefined || opts?.body !== undefined) {
-      await forge.updateChangeRequest({
-        number: openPr.number,
-        title: opts.title,
-        body: opts.body,
-      });
-    }
-  } else if (aheadCount > 0) {
-    if (!pushed) {
-      await pushUserBranch(repoRoot, branch, runner);
-      pushed = true;
-    }
-    openPr = await forge.createChangeRequest({
-      headBranch: branch,
-      baseBranch,
-      title: opts?.title ?? `sync(${username}): update ${entry.slug}`,
-      body: opts?.body ?? `Automated diffwiki sync for \`${entry.slug}\` from branch \`${branch}\`.`,
-    });
-    prCreated = true;
-  }
-
-  let merged = false;
-  if (opts?.merge && openPr) {
-    if (!openPr.conflictFree) {
-      await runGitChecked(repoRoot, ['fetch', '--prune', 'origin'], runner);
-      await rebaseWithAutostash(repoRoot, originBaseRef, prefer, runner);
-      await pushUserBranch(repoRoot, branch, runner);
-      pushed = true;
-      const refreshed = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch });
-      if (!refreshed || !refreshed.conflictFree) {
-        throw new SyncConflictError(
-          [],
-          `pull request still reports conflicts after rebasing onto origin/${baseBranch}`,
-        );
-      }
-      openPr = refreshed;
-    }
-
-    await forge.squashMergeChangeRequest({ number: openPr.number });
-    await pushAutostashIfNeeded(repoRoot, runner);
-    await runGitChecked(repoRoot, ['fetch', '--prune', 'origin'], runner);
-    await syncLocalBaseRef(repoRoot, baseBranch, runner);
-    await runGitChecked(repoRoot, ['reset', '--hard', originBaseRef], runner);
-    await popAutostash(repoRoot, runner, prefer);
-    merged = true;
-  }
+  const prOutcome = await syncPushChangeRequest({
+    forge,
+    entry,
+    repoRoot,
+    branch,
+    baseBranch,
+    originBaseRef,
+    username,
+    aheadCount,
+    pushed,
+    prefer,
+    opts,
+    runner,
+  });
+  pushed = prOutcome.pushed;
+  const { openPr, prCreated, merged } = prOutcome;
 
   log.debug(
     `pushed wiki "${entry.slug}" on ${branch} (committed=${committed}, pushed=${pushed}, prCreated=${prCreated}, merged=${merged})`,
@@ -1230,4 +1154,174 @@ async function countAheadCommits(
 ): Promise<number> {
   const out = await runGitChecked(repoRoot, ['rev-list', '--count', `${baseRef}..${headRef}`], runner);
   return Number.parseInt(out.stdout.trim(), 10) || 0;
+}
+
+async function preparePushRepo(
+  repoRoot: string,
+  branch: string,
+  username: string,
+  baseBranch: string,
+  originBaseRef: string,
+  runner: CommandRunner,
+): Promise<void> {
+  await ensureOnBranch(repoRoot, branch, runner);
+  await ensureGitIdentity(repoRoot, username, runner);
+  await ensureSyncGitignore(repoRoot, runner);
+  await runGitChecked(repoRoot, ['fetch', '--prune', 'origin'], runner);
+  if (!(await refExists(repoRoot, originBaseRef, runner))) {
+    await seedEmptyRemoteBranch(repoRoot, baseBranch, runner);
+  }
+  await syncLocalBaseRef(repoRoot, baseBranch, runner);
+}
+
+async function stageAndCommitPushChanges(
+  entry: WikiEntry,
+  originBaseRef: string,
+  opts: PushOptions | undefined,
+  runner: CommandRunner,
+): Promise<{ committed: boolean; excludedDrafts: string[] }> {
+  const repoRoot = entry.repoRoot;
+  const includeDrafts = opts?.includeDrafts ?? false;
+  const diskDrafts = await collectDraftsUnder(repoRoot, entry.path);
+  await runGitChecked(repoRoot, ['add', '-A'], runner);
+
+  const excludedDrafts = includeDrafts ? [] : await unstageDrafts(entry, originBaseRef, diskDrafts, runner);
+  const hasStaged = (await runGit(repoRoot, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
+  if (!hasStaged) return { committed: false, excludedDrafts };
+
+  const commitMsg = opts?.message ?? `chore(wiki): sync ${entry.slug} updates`;
+  await runGitChecked(repoRoot, ['commit', '-m', commitMsg], runner);
+  return { committed: true, excludedDrafts };
+}
+
+async function unstageDrafts(
+  entry: WikiEntry,
+  originBaseRef: string,
+  diskDrafts: string[],
+  runner: CommandRunner,
+): Promise<string[]> {
+  const repoRoot = entry.repoRoot;
+  const committedDrafts = await findCommittedDraftPathsSinceBase(repoRoot, originBaseRef, entry.subPath, runner);
+  const allDrafts = Array.from(new Set([...diskDrafts, ...committedDrafts])).sort();
+  for (const relPath of allDrafts) {
+    const inBase = (await runGit(repoRoot, ['cat-file', '-e', `${originBaseRef}:${relPath}`], runner)).exitCode === 0;
+    if (inBase) {
+      await runGitChecked(repoRoot, ['reset', '-q', originBaseRef, '--', relPath], runner);
+    } else {
+      await runGit(repoRoot, ['rm', '--cached', '-f', '--ignore-unmatch', '--', relPath], runner);
+    }
+  }
+  return diskDrafts;
+}
+
+async function pushBranchIfAhead(
+  repoRoot: string,
+  branch: string,
+  aheadCount: number,
+  runner: CommandRunner,
+): Promise<boolean> {
+  if (aheadCount <= 0) return false;
+  const remoteBranchRef = `refs/remotes/origin/${branch}`;
+  const remoteBranchSha = (await refExists(repoRoot, remoteBranchRef, runner))
+    ? await revParse(repoRoot, remoteBranchRef, runner)
+    : undefined;
+  const headSha = await revParse(repoRoot, 'HEAD', runner);
+  if (remoteBranchSha === headSha) return false;
+  await pushUserBranch(repoRoot, branch, runner);
+  return true;
+}
+
+async function syncPushChangeRequest(args: {
+  forge: ForgeAdapter;
+  entry: WikiEntry;
+  repoRoot: string;
+  branch: string;
+  baseBranch: string;
+  originBaseRef: string;
+  username: string;
+  aheadCount: number;
+  pushed: boolean;
+  prefer: RebasePreference;
+  opts?: PushOptions;
+  runner: CommandRunner;
+}): Promise<{ openPr: ForgeChangeRequest | null; prCreated: boolean; pushed: boolean; merged: boolean }> {
+  const { forge, entry, repoRoot, branch, baseBranch, originBaseRef, username, aheadCount, prefer, opts, runner } =
+    args;
+  let { pushed } = args;
+  let openPr = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch });
+  let prCreated = false;
+
+  if (openPr) {
+    if (opts?.title !== undefined || opts?.body !== undefined) {
+      await forge.updateChangeRequest({ number: openPr.number, title: opts.title, body: opts.body });
+    }
+  } else if (aheadCount > 0) {
+    if (!pushed) {
+      await pushUserBranch(repoRoot, branch, runner);
+      pushed = true;
+    }
+    openPr = await forge.createChangeRequest({
+      headBranch: branch,
+      baseBranch,
+      title: opts?.title ?? `sync(${username}): update ${entry.slug}`,
+      body: opts?.body ?? `Automated diffwiki sync for \`${entry.slug}\` from branch \`${branch}\`.`,
+    });
+    prCreated = true;
+  }
+
+  if (!opts?.merge || !openPr) {
+    return { openPr, prCreated, pushed, merged: false };
+  }
+
+  const mergeRes = await mergeOpenChangeRequest({
+    forge,
+    openPr,
+    repoRoot,
+    branch,
+    baseBranch,
+    originBaseRef,
+    prefer,
+    runner,
+  });
+  return {
+    openPr: mergeRes.openPr,
+    prCreated,
+    pushed: pushed || mergeRes.pushed,
+    merged: true,
+  };
+}
+
+async function mergeOpenChangeRequest(args: {
+  forge: ForgeAdapter;
+  openPr: ForgeChangeRequest;
+  repoRoot: string;
+  branch: string;
+  baseBranch: string;
+  originBaseRef: string;
+  prefer: RebasePreference;
+  runner: CommandRunner;
+}): Promise<{ openPr: ForgeChangeRequest; pushed: boolean }> {
+  const { forge, repoRoot, branch, baseBranch, originBaseRef, prefer, runner } = args;
+  let { openPr } = args;
+  let pushed = false;
+
+  if (!openPr.conflictFree) {
+    await runGitChecked(repoRoot, ['fetch', '--prune', 'origin'], runner);
+    await rebaseWithAutostash(repoRoot, originBaseRef, prefer, runner);
+    await pushUserBranch(repoRoot, branch, runner);
+    pushed = true;
+    const refreshed = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch });
+    if (!refreshed || !refreshed.conflictFree) {
+      throw new SyncConflictError([], `pull request still reports conflicts after rebasing onto origin/${baseBranch}`);
+    }
+    openPr = refreshed;
+  }
+
+  await forge.squashMergeChangeRequest({ number: openPr.number });
+  await pushAutostashIfNeeded(repoRoot, runner);
+  await runGitChecked(repoRoot, ['fetch', '--prune', 'origin'], runner);
+  await syncLocalBaseRef(repoRoot, baseBranch, runner);
+  await runGitChecked(repoRoot, ['reset', '--hard', originBaseRef], runner);
+  await popAutostash(repoRoot, runner, prefer);
+  return { openPr, pushed };
 }

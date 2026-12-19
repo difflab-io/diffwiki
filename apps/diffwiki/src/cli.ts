@@ -753,220 +753,158 @@ async function pullAction(opts: PullCliOpts): Promise<void> {
   if (opts.continue && opts.abort) {
     throw new DiffwikiError('pass either --continue or --abort, not both');
   }
+  const pullOpts = {
+    prefer: opts.prefer,
+    autostash: opts.autostash,
+    continueRebase: opts.continue,
+    abortRebase: opts.abort,
+  };
   try {
     if (opts.wiki) {
-      const result = await pullWiki(opts.wiki, {
-        prefer: opts.prefer,
-        autostash: opts.autostash,
-        continueRebase: opts.continue,
-        abortRebase: opts.abort,
-      });
-      if (opts.json) {
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-      if (opts.abort) {
-        console.log(`Aborted rebase on ${result.wiki} (${result.branch}).`);
-      } else if (result.readOnly) {
-        console.log(`Pulled read-only wiki "${result.wiki}" (${result.updated ? 'updated' : 'up to date'}).`);
-      } else if (result.rebased) {
-        console.log(`Pulled ${result.baseRef} and rebased "${result.wiki}" (${result.branch}).`);
-      } else {
-        console.log(`"${result.wiki}" (${result.branch}) is up to date with ${result.baseRef}.`);
-      }
+      const result = await pullWiki(opts.wiki, pullOpts);
+      printSinglePullResult(result, Boolean(opts.abort), Boolean(opts.json));
       return;
     }
-
-    const batch = await pullAllWikis({
-      prefer: opts.prefer,
-      autostash: opts.autostash,
-      continueRebase: opts.continue,
-      abortRebase: opts.abort,
-    });
-    if (opts.json) {
-      console.log(JSON.stringify(batch, null, 2));
-    } else {
-      for (const r of batch.pulled) {
-        console.log(`✓ pulled "${r.wiki}" (${r.branch}${r.readOnly ? ', read-only' : ''})`);
-      }
-      for (const s of batch.skipped) {
-        console.log(`- skipped "${s.wiki}" (${s.reason})`);
-      }
-      for (const e of batch.errors) {
-        console.error(`✖ "${e.wiki}": ${e.error}`);
-      }
-    }
-    if (batch.errors.length > 0) process.exitCode = 1;
+    const batch = await pullAllWikis(pullOpts);
+    printBatchSyncResult({ pulled: batch.pulled, skipped: batch.skipped, errors: batch.errors }, batch, opts.json);
   } catch (error) {
-    if (error instanceof SyncConflictError && opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            rebased: false,
-            conflicts: error.conflicts,
-            error: error.name,
-            recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
-          },
-          null,
-          2,
-        ),
-      );
-    }
+    emitSyncConflictIfJson(error, opts.json, { rebased: false });
     throw error;
   }
 }
 
 async function pushAction(opts: PushCliOpts): Promise<void> {
+  const pushOpts = {
+    includeDrafts: opts.includeDrafts,
+    merge: opts.merge,
+    prefer: opts.prefer,
+    message: opts.message,
+    title: opts.title,
+    body: opts.body,
+  };
   try {
     if (opts.wiki) {
-      const result = await pushWiki(opts.wiki, {
-        includeDrafts: opts.includeDrafts,
-        merge: opts.merge,
-        prefer: opts.prefer,
-        message: opts.message,
-        title: opts.title,
-        body: opts.body,
-      });
-      if (opts.json) {
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-      if (result.prUrl) {
-        const action = result.prCreated ? 'Created PR' : 'Joined open PR';
-        console.log(`${action} #${result.prNumber} for "${result.wiki}": ${result.prUrl}`);
-        if (result.merged) {
-          console.log(`Merged PR #${result.prNumber} into main and synced ${result.branch}.`);
-        }
-      } else {
-        console.log(`Nothing new to push for "${result.wiki}" on ${result.branch}.`);
-      }
-      if (result.excludedDrafts.length > 0) printExcludedDrafts(result.excludedDrafts);
+      const result = await pushWiki(opts.wiki, pushOpts);
+      printSinglePushResult(result, Boolean(opts.json));
       return;
     }
-
-    const batch = await pushAllWikis({
-      includeDrafts: opts.includeDrafts,
-      merge: opts.merge,
-      prefer: opts.prefer,
-      message: opts.message,
-      title: opts.title,
-      body: opts.body,
-    });
-    if (opts.json) {
-      console.log(JSON.stringify(batch, null, 2));
-    } else {
-      for (const r of batch.pushed) {
-        console.log(`✓ pushed "${r.wiki}" (${r.branch}${r.prUrl ? ` -> ${r.prUrl}` : ''})`);
-      }
-      for (const s of batch.skipped) {
-        console.log(`- skipped "${s.wiki}" (${s.reason})`);
-      }
-      for (const e of batch.errors) {
-        console.error(`✖ "${e.wiki}": ${e.error}`);
-      }
-    }
-    if (batch.errors.length > 0) process.exitCode = 1;
+    const batch = await pushAllWikis(pushOpts);
+    printBatchSyncResult({ pushed: batch.pushed, skipped: batch.skipped, errors: batch.errors }, batch, opts.json);
   } catch (error) {
-    if (error instanceof SyncConflictError && opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            pushed: false,
-            merged: false,
-            conflicts: error.conflicts,
-            error: error.name,
-            recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
-          },
-          null,
-          2,
-        ),
-      );
-    }
+    emitSyncConflictIfJson(error, opts.json, { pushed: false, merged: false });
     throw error;
   }
 }
 
 async function syncAction(opts: SyncCliOpts): Promise<void> {
+  const syncOpts = {
+    prefer: opts.prefer,
+    autostash: opts.autostash,
+    includeDrafts: opts.includeDrafts,
+    merge: opts.merge,
+    message: opts.message,
+    title: opts.title,
+    body: opts.body,
+  };
   try {
     if (opts.wiki) {
-      const result = await syncWiki(opts.wiki, {
-        prefer: opts.prefer,
-        autostash: opts.autostash,
-        includeDrafts: opts.includeDrafts,
-        merge: opts.merge,
-        message: opts.message,
-        title: opts.title,
-        body: opts.body,
-      });
-      if (opts.json) {
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-      if (result.pull.rebased || result.pull.updated) {
-        console.log(`Pulled "${result.wiki}" (${result.pull.branch}).`);
-      }
-      if (result.skippedPushReason) {
-        console.log(`Skipped push for "${result.wiki}" (${result.skippedPushReason}).`);
-      } else if (result.push?.prUrl) {
-        const action = result.push.prCreated ? 'Created PR' : 'Joined open PR';
-        console.log(`${action} #${result.push.prNumber}: ${result.push.prUrl}`);
-        if (result.push.merged) {
-          console.log(`Merged PR #${result.push.prNumber} into main.`);
-        }
-      } else if (result.push) {
-        console.log(`"${result.wiki}" (${result.push.branch}) is in sync with origin.`);
-      }
-      if (result.push && result.push.excludedDrafts.length > 0) {
-        printExcludedDrafts(result.push.excludedDrafts);
-      }
+      const result = await syncWiki(opts.wiki, syncOpts);
+      printSingleSyncResult(result, Boolean(opts.json));
       return;
     }
-
-    const batch = await syncAllWikis({
-      prefer: opts.prefer,
-      autostash: opts.autostash,
-      includeDrafts: opts.includeDrafts,
-      merge: opts.merge,
-      message: opts.message,
-      title: opts.title,
-      body: opts.body,
-    });
-    if (opts.json) {
-      console.log(JSON.stringify(batch, null, 2));
-    } else {
-      for (const r of batch.pulled) {
-        console.log(`✓ pulled "${r.wiki}" (${r.branch}${r.readOnly ? ', read-only' : ''})`);
-      }
-      for (const r of batch.pushed) {
-        console.log(`✓ pushed "${r.wiki}" (${r.branch}${r.prUrl ? ` -> ${r.prUrl}` : ''})`);
-      }
-      for (const s of batch.skipped) {
-        console.log(`- skipped "${s.wiki}" (${s.reason})`);
-      }
-      for (const e of batch.errors) {
-        console.error(`✖ "${e.wiki}": ${e.error}`);
-      }
-    }
-    if (batch.errors.length > 0) process.exitCode = 1;
+    const batch = await syncAllWikis(syncOpts);
+    printBatchSyncResult(batch, batch, opts.json);
   } catch (error) {
-    if (error instanceof SyncConflictError && opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            rebased: false,
-            pushed: false,
-            merged: false,
-            conflicts: error.conflicts,
-            error: error.name,
-            recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
-          },
-          null,
-          2,
-        ),
-      );
-    }
+    emitSyncConflictIfJson(error, opts.json, { rebased: false, pushed: false, merged: false });
     throw error;
   }
+}
+
+function printSinglePullResult(result: Awaited<ReturnType<typeof pullWiki>>, aborted: boolean, asJson: boolean): void {
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (aborted) {
+    console.log(`Aborted rebase on ${result.wiki} (${result.branch}).`);
+  } else if (result.readOnly) {
+    console.log(`Pulled read-only wiki "${result.wiki}" (${result.updated ? 'updated' : 'up to date'}).`);
+  } else if (result.rebased) {
+    console.log(`Pulled ${result.baseRef} and rebased "${result.wiki}" (${result.branch}).`);
+  } else {
+    console.log(`"${result.wiki}" (${result.branch}) is up to date with ${result.baseRef}.`);
+  }
+}
+
+function printSinglePushResult(result: Awaited<ReturnType<typeof pushWiki>>, asJson: boolean): void {
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.prUrl) {
+    const action = result.prCreated ? 'Created PR' : 'Joined open PR';
+    console.log(`${action} #${result.prNumber} for "${result.wiki}": ${result.prUrl}`);
+    if (result.merged) console.log(`Merged PR #${result.prNumber} into main and synced ${result.branch}.`);
+  } else {
+    console.log(`Nothing new to push for "${result.wiki}" on ${result.branch}.`);
+  }
+  if (result.excludedDrafts.length > 0) printExcludedDrafts(result.excludedDrafts);
+}
+
+function printSingleSyncResult(result: Awaited<ReturnType<typeof syncWiki>>, asJson: boolean): void {
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.pull.rebased || result.pull.updated) {
+    console.log(`Pulled "${result.wiki}" (${result.pull.branch}).`);
+  }
+  if (result.skippedPushReason) {
+    console.log(`Skipped push for "${result.wiki}" (${result.skippedPushReason}).`);
+    return;
+  }
+  if (result.push) printSinglePushResult(result.push, false);
+}
+
+function printBatchSyncResult(
+  summary: {
+    pulled?: Array<{ wiki: string; branch: string; readOnly: boolean }>;
+    pushed?: Array<{ wiki: string; branch: string; prUrl?: string }>;
+    skipped: Array<{ wiki: string; reason: string }>;
+    errors: Array<{ wiki: string; error: string }>;
+  },
+  rawPayload: unknown,
+  asJson?: boolean,
+): void {
+  if (asJson) {
+    console.log(JSON.stringify(rawPayload, null, 2));
+  } else {
+    for (const r of summary.pulled ?? []) {
+      console.log(`✓ pulled "${r.wiki}" (${r.branch}${r.readOnly ? ', read-only' : ''})`);
+    }
+    for (const r of summary.pushed ?? []) {
+      console.log(`✓ pushed "${r.wiki}" (${r.branch}${r.prUrl ? ` -> ${r.prUrl}` : ''})`);
+    }
+    for (const s of summary.skipped) console.log(`- skipped "${s.wiki}" (${s.reason})`);
+    for (const e of summary.errors) console.error(`✖ "${e.wiki}": ${e.error}`);
+  }
+  if (summary.errors.length > 0) process.exitCode = 1;
+}
+
+function emitSyncConflictIfJson(error: unknown, asJson: boolean | undefined, flags: Record<string, boolean>): void {
+  if (!(error instanceof SyncConflictError) || !asJson) return;
+  console.log(
+    JSON.stringify(
+      {
+        ...flags,
+        conflicts: error.conflicts,
+        error: error.name,
+        recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 function printExcludedDrafts(drafts: string[]): void {
