@@ -120,7 +120,7 @@ describe('resolveAppLaunch (pinned app spec)', () => {
 });
 
 describe.skipIf(!built)('first-command home init (packaged bin, npx parity)', () => {
-  it('diffwiki add on a fresh machine initializes ~/.diffwiki (wikis.json, schema.json, config, dirs)', async () => {
+  it('diffwiki add on a fresh machine initializes ~/.diffwiki (wikis.json, config, dirs)', async () => {
     const home = await freshHome();
     const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'dw-npx-add-'));
     createdParents.push(repo);
@@ -137,7 +137,6 @@ describe.skipIf(!built)('first-command home init (packaged bin, npx parity)', ()
     expect(res.out).toContain('Added wiki');
 
     expect(existsSync(path.join(home, 'wikis.json')), 'wikis.json seeded').toBe(true);
-    expect(existsSync(path.join(home, 'schema.json')), 'schema.json seeded').toBe(true);
     expect(existsSync(path.join(home, 'config.json')), 'config.json seeded').toBe(true);
     expect(existsSync(path.join(home, 'wikis')), 'wikis/ created').toBe(true);
     expect(existsSync(path.join(home, 'plugins')), 'plugins/ created').toBe(true);

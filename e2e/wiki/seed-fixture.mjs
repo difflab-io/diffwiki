@@ -147,7 +147,7 @@ exit 0
 }
 
 /**
- * Seed the fixture DIFFWIKI_HOME with a v2 registry (`wikis.json`, `schema.json`)
+ * Seed the fixture DIFFWIKI_HOME with a v2 registry (`wikis.json`) and versioned `config.json`
  * and two wikis:
  * - `notes`: local writable wiki with nested guide/, svelte/, draft, private, archive/
  * - `devlog`: remote read-only wiki sharing the term "diffwiki"
@@ -363,11 +363,10 @@ The diffwiki devlog tracks each release of the knowledge base.
 
   fs.writeFileSync(path.join(home, 'wikis.json'), JSON.stringify(registry, null, 2), 'utf8');
   fs.writeFileSync(
-    path.join(home, 'schema.json'),
-    JSON.stringify({ schemaVersion: 2, updatedAt: now, history: [] }, null, 2),
+    path.join(home, 'config.json'),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.23.0' }, null, 2),
     'utf8',
   );
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ defaultWiki: 'notes' }, null, 2), 'utf8');
 
   return home;
 }

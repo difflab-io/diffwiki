@@ -111,9 +111,8 @@ export const firstClassWikisMigration: Migration = {
  * `runMigrations()` / `diffwiki migrate` / `diffwiki update`).
  */
 export async function migrateLegacyHome(opts?: MigrateOptions): Promise<MigrationResult> {
-  const { assertTargetFree, copyFileVerified, copyTreeVerified, runMigrations, verifyCopies } = await import(
-    '../migrate'
-  );
+  const { assertTargetFree, copyFileVerified, copyTreeVerified, runMigrations, verifyCopies } =
+    await import('../migrate');
   const home = path.resolve(opts?.home ?? resolveHome());
   const dryRun = opts?.dryRun === true;
 
@@ -910,7 +909,8 @@ async function migrateConfigFile(
 
   const next: Config = {};
   if (typeof raw.version === 'string') next.version = raw.version;
-  if (Array.isArray(raw.appliedMigrations)) next.appliedMigrations = raw.appliedMigrations as Config['appliedMigrations'];
+  if (Array.isArray(raw.appliedMigrations))
+    next.appliedMigrations = raw.appliedMigrations as Config['appliedMigrations'];
   if (raw.assetChecksums && typeof raw.assetChecksums === 'object') {
     next.assetChecksums = raw.assetChecksums as Config['assetChecksums'];
   }

@@ -304,14 +304,14 @@ describe('given a home at version 0.22.0', () => {
     expect((await readConfig(home)).version).toBe('0.22.0');
   });
 
-  it('when upgrading across a patch release with zero matching scripts (0.22.0 -> 0.22.1), then ensureHome advances config.json version without error', async () => {
+  it('when upgrading across a patch release with zero matching scripts (0.23.0 -> 0.23.1), then ensureHome advances config.json version without error', async () => {
     // Arrange
-    await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.22.0' }, null, 2), 'utf8');
+    await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.23.0' }, null, 2), 'utf8');
 
     // Act
-    await ensureHome({ cliVersion: '0.22.1' });
+    await ensureHome({ cliVersion: '0.23.1' });
 
     // Assert
-    expect((await readConfig(home)).version).toBe('0.22.1');
+    expect((await readConfig(home)).version).toBe('0.23.1');
   });
 });

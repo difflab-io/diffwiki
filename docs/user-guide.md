@@ -47,7 +47,7 @@ diffwiki migrate             # copy legacy collections -> wikis/personal/repo/<t
 
 - Consolidates legacy global collections into `~/.diffwiki/wikis/personal/repo/<topic>/`, preserving Git history, branches, `origin`, drafts, private files, transcripts, and uncommitted edits.
 - Preserves existing repo/external wikis pointing at their original directories.
-- Verifies copied file count and SHA-256 digests before atomically writing `wikis.json` and `schema.json`.
+- Verifies copied file count and SHA-256 digests before atomically writing `wikis.json` and recording the target SemVer `version` + `appliedMigrations` in `config.json`.
 - Leaves legacy `collections/`, `registry.json`, and `meta/` intact on disk so nothing is ever lost.
 
 ## Command Reference

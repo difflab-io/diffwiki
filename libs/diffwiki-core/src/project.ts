@@ -5,7 +5,7 @@ import { parse as parseYaml, parseDocument } from 'yaml';
 import { WikiSourceNotFoundError } from './errors';
 import { gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from './git';
 import { slugify } from './slugify';
-import { CURRENT_SCHEMA_VERSION } from './types';
+import { resolveTargetVersion } from './migrate';
 import type { HomeCard, ProjectConfig, ProjectContext, SiteConfig, SiteCopyright, SiteHome, WikiEntry } from './types';
 
 // api -------------------------------------------------------------------------
@@ -148,12 +148,7 @@ export async function seedProjectHome(dir: string): Promise<{ home: string; wiki
   );
   await fs.writeFile(
     path.join(home, 'config.json'),
-    `${JSON.stringify({ defaultWiki: wiki.slug }, null, 2)}\n`,
-    'utf8',
-  );
-  await fs.writeFile(
-    path.join(home, 'schema.json'),
-    `${JSON.stringify({ schemaVersion: CURRENT_SCHEMA_VERSION, updatedAt: new Date().toISOString(), history: [] }, null, 2)}\n`,
+    `${JSON.stringify({ defaultWiki: wiki.slug, version: resolveTargetVersion() }, null, 2)}\n`,
     'utf8',
   );
   return { home, wiki };

@@ -623,11 +623,7 @@ export function createProgram(): Command {
     .option('--target <dir>', 'optional target path override forwarded to migration scripts')
     .option('--dry-run', 'preview pending migration scripts without modifying disk')
     .option('--json', 'output migration report as JSON')
-    .action(
-      withErrors((opts: { target?: string; dryRun?: boolean; json?: boolean }) => migrateAction(opts), {
-        guardHome: false,
-      }),
-    );
+    .action(withErrors((opts: MigrateCliOpts) => migrateAction(opts), { guardHome: false }));
 
   // ── doctor ────────────────────────────────────────────────────────────────
   program
@@ -1308,7 +1304,7 @@ async function updateAction(opts: {
   }
 }
 
-async function migrateAction(opts: { target?: string; dryRun?: boolean; json?: boolean }): Promise<void> {
+async function migrateAction(opts: MigrateCliOpts): Promise<void> {
   const result = await runMigrations({
     dryRun: opts.dryRun,
     targetVersion: resolveTargetVersion(version),

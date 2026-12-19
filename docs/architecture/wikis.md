@@ -32,8 +32,7 @@ flowchart LR
 ```text
 ~/.diffwiki/
 ├── wikis.json                    # schema version 2 registry
-├── schema.json                   # migration version + SHA-256 history
-├── config.json                   # defaultWiki, defaultSearch, editor, showSystem, syncUser
+├── config.json                   # version, appliedMigrations, assetChecksums, defaultWiki, defaultSearch, editor, showSystem, syncUser
 └── wikis/
     └── <slug>/
         ├── repo/                 # managed clone (when managed: true)
@@ -57,6 +56,6 @@ flowchart LR
 
 - `libs/diffwiki-core/src/wikis.ts` — discovery, registration, refresh, URL opening, and safe removal.
 - `libs/diffwiki-core/src/forge.ts` — `ForgeAdapter` and `GitHubForge.canPush()`.
-- `libs/diffwiki-core/src/migrate.ts` — copy-only `v1 -> v2` migration with SHA-256 verification.
+- `libs/diffwiki-core/src/migrate.ts` & `libs/diffwiki-core/src/migrations/first-class-wikis.ts` — one-way migration runner and copy-only `v1 -> v2` migration with SHA-256 verification.
 - [`docs/architecture/static-site-generation.md`](static-site-generation.md) — default-wiki static export.
 - [`docs/architecture.md`](../architecture.md) — monorepo and SvelteKit overview.

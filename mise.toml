@@ -261,9 +261,14 @@ node -e '
   const home = process.argv[1];
   const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
   const cfg = readJson(path.join(home, "config.json"));
+  const wikis = readJson(path.join(home, "wikis.json"));
   const reg = readJson(path.join(home, "registry.json"));
   console.log(`Config version: ${cfg?.version ?? "(unset)"}`);
-  console.log(`Collections: ${Array.isArray(reg?.collections) ? reg.collections.length : 0}`);
+  if (Array.isArray(wikis?.wikis)) {
+    console.log(`Wikis: ${wikis.wikis.length}`);
+  } else {
+    console.log(`Legacy collections: ${Array.isArray(reg?.collections) ? reg.collections.length : 0}`);
+  }
   console.log(`UI state: ${fs.existsSync(path.join(home, "ui.json")) ? "present" : "absent"}`);
 ' "$home"
 echo "Files: $files"

@@ -1,15 +1,7 @@
 import { base } from '$app/paths';
 import { rankDocs, type SearchDoc } from 'diffwiki-core/bm25';
 import type { SearchMode } from 'diffwiki-core';
-import type {
-  AppHealthResponse,
-  LinkGraph,
-  PageData,
-  SearchResultItem,
-  SiteConfig,
-  WikiInfo,
-  WikiTree,
-} from './types';
+import type { AppHealthResponse, LinkGraph, PageData, SearchResultItem, SiteConfig, WikiInfo, WikiTree } from './types';
 
 // types -----------------------------------------------------------------------
 

@@ -140,11 +140,10 @@ Run \`mise run dev\` to start the UI.
   };
   await fs.writeFile(path.join(homeDir, 'wikis.json'), JSON.stringify(registry), 'utf8');
   await fs.writeFile(
-    path.join(homeDir, 'schema.json'),
-    JSON.stringify({ schemaVersion: 2, updatedAt: now, history: [] }),
+    path.join(homeDir, 'config.json'),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.23.0' }),
     'utf8',
   );
-  await fs.writeFile(path.join(homeDir, 'config.json'), JSON.stringify({ defaultWiki: 'notes' }), 'utf8');
 
   return notesDir;
 }
@@ -442,11 +441,10 @@ beforeAll(async () => {
   };
   await fs.writeFile(path.join(subHome, 'wikis.json'), JSON.stringify(registry), 'utf8');
   await fs.writeFile(
-    path.join(subHome, 'schema.json'),
-    JSON.stringify({ schemaVersion: 2, updatedAt: now, history: [] }),
+    path.join(subHome, 'config.json'),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.23.0' }),
     'utf8',
   );
-  await fs.writeFile(path.join(subHome, 'config.json'), JSON.stringify({ defaultWiki: 'notes' }), 'utf8');
 
   await execFileAsync('node', [EXPORT_SCRIPT, '--out', subOutDir, '--base', '/', '--all', '--exclude', 'refs'], {
     env: { ...process.env, DIFFWIKI_HOME: subHome, DIFFWIKI_STATIC: '1' },
