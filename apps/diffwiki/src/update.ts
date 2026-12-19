@@ -105,7 +105,8 @@ export function detectInstallMethod(execScriptPath = process.argv[1] ?? ''): Ins
 export async function detectShims(opts?: { pathEnv?: string; scanOnlyPath?: boolean }): Promise<ShimReport> {
   const pathEnv = opts?.pathEnv ?? process.env.PATH ?? '';
   const scanOnlyPath = opts?.scanOnlyPath ?? process.env.DIFFWIKI_SHIM_SCAN_ONLY_PATH === '1';
-  const dirs = new Set<string>(pathEnv.split(path.delimiter).filter(Boolean));
+  const pathDirs = new Set<string>(pathEnv.split(path.delimiter).filter(Boolean));
+  const dirs = new Set<string>(pathDirs);
 
   if (!scanOnlyPath) {
     for (const extra of await discoverManagerBinDirs()) {
@@ -121,7 +122,7 @@ export async function detectShims(opts?: { pathEnv?: string; scanOnlyPath?: bool
   for (const dir of dirs) {
     const candidate = path.join(dir, binName);
     if (!(await isExecutable(candidate))) continue;
-    if (!activePath) activePath = candidate;
+    if (!activePath && pathDirs.has(dir)) activePath = candidate;
     const realPath = await safeRealpath(candidate);
     if (seenRealPaths.has(realPath)) continue;
     seenRealPaths.add(realPath);

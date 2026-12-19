@@ -17,6 +17,7 @@ import {
   CollectionNotFoundError,
   DiffwikiError,
   SyncConflictError,
+  detectHomeVersionStatus,
   doctor,
   getConfigValue,
   initRepoWiki,
@@ -1024,24 +1025,32 @@ async function configGetAction(key: string): Promise<void> {
 
 async function doctorAction(opts: { fix?: boolean; json?: boolean }): Promise<void> {
   if (opts.fix) {
-    if (!opts.json) console.log('Repairing plugins, UI server, and bundled assets…');
-    const repairs = await repairPlugins();
-    if (!opts.json) {
-      for (const r of repairs) {
-        for (const step of r.setup.steps) {
-          console.log(
-            `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
-          );
+    const versionStatus = await detectHomeVersionStatus({ targetVersion: resolveTargetVersion(version) });
+    if (versionStatus.state === 'current' || versionStatus.state === 'fresh') {
+      if (!opts.json) console.log('Repairing plugins, UI server, and bundled assets…');
+      const repairs = await repairPlugins();
+      if (!opts.json) {
+        for (const r of repairs) {
+          for (const step of r.setup.steps) {
+            console.log(
+              `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
+            );
+          }
         }
       }
+      const uiFix = await reconcileUiServer({ restart: true });
+      if (!opts.json && (uiFix.action === 'restarted' || uiFix.action === 'cleared-dead')) {
+        console.log(`✓ ui · ${uiFix.action}`);
+      } else if (!opts.json && uiFix.error) {
+        console.log(`✖ ui · ${uiFix.error}`);
+      }
+      await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
+      await refreshSkills(bundledSkillsDir(), { cliVersion: version });
+      if (!opts.json) console.log('');
+    } else if (!opts.json) {
+      const cmd = versionStatus.state === 'migration-required' ? 'diffwiki migrate' : 'diffwiki update';
+      console.log(`! Skipping --fix mutations while home is ${versionStatus.state}; run \`${cmd}\` first.\n`);
     }
-    const uiFix = await reconcileUiServer({ restart: true });
-    if (!opts.json && (uiFix.action === 'restarted' || uiFix.action === 'cleared-dead')) {
-      console.log(`✓ ui · ${uiFix.action}`);
-    }
-    await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
-    await refreshSkills(bundledSkillsDir(), { cliVersion: version });
-    if (!opts.json) console.log('');
   }
 
   const extraDiagnostics: Diagnostic[] = [];

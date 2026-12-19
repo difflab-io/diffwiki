@@ -8,10 +8,6 @@ import { listEnabledPlugins } from './plugins/registry';
 import { NATIVE_ENGINE } from './types';
 import type { Config } from './types';
 
-// types -----------------------------------------------------------------------
-
-const RESERVED_CONFIG_KEYS = new Set(['version', 'appliedMigrations', 'assetChecksums']);
-
 // api -------------------------------------------------------------------------
 
 /** Write a file atomically via a sibling temp file and rename. */
@@ -95,6 +91,8 @@ export async function showSystemEnabled(): Promise<boolean> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+const RESERVED_CONFIG_KEYS = new Set(['version', 'appliedMigrations', 'assetChecksums']);
 
 function isMissing(err: unknown): boolean {
   return (err as NodeJS.ErrnoException)?.code === 'ENOENT';

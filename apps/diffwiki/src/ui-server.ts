@@ -319,6 +319,30 @@ export async function reconcileUiServer(opts: ReconcileUiOptions = {}): Promise<
     };
   }
   const health = await probeUiHealth(started.state.url, 3000);
+  if (health) {
+    const mismatches: string[] = [];
+    if (health.version && health.version !== expectedVersion) {
+      mismatches.push(`version ${health.version} !== expected ${expectedVersion}`);
+    }
+    if (health.home) {
+      const [normHealthHome, normExpectedHome] = await Promise.all([
+        normalizePath(health.home),
+        normalizePath(expectedHome),
+      ]);
+      if (normHealthHome !== normExpectedHome) {
+        mismatches.push(`home ${normHealthHome} !== expected ${normExpectedHome}`);
+      }
+    }
+    if (mismatches.length > 0) {
+      await stopUi();
+      return {
+        action: 'stopped',
+        inspection,
+        health,
+        error: `restarted UI health check mismatch on port ${port}: ${mismatches.join('; ')}`,
+      };
+    }
+  }
   return {
     action: 'restarted',
     inspection,
