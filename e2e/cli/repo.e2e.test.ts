@@ -9,11 +9,8 @@ let repo: string;
 let originalCwd: string;
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-home-'));
-  repo = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-repo-'));
-  // Resolve symlinks (important on macOS where /tmp is a symlink to /private/tmp)
-  home = await fs.realpath(home);
-  repo = await fs.realpath(repo);
+  home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-home-')));
+  repo = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-repo-')));
   process.env.DIFFWIKI_HOME = home;
   originalCwd = process.cwd();
   process.chdir(repo);
@@ -27,22 +24,21 @@ afterEach(async () => {
 });
 
 describe('in-repo wiki', () => {
-  it('init writes diffwiki.yaml, registers the wiki, and list shows it', async () => {
-    const res = await run(['collection', 'init', '-c', 'repo-wiki', '-p', 'docs/wiki']);
-    expect(res.ok).toBe(true);
+  it('init writes single-path diffwiki.yaml, registers the wiki, and list shows it', async () => {
+    const res = await run(['init', '-n', 'repo-wiki', '-p', 'docs/wiki', '--title', 'Repo Wiki']);
+    expect(res.ok, res.err).toBe(true);
 
     const yaml = await fs.readFile(path.join(repo, 'diffwiki.yaml'), 'utf8');
-    expect(yaml).toContain('collection: repo-wiki');
+    expect(yaml).toContain('title: Repo Wiki');
     expect(yaml).toContain('path: docs/wiki');
     await fs.access(path.join(repo, 'docs/wiki'));
 
-    const list = await run(['collection', 'list']);
+    const list = await run(['list']);
     expect(list.out).toContain('repo-wiki');
-    expect(list.out).toContain('[repo]');
+    expect(list.out).toContain('[local:writable]');
 
-    // Articles can be added to the repo wiki via its registered name.
     const added = await run(['article', 'create', 'repo-wiki:First Note', '-b', '# First', '-t', 'seed']);
-    expect(added.ok).toBe(true);
+    expect(added.ok, added.err).toBe(true);
     const addedPath = path.resolve(added.out.trim());
     const expectedPrefix = path.resolve(path.join(repo, 'docs/wiki'));
     expect(addedPath.startsWith(expectedPrefix)).toBe(true);

@@ -1,12 +1,26 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { listCollections, resolveCollectionSelection, InvalidExportSelectionError } from 'diffwiki-core';
+import {
+  InvalidExportSelectionError,
+  listWikis,
+  NoDefaultWikiError,
+  readConfig,
+  resolveCwdWiki,
+  resolveWikiSelection,
+  WikiNotFoundError,
+} from 'diffwiki-core';
 import { resolveAppLaunch } from './app';
+
+// types -----------------------------------------------------------------------
 
 export interface ExportOptions {
   out: string;
   base: string;
-  /** Comma-separated include globs (only these collections). */
+  /** Explicit comma-separated wiki slugs to export. */
+  wiki?: string;
+  /** Export all remembered wikis. */
+  all?: boolean;
+  /** Comma-separated include globs (only these wikis). */
   filter?: string;
   /** Comma-separated exclude globs. */
   exclude?: string;
@@ -14,43 +28,58 @@ export interface ExportOptions {
   project?: string | boolean;
 }
 
-const splitGlobs = (v?: string): string[] =>
-  (v ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+// api -------------------------------------------------------------------------
 
 /**
- * Drive the static export by invoking the wiki app's `export` harness. Mirrors the
- * `startUi` approach: the CLI does not bundle the app. Resolution order:
- *   1. `DIFFWIKI_APP_CMD` (explicit override), else
- *   2. `DIFFWIKI_APP_SPEC` (explicit npx spec — forces the npx path), else
- *   3. the local workspace app (`apps/wiki/bin/export.mjs`) when present — this is
- *      what makes `diffwiki export` use local built packages in a checkout, else
- *   4. the published `diffwiki-app@<cli-version>` (via npx, pinned — never `@latest`)
- *      for an installed CLI.
- *
- * `--filter`/`--exclude` collection selection is validated UPFRONT (before the app
- * is spawned or anything is generated): an unmatched glob or an empty result aborts.
+ * Drive static site export by invoking `apps/wiki/bin/export.mjs` (or the matching
+ * published `diffwiki-app`). Target resolution order:
+ *   1. `--project [dir]` -> single-path `diffwiki.yaml` (or `docs/`)
+ *   2. `-w / --wiki <slugs>` -> explicit remembered wiki slug(s)
+ *   3. `--all` (or `--filter`/`--exclude`) -> all/filtered remembered wikis
+ *   4. Default -> cwd wiki, else `config.defaultWiki`; fails cleanly if neither is set.
  */
 export async function runExport(opts: ExportOptions): Promise<void> {
   const out = path.resolve(opts.out);
-  const filter = splitGlobs(opts.filter);
-  const exclude = splitGlobs(opts.exclude);
+  const filter = splitCsv(opts.filter);
+  const exclude = splitCsv(opts.exclude);
+  const explicitWikis = splitCsv(opts.wiki);
 
-  // Fail fast on a bad selection — but only when NOT in project mode (project mode
-  // scopes to diffwiki.yaml via a tmp home the harness seeds; the global registry
-  // is not the source of truth then).
-  if (!opts.project && (filter.length > 0 || exclude.length > 0)) {
-    const names = (await listCollections()).map((c) => c.name);
-    const { errors } = resolveCollectionSelection(names, { filter, exclude });
-    if (errors.length > 0) throw new InvalidExportSelectionError(errors);
+  let selectedWikis: string[] | undefined;
+
+  if (!opts.project) {
+    const allWikis = await listWikis();
+    const allSlugs = allWikis.map((w) => w.slug);
+
+    if (explicitWikis.length > 0) {
+      for (const slug of explicitWikis) {
+        if (!allSlugs.includes(slug)) throw new WikiNotFoundError(slug);
+      }
+      selectedWikis = explicitWikis;
+    } else if (opts.all || filter.length > 0 || exclude.length > 0) {
+      if (filter.length > 0 || exclude.length > 0) {
+        const { errors } = resolveWikiSelection(allSlugs, { filter, exclude });
+        if (errors.length > 0) throw new InvalidExportSelectionError(errors);
+      }
+    } else {
+      const cwdWiki = await resolveCwdWiki(process.cwd());
+      const defaultSlug = cwdWiki?.slug ?? (await readConfig()).defaultWiki;
+      if (!defaultSlug) {
+        throw new NoDefaultWikiError();
+      }
+      if (!allSlugs.includes(defaultSlug)) {
+        throw new WikiNotFoundError(defaultSlug);
+      }
+      selectedWikis = [defaultSlug];
+    }
   }
 
   const { cmd, args, source, spec } = resolveAppLaunch({ localBin: 'export.mjs' });
-  // `export` is a no-op positional for the local harness (it reads flags by name)
-  // and the subcommand the published `diffwiki-app` bin dispatches on.
   const appArgs = [...args, 'export', '--out', out, '--base', opts.base];
+  if (selectedWikis && selectedWikis.length > 0) {
+    appArgs.push('--wiki', selectedWikis.join(','));
+  } else if (opts.all) {
+    appArgs.push('--all');
+  }
   if (opts.filter) appArgs.push('--filter', opts.filter);
   if (opts.exclude) appArgs.push('--exclude', opts.exclude);
   if (opts.project) {
@@ -65,4 +94,13 @@ export async function runExport(opts: ExportOptions): Promise<void> {
     child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`export failed (exit ${code})`))));
   });
   console.log(`Static site written to ${out}`);
+}
+
+// helpers ---------------------------------------------------------------------
+
+function splitCsv(v?: string): string[] {
+  return (v ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }

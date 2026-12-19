@@ -30,7 +30,7 @@ function handle(op, params) {
         name: 'stub',
         kind: 'search',
         version: '0.0.1',
-        capabilities: { searchTypes: ['stub'], collectionFilter: true, events: true },
+        capabilities: { searchTypes: ['stub'], wikiFilter: true, events: true },
       };
     case 'setup':
       if (process.env.DIFFWIKI_FIXTURE_SETUP_NOT_READY === '1') {
@@ -38,7 +38,7 @@ function handle(op, params) {
       }
       return { ready: true, steps: [{ step: 'stub-setup', ok: true }] };
     case 'index': {
-      const n = Array.isArray(params.collections) ? params.collections.length : 0;
+      const n = Array.isArray(params.wikis) ? params.wikis.length : 0;
       return { indexed: n };
     }
     case 'event':
@@ -47,7 +47,7 @@ function handle(op, params) {
       return {
         hits: [
           {
-            collection: 'stub',
+            wiki: 'stub',
             relPath: 'canned.md',
             title: 'stub hit for ' + (params.term || ''),
             snippet: 'a canned snippet',

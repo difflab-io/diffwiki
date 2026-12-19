@@ -82,24 +82,24 @@ describe('diffwiki open — collection-root URL routing', () => {
     }
   });
 
-  it('opens the collection-scoped URL when cwd is inside a registered external collection', async () => {
-    // Register the repo as an external collection.
+  it('opens the wiki-scoped URL when cwd is inside a registered local wiki', async () => {
     const docsDir = path.join(repo, 'docs');
     await fs.mkdir(docsDir, { recursive: true });
-    // Register directly via registry so we don't need git remote.
-    const { registerCollection } = await import('diffwiki-core');
-    await registerCollection({
-      name: 'my-repo',
-      type: 'external',
+    const { registerWiki } = await import('diffwiki-core');
+    await registerWiki({
+      id: `path:${repo}#docs`,
+      slug: 'my-repo',
+      source: { kind: 'local' },
       path: docsDir,
-      createdAt: new Date().toISOString(),
-      id: `path:${repo}`,
       repoRoot: repo,
+      subPath: 'docs',
+      managed: false,
+      writable: true,
+      createdAt: new Date().toISOString(),
     });
 
     process.chdir(repo);
     const { openedUrl } = await runOpen(['ui', 'open'], 'http://127.0.0.1:9999');
-    // Should navigate to the collection's root route, not bare home.
     expect(openedUrl).toBe('http://127.0.0.1:9999/my-repo');
   });
 
