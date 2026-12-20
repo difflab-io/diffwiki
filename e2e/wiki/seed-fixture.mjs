@@ -364,7 +364,7 @@ The diffwiki devlog tracks each release of the knowledge base.
   fs.writeFileSync(path.join(home, 'wikis.json'), JSON.stringify(registry, null, 2), 'utf8');
   fs.writeFileSync(
     path.join(home, 'config.json'),
-    JSON.stringify({ defaultWiki: 'notes', version: '0.23.0' }, null, 2),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }, null, 2),
     'utf8',
   );
 

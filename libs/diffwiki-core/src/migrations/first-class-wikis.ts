@@ -1,12 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ChecksumVerificationError } from '@diffwiki/tsutils/fsx';
 import { stringify as stringifyYaml } from 'yaml';
 import { atomicWriteFile } from '../config';
-import { MigrationVerificationError } from '../errors';
 import { defaultCommandRunner, tryResolveForge, type CommandRunner, type ForgeAdapter } from '../forge';
 import { defaultRemoteBranch, gitToplevel, remoteOriginUrl } from '../git';
 import { getLogger } from '../logger';
-import type { CopiedFile, Migration, MigrationContext, MigrationOutcome } from '../migrate';
+import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import { resolveHome } from '../paths';
 import { PROJECT_CONFIG_FILE } from '../project';
 import { computeWikiId, normalizeSubPath } from '../repo';
@@ -56,10 +56,10 @@ interface ExternalWikiPlan {
 const log = getLogger('migrate');
 
 export const FIRST_CLASS_WIKIS_MIGRATION_ID = 'first-class-wikis';
-export const FIRST_CLASS_WIKIS_TO_VERSION = '0.23.0';
+export const FIRST_CLASS_WIKIS_TO_VERSION = '0.24.0';
 
 /**
- * Copy-only migration script registered in `MIGRATIONS` (0.0.0 -> 0.23.0).
+ * Copy-only migration script registered in `MIGRATIONS` (0.0.0 -> 0.24.0).
  * Consolidates legacy global topic collections into `<home>/wikis/personal/repo/<topic>/`,
  * copies legacy `meta/` under `wikis/<slug>/meta/`, converts repo/external entries into
  * local `WikiEntry` records, verifies byte counts and SHA-256 digests via `MigrationContext`,
@@ -70,7 +70,7 @@ export const firstClassWikisMigration: Migration = {
   fromVersion: '0.0.0',
   toVersion: FIRST_CLASS_WIKIS_TO_VERSION,
   description: 'Copy legacy v1 collections and metadata into first-class Git wikis',
-  async apply(ctx: MigrationContext): Promise<MigrationOutcome> {
+  async apply(ctx: MigrationContext): Promise<void> {
     const targetOverride =
       typeof ctx.options?.target === 'string' && ctx.options.target.trim().length > 0
         ? ctx.options.target.trim()
@@ -85,23 +85,9 @@ export const firstClassWikisMigration: Migration = {
       runner,
     });
 
-    const summary = ctx.dryRun
-      ? `would migrate ${result.migratedWikis.length} wiki(s) (${result.copiedFiles} file(s))`
-      : `migrated ${result.migratedWikis.length} wiki(s) (${result.verifiedChecksums} SHA-256 verified file(s))`;
-
-    return {
-      summary,
-      copiedFiles: result.copiedFiles,
-      verifiedChecksums: result.verifiedChecksums,
-      legacyPathsRetained: result.legacyPathsRetained,
-      warnings: result.warnings,
-      details: {
-        ...(result.personalRepoPath ? { personalRepoPath: result.personalRepoPath } : {}),
-        migratedWikis: result.migratedWikis,
-        preservedGitHistory: result.preservedGitHistory,
-        ...(result.preservedRemote ? { preservedRemote: result.preservedRemote } : {}),
-      },
-    };
+    if (typeof ctx.options?.onResult === 'function') {
+      (ctx.options.onResult as (r: MigrationResult) => void)(result);
+    }
   },
 };
 
@@ -122,8 +108,7 @@ export async function migrateLegacyHome(opts?: MigrateOptions): Promise<Migratio
     return buildAlreadyMigratedResult(wikisFile, dryRun);
   }
 
-  // If no custom migrations override is needed, run through the shared DIFF-304 runner
-  // so `config.json` `version` and `appliedMigrations` are recorded identically.
+  let captured: MigrationResult | undefined;
   const run = await runMigrations({
     home,
     dryRun,
@@ -132,23 +117,14 @@ export async function migrateLegacyHome(opts?: MigrateOptions): Promise<Migratio
       ...(opts?.target ? { target: opts.target } : {}),
       ...(opts?.forge ? { forge: opts.forge } : {}),
       ...(opts?.runner ? { runner: opts.runner } : {}),
+      onResult: (r: MigrationResult) => {
+        captured = r;
+      },
     },
   });
 
-  const step = run.steps.find((s) => s.id === FIRST_CLASS_WIKIS_MIGRATION_ID);
-  if (step) {
-    const details = step.details ?? {};
-    return {
-      dryRun,
-      ...(typeof details.personalRepoPath === 'string' ? { personalRepoPath: details.personalRepoPath } : {}),
-      migratedWikis: Array.isArray(details.migratedWikis) ? (details.migratedWikis as WikiEntry[]) : [],
-      copiedFiles: step.copiedFiles ?? 0,
-      verifiedChecksums: step.verifiedChecksums ?? 0,
-      preservedGitHistory: Boolean(details.preservedGitHistory),
-      ...(typeof details.preservedRemote === 'string' ? { preservedRemote: details.preservedRemote } : {}),
-      legacyPathsRetained: step.legacyPathsRetained ?? [],
-      warnings: step.warnings ?? [],
-    };
+  if (captured) {
+    return captured;
   }
 
   // Fallback for direct invocation on an unversioned/empty home with no pending steps.
@@ -606,7 +582,7 @@ async function assertSourcesReadable(copyPairs: CopyPair[]): Promise<void> {
     try {
       await fs.access(pair.src);
     } catch (err) {
-      throw new MigrationVerificationError(
+      throw new ChecksumVerificationError(
         `failed to read legacy source file ${pair.src}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
@@ -810,7 +786,7 @@ async function cloneLegacyGitRepo(
   await fs.mkdir(path.dirname(destRepo), { recursive: true });
   const cloneRes = await runner('git', ['clone', '--no-hardlinks', legacyHome, destRepo]);
   if (cloneRes.exitCode !== 0) {
-    throw new MigrationVerificationError(
+    throw new ChecksumVerificationError(
       `failed to clone legacy git history: ${(cloneRes.stderr || cloneRes.stdout).trim()}`,
     );
   }

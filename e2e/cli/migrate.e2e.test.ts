@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const CLI_BIN = path.join(REPO_ROOT, 'apps/diffwiki/dist/bin.js');
 const OUTPUT_DIR = path.join(REPO_ROOT, 'e2e/outputs/cli/migrate');
 
@@ -106,26 +106,22 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
     });
 
     describe('when running diffwiki migrate --dry-run --json', () => {
-      it('then prints planned wikis and copied file counts without modifying disk', async () => {
+      it('then prints planned migration steps without modifying disk', async () => {
         // Arrange & Act
         const res = await runCli(['migrate', '--dry-run', '--json'], env);
         const parsed = JSON.parse(res.stdout) as {
           dryRun: boolean;
           status: string;
-          steps: Array<{
-            id: string;
-            details?: { migratedWikis?: Array<{ slug: string }> };
-          }>;
-          copiedFiles: number;
+          toVersion: string;
+          steps: Array<{ id: string; fromVersion: string; toVersion: string }>;
         };
-        const step = parsed.steps.find((s) => s.id === 'first-class-wikis');
 
         // Assert
         expect(res.code, res.stderr).toBe(0);
         expect(parsed.dryRun).toBe(true);
         expect(parsed.status).toBe('planned');
-        expect(step?.details?.migratedWikis?.map((w) => w.slug)).toEqual(['personal']);
-        expect(parsed.copiedFiles).toBe(1);
+        expect(parsed.toVersion).toBe('0.24.0');
+        expect(parsed.steps.map((s) => s.id)).toEqual(['first-class-wikis']);
         await expect(fs.access(path.join(homeDir, 'wikis.json'))).rejects.toThrow();
         await expect(fs.access(path.join(homeDir, 'wikis'))).rejects.toThrow();
       });
@@ -151,22 +147,12 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         id: string;
         fromVersion: string;
         toVersion: string;
-        details?: {
-          personalRepoPath?: string;
-          migratedWikis?: Array<{ slug: string; path: string; managed: boolean }>;
-          preservedGitHistory?: boolean;
-          preservedRemote?: string;
-        };
+        appliedAt: string;
       }>;
-      copiedFiles: number;
-      verifiedChecksums: number;
-      legacyPathsRetained: string[];
     };
-    let stepDetails: {
-      personalRepoPath?: string;
-      migratedWikis: Array<{ slug: string; path: string; managed: boolean }>;
-      preservedGitHistory: boolean;
-      preservedRemote?: string;
+    let migratedRegistry: {
+      version: number;
+      wikis: Array<{ slug: string; path: string; managed: boolean }>;
     };
 
     beforeAll(async () => {
@@ -294,14 +280,10 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
       migrateRes = await runCli(['--log', 'debug', 'migrate', '--json'], env);
       expect(migrateRes.code, migrateRes.stderr).toBe(0);
       manifest = JSON.parse(migrateRes.stdout) as typeof manifest;
-      const fcwStep = manifest.steps.find((s) => s.id === 'first-class-wikis');
-      expect(fcwStep).toBeDefined();
-      stepDetails = {
-        personalRepoPath: fcwStep?.details?.personalRepoPath,
-        migratedWikis: fcwStep?.details?.migratedWikis ?? [],
-        preservedGitHistory: Boolean(fcwStep?.details?.preservedGitHistory),
-        preservedRemote: fcwStep?.details?.preservedRemote,
-      };
+      expect(manifest.steps.map((s) => s.id)).toContain('first-class-wikis');
+      migratedRegistry = JSON.parse(
+        await fs.readFile(path.join(homeDir, 'wikis.json'), 'utf8'),
+      ) as typeof migratedRegistry;
       afterTree = await listTree(homeDir);
 
       // Retain human-verifiable artifacts under e2e/outputs/cli/migrate/.
@@ -309,7 +291,7 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
       await fs.writeFile(path.join(OUTPUT_DIR, 'diffwiki.log'), logContent, 'utf8');
       await fs.writeFile(
         path.join(OUTPUT_DIR, 'manifest.json'),
-        `${JSON.stringify({ manifest, sourceHashes }, null, 2)}\n`,
+        `${JSON.stringify({ manifest, migratedRegistry, sourceHashes }, null, 2)}\n`,
         'utf8',
       );
       await fs.writeFile(
@@ -326,14 +308,16 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
     describe('when running diffwiki migrate --log debug --json', () => {
       it('then consolidates all global topic collections into wikis/personal/repo/<topic>/', () => {
         // Arrange & Act
-        const slugs = stepDetails.migratedWikis.map((w) => w.slug);
+        const slugs = migratedRegistry.wikis.map((w) => w.slug);
+        const personal = migratedRegistry.wikis.find((w) => w.slug === 'personal');
 
         // Assert
         expect(manifest.status).toBe('migrated');
+        expect(manifest.toVersion).toBe('0.24.0');
+        expect(migratedRegistry.version).toBe(2);
         expect(slugs).toEqual(['personal', 'ext-proj']);
-        expect(stepDetails.personalRepoPath).toBe(path.join(homeDir, 'wikis', 'personal', 'repo'));
-        expect(manifest.copiedFiles).toBe(manifest.verifiedChecksums);
-        expect(manifest.verifiedChecksums).toBeGreaterThanOrEqual(9);
+        expect(personal?.path).toBe(path.join(homeDir, 'wikis', 'personal', 'repo'));
+        expect(personal?.managed).toBe(true);
       });
 
       it('then stamps SemVer version and appliedMigrations in config.json without creating schema.json', async () => {
@@ -346,7 +330,7 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         };
 
         // Assert
-        expect(config.version).toBe('0.23.0');
+        expect(config.version).toBe('0.24.0');
         expect(config.defaultWiki).toBe('personal');
         expect(config.editor).toBe('hx');
         expect(config.appliedMigrations?.map((m) => m.id)).toContain('first-class-wikis');
@@ -382,7 +366,6 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         const origin = await git(personalRepo, ['remote', 'get-url', 'origin']);
 
         // Assert
-        expect(stepDetails.preservedGitHistory).toBe(true);
         expect(logOut).toContain('legacy commit 1');
         expect(branches.split(/\r?\n/)).toContain('user/alice');
         expect(origin).toBe(bareOrigin);
@@ -403,7 +386,6 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         for (const [rel, expectedHash] of Object.entries(sourceHashes)) {
           expect(await sha256File(path.join(homeDir, rel))).toBe(expectedHash);
         }
-        expect(manifest.legacyPathsRetained.length).toBeGreaterThanOrEqual(2);
       });
 
       it('then writes debug log, manifest.json, and tree-before-after.txt to e2e/outputs/cli/migrate/', async () => {
@@ -414,7 +396,8 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
 
         // Assert
         expect(logOut).toContain('migration complete');
-        expect(manifestOut).toContain('"verifiedChecksums"');
+        expect(logOut).toContain('SHA-256');
+        expect(manifestOut).toContain('"first-class-wikis"');
         expect(treeOut).toContain('=== BEFORE ===');
         expect(treeOut).toContain('=== AFTER ===');
       });
@@ -449,7 +432,7 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
 
         // Assert
         expect(res.code).not.toBe(0);
-        expect(res.stderr).toContain('MigrationConflictError');
+        expect(res.stderr).toContain('TargetConflictError');
         expect(await sha256File(path.join(homeDir, 'collections', 'notes', 'a.md'))).toBe(beforeHash);
         await expect(fs.access(path.join(homeDir, 'wikis.json'))).rejects.toThrow();
         expect(await fs.readFile(path.join(conflictTarget, 'existing.txt'), 'utf8')).toBe('do not clobber\n');

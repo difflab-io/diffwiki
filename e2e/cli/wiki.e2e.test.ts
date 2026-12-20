@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const CLI_BIN = path.join(REPO_ROOT, 'apps/diffwiki/dist/bin.js');
 const OUTPUT_DIR = path.join(REPO_ROOT, 'e2e/outputs/cli/wiki');
 

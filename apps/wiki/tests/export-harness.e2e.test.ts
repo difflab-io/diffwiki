@@ -141,7 +141,7 @@ Run \`mise run dev\` to start the UI.
   await fs.writeFile(path.join(homeDir, 'wikis.json'), JSON.stringify(registry), 'utf8');
   await fs.writeFile(
     path.join(homeDir, 'config.json'),
-    JSON.stringify({ defaultWiki: 'notes', version: '0.23.0' }),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }),
     'utf8',
   );
 
@@ -442,7 +442,7 @@ beforeAll(async () => {
   await fs.writeFile(path.join(subHome, 'wikis.json'), JSON.stringify(registry), 'utf8');
   await fs.writeFile(
     path.join(subHome, 'config.json'),
-    JSON.stringify({ defaultWiki: 'notes', version: '0.23.0' }),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }),
     'utf8',
   );
 
