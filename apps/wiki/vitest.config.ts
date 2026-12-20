@@ -11,7 +11,7 @@ export default defineConfig({
     alias: [{ find: /^\$lib\//, replacement: `${lib}/` }],
   },
   test: {
-    include: ['tests/unit/**/*.test.ts', 'tests/e2e/**/*.test.ts', 'tests/*.e2e.test.ts'],
+    include: ['src/**/*.spec.ts', 'tests/unit/**/*.test.ts', 'tests/e2e/**/*.test.ts', 'tests/*.e2e.test.ts'],
     environment: 'node',
     passWithNoTests: true,
   },

@@ -1,8 +1,5 @@
-import { json } from '@sveltejs/kit';
 import {
   CORE_VERSION,
-  HomeVersionTooNewError,
-  LegacyMigrationRequiredError,
   detectHomeVersionStatus,
   getLogger,
   resolveHome,
@@ -33,34 +30,4 @@ export async function getAppHealth(): Promise<AppHealthResponse> {
   const ok = status.state === 'current' || status.state === 'fresh';
   log.debug('health check', { ok, version: APP_VERSION, home, state: status.state });
   return { ok, version: APP_VERSION, home, status };
-}
-
-/**
- * Wrap a SvelteKit API route handler so LegacyMigrationRequiredError and
- * HomeVersionTooNewError return structured HTTP 503 responses instead of 500s.
- */
-export async function withVersionGuard(fn: () => Promise<Response>): Promise<Response> {
-  try {
-    return await fn();
-  } catch (err) {
-    if (err instanceof LegacyMigrationRequiredError || err instanceof HomeVersionTooNewError) {
-      const health = await getAppHealth();
-      const command = err instanceof LegacyMigrationRequiredError ? 'diffwiki migrate' : 'diffwiki update';
-      log.warn('blocked request due to home version mismatch', {
-        error: err.name,
-        detectedVersion: err.detectedVersion,
-        targetVersion: err.targetVersion,
-      });
-      return json(
-        {
-          error: err.name,
-          message: err.message,
-          status: health.status,
-          command,
-        },
-        { status: 503 },
-      );
-    }
-    throw err;
-  }
 }
