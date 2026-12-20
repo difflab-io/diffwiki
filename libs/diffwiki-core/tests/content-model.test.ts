@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseArticle, serializeArticle, patchArticle, parseFrontmatter } from '../src/frontmatter';
-import { slugifyPath } from '../src/slugify';
 import { readContextWikis } from '../src/project';
 import { setConfigValue, showSystemEnabled } from '../src/config';
 
@@ -20,13 +19,6 @@ describe('status + audience round-trip', () => {
     const raw = serializeArticle({ title: 'Z', tags: [], status: 'published', audience: 'public', body: 'hi\n' });
     expect(raw).not.toContain('status:');
     expect(raw).not.toContain('audience:');
-  });
-});
-
-describe('slugifyPath', () => {
-  it('preserves subdir separators, slugs each segment', () => {
-    expect(slugifyPath('My Project/Session 1')).toBe('my-project/session-1');
-    expect(slugifyPath('  ')).toBe('untitled');
   });
 });
 

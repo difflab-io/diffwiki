@@ -4,7 +4,7 @@ import { readConfig } from './config';
 import { ArticleNotFoundError, InvalidTargetError, NoDefaultWikiError, WikiNotFoundError } from './errors';
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { mirrorSavedArticle, validateMetaArticlePath } from './meta';
-import { slugifyPath } from './slugify';
+import { slugifyPath } from '@diffwiki/tsutils/slug';
 import type { Article, Audience, PublishStatus, WikiEntry } from './types';
 import { assertWikiWritable, findWiki } from './wikis';
 

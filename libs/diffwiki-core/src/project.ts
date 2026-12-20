@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parse as parseYaml, parseDocument } from 'yaml';
 import { WikiSourceNotFoundError } from './errors';
 import { gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from './git';
-import { slugify } from './slugify';
+import { slugify } from '@diffwiki/tsutils/slug';
 import { resolveTargetVersion } from './migrate';
 import type { HomeCard, ProjectConfig, ProjectContext, SiteConfig, SiteCopyright, SiteHome, WikiEntry } from './types';
 

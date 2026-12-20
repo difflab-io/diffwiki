@@ -10,7 +10,7 @@ import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import { resolveHome } from '../paths';
 import { PROJECT_CONFIG_FILE } from '../project';
 import { computeWikiId, normalizeSubPath } from '../repo';
-import { slugify } from '../slugify';
+import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, Config, MigrationResult, WikiEntry, WikiRegistry, WikiSource } from '../types';
 import { checkWikiWritable } from '../wikis';
 

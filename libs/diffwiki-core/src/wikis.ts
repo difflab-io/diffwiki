@@ -35,7 +35,7 @@ import { wikiDir, wikiRepoDir } from './paths';
 import { PROJECT_CONFIG_FILE } from './project';
 import { readRegistry, registerWiki, unregisterWiki } from './registry';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
-import { slugify } from './slugify';
+import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, WikiEntry, WikiSource } from './types';
 
 // types -----------------------------------------------------------------------
