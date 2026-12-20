@@ -12,6 +12,7 @@
     "@diffwiki/tsinstall": "workspace:*",
     "@diffwiki/tsutils": "workspace:*",
     "diffwiki-core": "workspace:*",
+    "diffwiki-graph": "workspace:*",
     "diffwiki-search": "workspace:*"
   },
   "devDependencies": {

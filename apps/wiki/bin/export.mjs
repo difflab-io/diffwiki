@@ -12,7 +12,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   buildNavTree,
-  buildPublishableGraph,
   buildSiteConfig,
   buildWikis,
   listWikis,
@@ -22,7 +21,12 @@ import {
   resolveWikiSelection,
   seedProjectHome,
 } from 'diffwiki-core';
-const { buildPublishableSearchIndex } = await import('../dist/export-deps.mjs').catch(() => import('diffwiki-search'));
+const { buildPublishableGraph, localGraph, buildPublishableSearchIndex } = await import('../dist/export-deps.mjs').catch(
+  async () => ({
+    ...(await import('diffwiki-graph/server')),
+    ...(await import('diffwiki-search')),
+  }),
+);
 
 const execFileAsync = promisify(execFile);
 
@@ -181,7 +185,7 @@ for (const wt of nav) {
   await mkdir(path.join(dataDir, 'doc', wiki), { recursive: true });
   await writeFile(
     path.join(dataDir, 'doc', wiki, 'index.json'),
-    JSON.stringify(await resolvePage(wiki, '', { include: included, graph: publishableGraph })),
+    JSON.stringify(await resolvePage(wiki, '', { localGraph: localGraph(publishableGraph, `${wiki}/`, included) })),
   );
   const paths = [];
   collectPaths(wt.nodes, paths);
@@ -190,7 +194,12 @@ for (const wt of nav) {
     const slug = p.slice(`/${wiki}/`.length);
     const file = path.join(dataDir, 'doc', wiki, `${slug}.json`);
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(await resolvePage(wiki, slug, { include: included, graph: publishableGraph })));
+    await writeFile(
+      file,
+      JSON.stringify(
+        await resolvePage(wiki, slug, { localGraph: localGraph(publishableGraph, `${wiki}/${slug}`, included) }),
+      ),
+    );
   }
 }
 

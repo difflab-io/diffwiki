@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { Maximize2 } from 'lucide-svelte';
   import { ForceGraph, type ForceGraphNode } from '@diffwiki/ui';
-  import { DEFAULT_GRAPH_MODE, deriveGraphView, toGraphMode, type GraphMode } from '$lib/graph-view';
+  import { DEFAULT_GRAPH_MODE, deriveGraphView, toGraphMode, type GraphMode } from 'diffwiki-graph/client';
   import { withBase } from '$lib/paths';
   import type { LocalGraph } from '$lib/types';
   import GraphOverlay from './GraphOverlay.svelte';

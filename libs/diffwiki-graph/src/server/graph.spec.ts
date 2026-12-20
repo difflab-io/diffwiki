@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildLinkGraph, buildPublishableGraph, invalidateLinkGraph, localGraph } from '../src/graph';
+import { buildLinkGraph, buildPublishableGraph, invalidateLinkGraph, localGraph } from './index';
 
 let home: string;
 
@@ -89,94 +89,122 @@ afterAll(async () => {
   if (home) await fs.rm(home, { recursive: true, force: true });
 });
 
-describe('buildLinkGraph', () => {
-  it('emits one node per article, including folder index pages', { timeout: 30_000 }, async () => {
-    const g = await buildLinkGraph();
-    const ids = g.nodes
-      .filter((n) => n.kind === 'article')
-      .map((n) => n.id)
-      .sort();
-    expect(ids).toEqual([
-      'notes/alpha',
-      'notes/guide/setup',
-      'notes/intro',
-      'notes/manual',
-      'notes/manual/deep',
-      'refs/spec',
-    ]);
-  });
+describe('given a seeded multi-wiki store', () => {
+  describe('when building the full link graph with buildLinkGraph', () => {
+    it('then it emits one node per article including folder index pages', { timeout: 30_000 }, async () => {
+      // Arrange / Act
+      const g = await buildLinkGraph();
 
-  it('makes a folder index page a node carrying its links to subpages', async () => {
-    const g = await buildLinkGraph();
-    const manual = g.nodes.find((n) => n.id === 'notes/manual');
-    expect(manual).toMatchObject({ kind: 'article', wiki: 'notes', slug: 'manual', title: 'Manual' });
-    expect(g.edges).toContainEqual({ source: 'notes/manual', target: 'notes/manual/deep', kind: 'link' });
-    expect(localGraph(g, 'notes/manual').nodes.map((n) => n.id)).toContain('notes/manual/deep');
-  });
-
-  it('resolves route, relative, cross-wiki and parent links, dropping external and dead ones', async () => {
-    const g = await buildLinkGraph();
-    const edges = g.edges
-      .filter((e) => e.kind === 'link')
-      .map((e) => `${e.source}->${e.target}`)
-      .sort();
-    expect(edges).toEqual([
-      'notes/alpha->notes/intro',
-      'notes/guide/setup->notes/intro',
-      'notes/intro->notes/alpha',
-      'notes/intro->notes/guide/setup',
-      'notes/intro->refs/spec',
-      'notes/manual->notes/manual/deep',
-    ]);
-    expect(edges).not.toContain('notes/intro->notes/missing');
-  });
-
-  it('emits one tag hub per distinct tag with a membership edge from each tagged article', async () => {
-    const g = await buildLinkGraph();
-    expect(g.nodes.find((n) => n.id === 'tag:howto')).toMatchObject({
-      kind: 'tag',
-      wiki: '',
-      slug: '',
-      title: '#howto',
+      // Assert
+      const ids = g.nodes
+        .filter((n) => n.kind === 'article')
+        .map((n) => n.id)
+        .sort();
+      expect(ids).toEqual([
+        'notes/alpha',
+        'notes/guide/setup',
+        'notes/intro',
+        'notes/manual',
+        'notes/manual/deep',
+        'refs/spec',
+      ]);
     });
-    const tagEdges = g.edges
-      .filter((e) => e.kind === 'tag')
-      .map((e) => `${e.source}->${e.target}`)
-      .sort();
-    expect(tagEdges).toEqual(['notes/alpha->tag:howto', 'notes/guide/setup->tag:howto']);
-  });
-});
 
-describe('localGraph', () => {
-  it('slices an untagged page down to its direct link neighbours', async () => {
-    const g = await buildLinkGraph();
-    const local = localGraph(g, 'notes/intro');
-    expect(local.focus).toBe('notes/intro');
-    const ids = local.nodes.map((n) => n.id).sort();
-    expect(ids).toEqual(['notes/alpha', 'notes/guide/setup', 'notes/intro', 'refs/spec']);
+    it('then a folder index page links to its subpages', async () => {
+      // Arrange / Act
+      const g = await buildLinkGraph();
+
+      // Assert
+      const manual = g.nodes.find((n) => n.id === 'notes/manual');
+      expect(manual).toMatchObject({ kind: 'article', wiki: 'notes', slug: 'manual', title: 'Manual' });
+      expect(g.edges).toContainEqual({ source: 'notes/manual', target: 'notes/manual/deep', kind: 'link' });
+      expect(localGraph(g, 'notes/manual').nodes.map((n) => n.id)).toContain('notes/manual/deep');
+    });
+
+    it('then route, relative, cross-wiki, and parent links resolve while external and dead links drop', async () => {
+      // Arrange / Act
+      const g = await buildLinkGraph();
+
+      // Assert
+      const edges = g.edges
+        .filter((e) => e.kind === 'link')
+        .map((e) => `${e.source}->${e.target}`)
+        .sort();
+      expect(edges).toEqual([
+        'notes/alpha->notes/intro',
+        'notes/guide/setup->notes/intro',
+        'notes/intro->notes/alpha',
+        'notes/intro->notes/guide/setup',
+        'notes/intro->refs/spec',
+        'notes/manual->notes/manual/deep',
+      ]);
+      expect(edges).not.toContain('notes/intro->notes/missing');
+    });
+
+    it('then distinct tags produce tag hub nodes with membership edges', async () => {
+      // Arrange / Act
+      const g = await buildLinkGraph();
+
+      // Assert
+      expect(g.nodes.find((n) => n.id === 'tag:howto')).toMatchObject({
+        kind: 'tag',
+        wiki: '',
+        slug: '',
+        title: '#howto',
+      });
+      const tagEdges = g.edges
+        .filter((e) => e.kind === 'tag')
+        .map((e) => `${e.source}->${e.target}`)
+        .sort();
+      expect(tagEdges).toEqual(['notes/alpha->tag:howto', 'notes/guide/setup->tag:howto']);
+    });
   });
 
-  it('pulls in the tag hub and 2-hop co-tagged siblings, not just linked neighbours', async () => {
-    const g = await buildLinkGraph();
-    const local = localGraph(g, 'notes/alpha');
-    const ids = local.nodes.map((n) => n.id).sort();
-    expect(ids).toContain('notes/intro');
-    expect(ids).toContain('tag:howto');
-    expect(ids).toContain('notes/guide/setup');
-    expect(local.edges).toContainEqual({ source: 'notes/guide/setup', target: 'tag:howto', kind: 'tag' });
-  });
+  describe('when slicing local neighbourhoods from the built graph', () => {
+    it('then an untagged page keeps its direct link neighbours', async () => {
+      // Arrange
+      const g = await buildLinkGraph();
 
-  it('returns a focused empty graph for an unknown node', async () => {
-    const g = await buildLinkGraph();
-    expect(localGraph(g, 'notes/does-not-exist')).toEqual({ focus: 'notes/does-not-exist', nodes: [], edges: [] });
-  });
+      // Act
+      const local = localGraph(g, 'notes/intro');
 
-  it('prunes neighbours outside the include set (subset-export parity)', async () => {
-    const g = await buildLinkGraph();
-    expect(localGraph(g, 'notes/intro').nodes.map((n) => n.id)).toContain('refs/spec');
-    const scoped = localGraph(g, 'notes/intro', new Set(['notes']));
-    expect(scoped.nodes.map((n) => n.id).sort()).toEqual(['notes/alpha', 'notes/guide/setup', 'notes/intro']);
-    expect(scoped.edges.every((e) => !e.source.startsWith('refs/') && !e.target.startsWith('refs/'))).toBe(true);
+      // Assert
+      expect(local.focus).toBe('notes/intro');
+      expect(local.nodes.map((n) => n.id).sort()).toEqual([
+        'notes/alpha',
+        'notes/guide/setup',
+        'notes/intro',
+        'refs/spec',
+      ]);
+    });
+
+    it('then a tagged page includes its tag hub and 2-hop co-tagged siblings', async () => {
+      // Arrange
+      const g = await buildLinkGraph();
+
+      // Act
+      const local = localGraph(g, 'notes/alpha');
+
+      // Assert
+      const ids = local.nodes.map((n) => n.id).sort();
+      expect(ids).toContain('notes/intro');
+      expect(ids).toContain('tag:howto');
+      expect(ids).toContain('notes/guide/setup');
+      expect(local.edges).toContainEqual({ source: 'notes/guide/setup', target: 'tag:howto', kind: 'tag' });
+    });
+
+    it('then an include set prunes neighbours outside the selected wikis', async () => {
+      // Arrange
+      const g = await buildLinkGraph();
+      expect(localGraph(g, 'notes/intro').nodes.map((n) => n.id)).toContain('refs/spec');
+
+      // Act
+      const scoped = localGraph(g, 'notes/intro', new Set(['notes']));
+
+      // Assert
+      expect(scoped.nodes.map((n) => n.id).sort()).toEqual(['notes/alpha', 'notes/guide/setup', 'notes/intro']);
+      expect(scoped.edges.every((e) => !e.source.startsWith('refs/') && !e.target.startsWith('refs/'))).toBe(true);
+    });
   });
 });
 

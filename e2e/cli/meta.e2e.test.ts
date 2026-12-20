@@ -2,15 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  buildLinkGraph,
-  buildNavTree,
-  registerWiki,
-  templatesDir,
-  wikiMetaDir,
-  wikisDir,
-  type Audience,
-} from 'diffwiki-core';
+import { buildNavTree, registerWiki, templatesDir, wikiMetaDir, wikisDir, type Audience } from 'diffwiki-core';
+import { buildLinkGraph } from 'diffwiki-graph/server';
 import { buildSearchIndex } from 'diffwiki-search';
 import { run } from './helpers';
 

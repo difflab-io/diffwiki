@@ -48,6 +48,7 @@
   "devDependencies": {
     "@diffwiki/tsutils": "workspace:*",
     "@diffwiki/ui": "workspace:*",
+    "diffwiki-graph": "workspace:*",
     "diffwiki-search": "workspace:*",
     "@sveltejs/adapter-node": "^5.5.0",
     "@sveltejs/kit": "^2.70.3",

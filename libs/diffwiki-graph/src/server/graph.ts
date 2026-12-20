@@ -1,8 +1,15 @@
-import { listArticleTree, readArticle, wikiMeta } from './browse';
-import { ArticleNotFoundError } from './errors';
-import { extractArticleLinks } from './render';
-import type { ArticleNode, Audience, GraphEdge, GraphNode, LinkGraph, LocalGraph, PublishStatus } from './types';
-import { listWikis } from './wikis';
+import {
+  ArticleNotFoundError,
+  extractArticleLinks,
+  listArticleTree,
+  listWikis,
+  readArticle,
+  wikiMeta,
+  type ArticleNode,
+  type Audience,
+  type PublishStatus,
+} from 'diffwiki-core';
+import type { GraphEdge, GraphNode, LinkGraph } from '../client/types';
 
 // types -----------------------------------------------------------------------
 
@@ -56,32 +63,6 @@ export async function buildPublishableGraph(opts: PublishableGraphOptions = {}):
     staticMode: opts.staticMode ?? process.env.DIFFWIKI_STATIC === '1',
     showSystem: opts.showSystem ?? false,
   });
-}
-
-/**
- * Slice the local neighbourhood of `focusId`: the focus, its direct link neighbours,
- * its tag hubs, and its co-tagged sibling articles. `include` prunes to the given
- * wiki slug set before slicing (tag hubs kept).
- */
-export function localGraph(
-  graph: LinkGraph,
-  focusId: string,
-  include?: ReadonlySet<string>,
-  siblingCap = 12,
-): LocalGraph {
-  const scoped: LinkGraph = include
-    ? {
-        nodes: graph.nodes.filter((n) => n.kind === 'tag' || include.has(n.wiki)),
-        edges: graph.edges,
-      }
-    : graph;
-  const byId = new Map(scoped.nodes.map((n) => [n.id, n]));
-  if (!byId.has(focusId)) return { focus: focusId, nodes: [], edges: [] };
-
-  const keep = collectLocalKeepSet(scoped, byId, focusId, siblingCap);
-  const nodes = scoped.nodes.filter((n) => keep.has(n.id));
-  const edges = scoped.edges.filter((e) => keep.has(e.source) && keep.has(e.target));
-  return { focus: focusId, nodes, edges };
 }
 
 // helpers ---------------------------------------------------------------------
@@ -149,29 +130,6 @@ function assembleGraph(raw: RawGraphData): LinkGraph {
   }
 
   return { nodes, edges };
-}
-
-function collectLocalKeepSet(
-  scoped: LinkGraph,
-  byId: Map<string, GraphNode>,
-  focusId: string,
-  siblingCap: number,
-): Set<string> {
-  const keep = new Set<string>([focusId]);
-  for (const e of scoped.edges) {
-    if (e.source === focusId && byId.has(e.target)) keep.add(e.target);
-    if (e.target === focusId && byId.has(e.source)) keep.add(e.source);
-  }
-  const focusTagHubs = new Set([...keep].filter((id) => byId.get(id)?.kind === 'tag'));
-  let siblings = 0;
-  for (const e of scoped.edges) {
-    if (siblings >= siblingCap) break;
-    if (e.kind === 'tag' && focusTagHubs.has(e.target) && byId.has(e.source) && !keep.has(e.source)) {
-      keep.add(e.source);
-      siblings++;
-    }
-  }
-  return keep;
 }
 
 async function collectArticle(
