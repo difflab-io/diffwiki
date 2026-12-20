@@ -12,7 +12,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Put generic, non-domain TypeScript utilities in private `libs/tsutils` (`@diffwiki/tsutils`), organized as one submodule per extension family (`fsx`, `processx`, `semver`, `migrations`, etc.).
 - Place Node/server-only utilities under `src/server/<module>` (exported as `./server/<module>`) and browser/client-only utilities under `src/client/<module>` (exported as `./client/<module>`) inside `@diffwiki/tsutils`; keep isomorphic utilities at `src/<module>`.
 - Isolate TypeScript/JS CLI installation, shim detection, and package-manager update helpers in private `libs/tsinstall` (`@diffwiki/tsinstall`).
-- [Proposed] Define every search backend in `libs/diffwiki-search` via `defineSearchProvider()` and register it in `SEARCH_PROVIDERS`; keep `libs/diffwiki-search/src/bm25.ts` free of Node and `diffwiki-core` runtime imports.
+- Define every search backend in `libs/diffwiki-search` via `defineSearchProvider()` and register it in `SEARCH_PROVIDERS`; keep `libs/diffwiki-search/src/bm25.ts` free of Node and `diffwiki-core` runtime imports.
 - Place end-to-end test suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`) rather than inside `apps/*` package test directories.
 - Root `mise.toml` sets `DIFFWIKI_HOME` to `.tmp/diffwiki-home` so local
   development and migration testing never touch `~/.diffwiki`. Use
@@ -29,7 +29,6 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 ## Tests
 
 - Colocate unit and integration tests beside source files as `*.spec.ts`; place end-to-end suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`).
-- [Proposed] Keep `e2e/cli/smoke.e2e.test.ts` minimal (packaged binary version and help checks); place feature behavior in dedicated `e2e/cli/<feature>.e2e.test.ts` and `e2e/wiki/<feature>.spec.ts` BDD suites.
 - Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
 - Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.

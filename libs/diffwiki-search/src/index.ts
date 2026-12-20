@@ -39,8 +39,6 @@ export type {
   SearchMode,
   SearchOutcome,
 } from './types';
-export type { QmdEngineDeps } from './qmd/engine';
-export type { RipgrepDeps } from './ripgrep';
 
 type BuiltinSearchProvider = SearchProvider<SearchEngineName>;
 
@@ -59,18 +57,9 @@ type ProviderResolution = { ok: true; provider: BuiltinSearchProvider; type?: st
 
 export { rankDocs, tokenize } from './bm25';
 export { defineSearchProvider } from './provider';
-export {
-  bm25SearchProvider,
-  buildPublishableSearchIndex,
-  buildSearchIndex,
-  nativeSearch,
-  nativeSearchProvider,
-} from './native';
-export { checkRipgrepHealth, fzfOnPath, rgOnPath, ripgrepSearchProvider, searchRipgrep } from './ripgrep';
-export { checkQmdHealth, indexQmd, parseQmdStatus, qmdSearchProvider, searchQmd } from './qmd/engine';
-export { qmdOnPath, resetQmdResolution } from './qmd/qmd';
-export { bodyPreview, enrichHits, previewFromMarkdown, rowsToHits, sanitizeSnippet, splitQmdPath } from './qmd/snippet';
-export { blankFrontmatter, contextText, parseArticleMeta } from './qmd/stripped';
+export { bm25SearchProvider, buildPublishableSearchIndex, buildSearchIndex, nativeSearchProvider } from './native';
+export { ripgrepSearchProvider } from './ripgrep';
+export { qmdSearchProvider } from './qmd/engine';
 
 /** Ordered list of all built-in search providers (`native` is always first). */
 export const SEARCH_PROVIDERS: readonly BuiltinSearchProvider[] = Object.freeze([
