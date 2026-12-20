@@ -69,6 +69,7 @@
         "@testing-library/svelte": "^5.2.8",
         "@types/d3-force": "^3.0.10",
         "@types/node": "^22.10.2",
+        "diffwiki-graph": "workspace:*",
         "diffwiki-search": "workspace:*",
         "jsdom": "^28.1.0",
         "svelte": "^5.57.0",
@@ -84,6 +85,7 @@
         "@diffwiki/tsinstall": "workspace:*",
         "@diffwiki/tsutils": "workspace:*",
         "diffwiki-core": "workspace:*",
+        "diffwiki-graph": "workspace:*",
         "diffwiki-search": "workspace:*",
       },
       "devDependencies": {
@@ -118,6 +120,16 @@
       "devDependencies": {
         "@diffwiki/tsutils": "workspace:*",
         "@types/hast": "^3.0.5",
+        "@types/node": "^22.0.0",
+      },
+    },
+    "libs/diffwiki-graph": {
+      "name": "diffwiki-graph",
+      "version": "0.20.0",
+      "dependencies": {
+        "diffwiki-core": "workspace:*",
+      },
+      "devDependencies": {
         "@types/node": "^22.0.0",
       },
     },
@@ -1084,6 +1096,8 @@
     "diffwiki-app": ["diffwiki-app@workspace:apps/wiki"],
 
     "diffwiki-core": ["diffwiki-core@workspace:libs/diffwiki-core"],
+
+    "diffwiki-graph": ["diffwiki-graph@workspace:libs/diffwiki-graph"],
 
     "diffwiki-search": ["diffwiki-search@workspace:libs/diffwiki-search"],
 

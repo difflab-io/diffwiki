@@ -23,6 +23,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Keep custom UI primitives in private `libs/ui` (`@diffwiki/ui`) free of
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
+- [Proposed] Isolate graph algorithms and client/server graph projections in `libs/diffwiki-graph` (`diffwiki-graph/server`, `diffwiki-graph/client`) rather than `libs/diffwiki-core`, and place graph architecture docs under `docs/architecture/graph/`.
 - Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a subdirectory with sub-docs for complex libs and apps), scaffolded with the Difflab `software-architecture-design` template.
 - Document library APIs under `### Interfaces and Contracts` in `docs/architecture/<lib>.md` with structured Markdown reference tables (grouped by subpath with export, signature, runtime, and concise usage examples).
 
@@ -32,6 +33,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
 - Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
+- [Proposed] Assert tight latency bounds (such as `<= 2000ms` and zero `/api/*` requests) in precomputed static-export E2E tests to verify precomputation eliminates runtime lag.
 
 ## TypeScript modules
 

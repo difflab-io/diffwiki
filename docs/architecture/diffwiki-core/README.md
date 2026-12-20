@@ -60,7 +60,7 @@ Detailed design notes for complex subsystems live alongside this overview under 
 
 - `docs/architecture/collections.md` — collection registry and storage layout
 - `docs/architecture/source-metadata.md` — raw source metadata mirrors
-- `docs/architecture/knowledge-graph.md` — wikilink graph construction
+- `docs/architecture/graph/server.md` — `libs/diffwiki-graph` wikilink graph construction and filtering
 - `docs/architecture/search.md` — native BM25 and search provider integration
 - `docs/architecture/static-site-generation.md` — static export pipeline
 

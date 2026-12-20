@@ -1,11 +1,20 @@
 import { listArticleTree, readArticle, wikiMeta } from './browse';
 import { ArticleNotFoundError, WikiNotFoundError } from './errors';
 import { fileTimestamps } from './git';
-import { buildLinkGraph, localGraph } from './graph';
 import { readSiteConfig } from './project';
 import { renderArticle } from './render';
 import { wikiGitStatus } from './repo';
-import type { ArticleNode, ListingEntry, PageData, SiteConfig, TreeNode, WikiEntry, WikiInfo, WikiTree } from './types';
+import type {
+  ArticleNode,
+  ListingEntry,
+  LocalGraph,
+  PageData,
+  SiteConfig,
+  TreeNode,
+  WikiEntry,
+  WikiInfo,
+  WikiTree,
+} from './types';
 import { listWikis } from './wikis';
 
 // api -------------------------------------------------------------------------
@@ -64,7 +73,7 @@ export async function buildNavTree(opts?: { showSystem?: boolean }): Promise<Wik
 export async function resolvePage(
   wiki: string,
   slug: string,
-  opts?: { include?: ReadonlySet<string> },
+  opts?: { localGraph?: LocalGraph },
 ): Promise<PageData | null> {
   try {
     const art = await readArticle(wiki, slug);
@@ -74,7 +83,7 @@ export async function resolvePage(
       isIndex: art.isIndex,
     });
     const { created, updated } = await fileTimestamps(art.path);
-    const graph = localGraph(await buildLinkGraph(), `${art.wiki}/${art.slug}`, opts?.include);
+    const graph: LocalGraph = opts?.localGraph ?? { focus: `${art.wiki}/${art.slug}`, nodes: [], edges: [] };
     return {
       kind: 'doc',
       wiki: art.wiki,

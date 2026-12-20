@@ -65,7 +65,7 @@ flowchart LR
 - [Wikis & Git Discovery](architecture/wikis.md) — `WikiEntry`, `diffwiki.yaml` vs `docs/`, `repoId + subPath`, `canPush()`, and safe removal.
 - [Static Site Generation](architecture/static-site-generation.md) — SvelteKit `IS_STATIC` seam, default-wiki export, base-path handling.
 - [Search](architecture/search.md) — shared BM25 scorer, wiki + prefix filtering, `search-index.json`.
-- [Knowledge Graph](architecture/knowledge-graph.md) — `buildLinkGraph`, `localGraph`, subset-export parity.
+- [Knowledge Graph](architecture/graph/index.md) — `libs/diffwiki-graph` (`server` + `client`), `ForceGraph` UI, and subset-export parity.
 - [Source Metadata & Provenance](architecture/source-metadata.md) — per-wiki `~/.diffwiki/wikis/<slug>/meta/` layout and capture contracts.
 - [App Shell](architecture/app-shell.md) — three-column responsive layout and tokens.
 - [Agent Skills](agent-skills.md) — `dw-*` skills and shared authoring agents.

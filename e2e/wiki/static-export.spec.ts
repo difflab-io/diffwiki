@@ -4,6 +4,8 @@ import { test, expect, request } from '@playwright/test';
 import { E2E_SCREENSHOTS_DIR } from './global-setup';
 import { STATIC_URL } from './playwright.config';
 
+const PRECOMPUTED_LATENCY_MS = 2_000;
+
 test.describe('static export — HTTP smoke (search-index + nav-tree + wikis)', () => {
   test('search-index.json is reachable and is a non-empty array with tags', async () => {
     // Arrange
@@ -124,17 +126,26 @@ test.describe('static export — browser hydration and search', () => {
 
   test('submitting a query runs client-side search and shows a matching result', async ({ page }) => {
     // Arrange
+    const apiRequests: string[] = [];
+    page.on('request', (req) => {
+      if (new URL(req.url()).pathname.startsWith('/api/')) apiRequests.push(req.url());
+    });
     const box = page.getByRole('searchbox').first();
 
     // Act
     await box.fill('introduction');
+    const startedAt = performance.now();
     await box.press('Enter');
+    const results = page.getByTestId('search-results');
+    await expect(results.getByRole('link', { name: /introduction/i }).first()).toBeVisible({
+      timeout: PRECOMPUTED_LATENCY_MS,
+    });
+    const elapsedMs = performance.now() - startedAt;
 
     // Assert
     await expect(page).toHaveURL(/\/search\?q=introduction/);
-    const results = page.getByTestId('search-results');
-    await expect(results).toBeVisible({ timeout: 10_000 });
-    await expect(results.getByRole('link', { name: /introduction/i }).first()).toBeVisible({ timeout: 5_000 });
+    expect(elapsedMs, `client-side search took ${Math.round(elapsedMs)}ms`).toBeLessThanOrEqual(PRECOMPUTED_LATENCY_MS);
+    expect(apiRequests, 'static search must never call /api/*').toEqual([]);
   });
 
   test('clicking a search result navigates to the article and it hydrates', async ({ page }) => {
@@ -177,6 +188,48 @@ test.describe('static export — browser hydration and search', () => {
     const results = page.getByTestId('search-results');
     await expect(results).toBeVisible({ timeout: 10_000 });
     await expect(results.getByRole('link', { name: /introduction/i }).first()).toBeVisible({ timeout: 5_000 });
+  });
+
+  test('knowledge graph overlay hydrates fast from precomputed _data/graph.json with zero /api/* calls', async ({
+    page,
+  }) => {
+    // Arrange — right-hand aside (graph + TOC) renders at desktop breakpoint (>= 1344px)
+    const requests: string[] = [];
+    page.on('request', (req) => {
+      requests.push(req.url());
+    });
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.goto(`${STATIC_URL}/notes/intro`, { waitUntil: 'load' });
+    const expandBtn = page.getByRole('button', { name: /expand knowledge graph/i });
+    await expect(expandBtn).toBeAttached({ timeout: PRECOMPUTED_LATENCY_MS });
+    // Sidebar preview nodes render only after client hydration attaches d3-force effects.
+    await expect(page.locator('svg[aria-label="Knowledge graph"] circle').first()).toBeVisible({
+      timeout: PRECOMPUTED_LATENCY_MS,
+    });
+    const dialog = page.getByRole('dialog');
+
+    // Act
+    const startedAt = performance.now();
+    await expandBtn.click();
+    await expect(dialog).toBeVisible({ timeout: PRECOMPUTED_LATENCY_MS });
+    await expect(dialog.getByRole('img', { name: /knowledge graph/i })).toBeVisible({
+      timeout: PRECOMPUTED_LATENCY_MS,
+    });
+    await expect(dialog.locator('svg circle').first()).toBeVisible({ timeout: PRECOMPUTED_LATENCY_MS });
+    const elapsedMs = performance.now() - startedAt;
+
+    // Assert
+    expect(elapsedMs, `graph overlay hydrated in ${Math.round(elapsedMs)}ms`).toBeLessThanOrEqual(
+      PRECOMPUTED_LATENCY_MS,
+    );
+    expect(
+      requests.some((u) => new URL(u).pathname.endsWith('/_data/graph.json')),
+      'overlay must fetch precomputed _data/graph.json',
+    ).toBe(true);
+    expect(
+      requests.filter((u) => new URL(u).pathname.startsWith('/api/')),
+      'static graph must never call /api/*',
+    ).toEqual([]);
   });
 });
 
@@ -259,5 +312,28 @@ test.describe('static export — draft/private articles are skipped', () => {
     expect(paths).not.toContain('/notes/archive/old-note');
     expect(idx.map((d) => d.slug)).not.toContain('archive/old-note');
     expect(oldNoteRes.status()).toBe(404);
+  });
+
+  test('draft/private articles and private folder subtrees are excluded from _data/graph.json', async () => {
+    // Arrange
+    const ctx = await request.newContext({ baseURL: STATIC_URL });
+
+    // Act
+    const res = await ctx.get('/_data/graph.json');
+    const graph = (await res.json()) as {
+      nodes: { id: string }[];
+      edges: { source: string; target: string }[];
+    };
+    await ctx.dispose();
+
+    // Assert
+    expect(res.status()).toBe(200);
+    const ids = graph.nodes.map((n) => n.id);
+    expect(ids).toContain('notes/intro');
+    expect(ids).not.toContain('notes/scratchpad');
+    expect(ids).not.toContain('notes/confidential');
+    expect(ids).not.toContain('notes/archive');
+    expect(ids).not.toContain('notes/archive/old-note');
+    expect(graph.edges.every((e) => ids.includes(e.source) && ids.includes(e.target))).toBe(true);
   });
 });

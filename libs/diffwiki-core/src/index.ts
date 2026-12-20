@@ -2,8 +2,8 @@
  * diffwiki-core -- public API.
  *
  * Exports state, Git discovery, sync, copy-only migration, article CRUD,
- * rendering, link graphs, static site builders, linting, metadata, and logging.
- * Search engines and BM25 ranking live in `diffwiki-search`.
+ * rendering, static site builders, linting, metadata, and logging.
+ * Search engines live in `diffwiki-search`; link graphs live in `diffwiki-graph`.
  *
  * @module
  */
@@ -59,5 +59,4 @@ export type { DiffwikiLogLevel } from './logger';
 // Content rendering and browsing
 export * from './browse';
 export * from './render';
-export * from './graph';
 export * from './edit';

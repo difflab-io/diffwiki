@@ -31,7 +31,7 @@ export default defineConfig({
     exclude: ['diffwiki-core'],
   },
   ssr: {
-    noExternal: [/^diffwiki-search/],
+    noExternal: [/^diffwiki-search/, /^diffwiki-graph/],
     external: ['diffwiki-core', 'chokidar'],
   },
   plugins: [tailwindcss(), sveltekit()],

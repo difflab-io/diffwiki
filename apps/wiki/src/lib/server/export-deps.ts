@@ -1,3 +1,4 @@
 // api -------------------------------------------------------------------------
 
-export { buildSearchIndex } from 'diffwiki-search';
+export { buildPublishableGraph, localGraph } from 'diffwiki-graph/server';
+export { buildPublishableSearchIndex } from 'diffwiki-search';

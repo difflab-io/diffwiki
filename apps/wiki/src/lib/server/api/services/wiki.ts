@@ -1,12 +1,10 @@
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { Logger } from '@logtape/logtape';
 import {
-  buildLinkGraph,
   buildNavTree,
   buildSiteConfig,
   buildWikis,
   InvalidTargetError,
-  invalidateLinkGraph,
   LegacyMigrationRequiredError,
   openWikiByUrl,
   refreshWiki,
@@ -22,6 +20,7 @@ import {
   type WikiInfo,
   type WikiTree,
 } from 'diffwiki-core';
+import { buildLinkGraph, invalidateLinkGraph, localGraph } from 'diffwiki-graph/server';
 import { subscribe, type ArticleChange } from '../../watch';
 
 // types -----------------------------------------------------------------------
@@ -47,6 +46,7 @@ export interface WikiServiceOptions {
   readonly invalidateLinkGraph?: typeof invalidateLinkGraph;
   readonly resolvePage?: typeof resolvePage;
   readonly buildLinkGraph?: typeof buildLinkGraph;
+  readonly localGraph?: typeof localGraph;
   readonly buildSiteConfig?: typeof buildSiteConfig;
   readonly subscribeWatch?: typeof subscribe;
   readonly logger?: Logger;
@@ -65,6 +65,7 @@ export class WikiService {
   private readonly invalidateLinkGraphFn: typeof invalidateLinkGraph;
   private readonly resolvePageFn: typeof resolvePage;
   private readonly buildLinkGraphFn: typeof buildLinkGraph;
+  private readonly localGraphFn: typeof localGraph;
   private readonly buildSiteConfigFn: typeof buildSiteConfig;
   private readonly subscribeWatchFn: typeof subscribe;
   private readonly logger: Logger;
@@ -79,6 +80,7 @@ export class WikiService {
     this.invalidateLinkGraphFn = options.invalidateLinkGraph ?? invalidateLinkGraph;
     this.resolvePageFn = options.resolvePage ?? resolvePage;
     this.buildLinkGraphFn = options.buildLinkGraph ?? buildLinkGraph;
+    this.localGraphFn = options.localGraph ?? localGraph;
     this.buildSiteConfigFn = options.buildSiteConfig ?? buildSiteConfig;
     this.subscribeWatchFn = options.subscribeWatch ?? subscribe;
     this.logger = options.logger ?? createLibLogger('diffwiki', 'wiki');
@@ -134,7 +136,12 @@ export class WikiService {
   async readPage(wiki: string, slug: string): Promise<PageData | null> {
     const page = await this.resolvePageFn(wiki, slug);
     this.logger.debug('read page', { wiki, slug, found: page != null });
-    return page;
+    if (page?.kind !== 'doc') return page;
+    const fullGraph = await this.buildLinkGraphFn();
+    return {
+      ...page,
+      graph: this.localGraphFn(fullGraph, `${page.wiki}/${page.slug}`),
+    };
   }
 
   async getLinkGraph(): Promise<LinkGraph> {

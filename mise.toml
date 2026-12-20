@@ -338,7 +338,7 @@ exec node apps/diffwiki/dist/bin.js "$@"
 
 [tasks."dev:ui"]
 description = "Start the wiki Vite dev server against .tmp/diffwiki-home (pass 'live' for ~/.diffwiki)"
-depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
+depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-graph:build", "//libs/diffwiki-search:build"]
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -376,7 +376,7 @@ exec node apps/diffwiki/dist/bin.js migrate "$@"
 
 [tasks.dev]
 description = "Start local dev server for the wiki app (isolated .tmp/diffwiki-home)"
-depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
+depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-graph:build", "//libs/diffwiki-search:build"]
 run = "bun run --cwd apps/wiki dev"
 
 [tasks.run]

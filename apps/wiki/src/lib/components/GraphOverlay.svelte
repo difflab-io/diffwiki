@@ -11,7 +11,7 @@
   } from '@cloudvoyant/helical-svelte';
   import { ForceGraph, type ForceGraphNode } from '@diffwiki/ui';
   import { loadGraph } from '$lib/data-source';
-  import { deriveGraphView, type GraphMode } from '$lib/graph-view';
+  import { deriveGraphView, type GraphMode } from 'diffwiki-graph/client';
   import { withBase } from '$lib/paths';
   import type { LinkGraph } from '$lib/types';
 
