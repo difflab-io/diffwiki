@@ -32,7 +32,7 @@ export default defineConfig({
   },
   ssr: {
     noExternal: [/^diffwiki-search/, /^diffwiki-graph/],
-    external: ['diffwiki-core', 'chokidar'],
+    external: ['diffwiki-core', 'chokidar', '@vscode/ripgrep'],
   },
   plugins: [tailwindcss(), sveltekit()],
 });

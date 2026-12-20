@@ -250,7 +250,7 @@ async function executeProviderSearch(
 
   try {
     if (!(await provider.isAvailable())) {
-      throw new Error(`${provider.name} is not available on PATH`);
+      throw new Error(`${provider.name} is not available`);
     }
     const providerOpts: QueryOptions = {
       ...opts,

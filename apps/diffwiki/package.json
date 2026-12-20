@@ -42,6 +42,9 @@
     "@logtape/file": "^2.2.4",
     "commander": "^13.0.0"
   },
+  "optionalDependencies": {
+    "@vscode/ripgrep": "^1.18.0"
+  },
   "devDependencies": {
     "@diffwiki/tsinstall": "workspace:*",
     "@diffwiki/tsutils": "workspace:*",

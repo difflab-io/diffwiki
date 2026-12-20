@@ -83,7 +83,7 @@ A static build renders the same React shell and layout as the live app (see [`ap
 | Area | Live app | Static export |
 |------|----------|---------------|
 | Data loading | Route loaders call `createServerFn` RPCs | Loaders fetch pre-generated JSON under `${BASE_URL}_data/` (the `data-source` seam) |
-| Search | `/search` runs native BM25 **or** a plugin engine (qmd / ripgrep) on the server | Same `/search` page, but it runs the **same** native BM25 (`rankDocs`) client-side over `search-index.json`; plugin engines are server-only (no mode dropdown) |
+| Search | `/search` runs `native` BM25, `ripgrep` (bundled `@vscode/ripgrep` + in-process `fzf`), or optional `qmd` on the server via `/api/search` | Same `/search` page runs browser-safe `diffwiki-search/bm25` (`rankDocs`) client-side over precomputed `search-index.json`; `ripgrep` and `qmd` are server/CLI-only and excluded from exported bundles (no mode dropdown) |
 | Sidebar git badges | External collections show branch + "behind remote" | Omitted (git state is unavailable); the exporter logs a `console.warn` per affected collection |
 | Live reload | `/api/watch` SSE + chokidar re-render on file change | Compiled out — no server, content is frozen at export time |
 | Base path | Served at `/` | Prefixed with `--base` (`DIFFWIKI_BASE`); assets and `_data` URLs are rewritten |
