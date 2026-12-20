@@ -1,7 +1,7 @@
-import { resolvePage } from 'diffwiki-core';
+import { wikiService } from './api/services';
 
 // api -------------------------------------------------------------------------
 
 export function readPage(wiki: string, slug: string) {
-  return resolvePage(wiki, slug);
+  return wikiService.readPage(wiki, slug);
 }

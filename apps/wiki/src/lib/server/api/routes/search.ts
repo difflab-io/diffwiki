@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
-import type { ApiDeps, ApiEnv } from '../types';
+import type { SearchService } from '../services';
+import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
 
-export function createSearchRoutes(deps: Pick<ApiDeps, 'runSearch'>): Hono<ApiEnv> {
+export function createSearchRoutes(searchService: SearchService): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
   app.get('/', async (c) => {
@@ -12,16 +13,16 @@ export function createSearchRoutes(deps: Pick<ApiDeps, 'runSearch'>): Hono<ApiEn
     const prefix = c.req.query('prefix') ?? undefined;
     const engine = c.req.query('engine') ?? undefined;
     const type = c.req.query('type') ?? undefined;
-    return c.json(await deps.runSearch({ q, wiki, prefix, engine, type }));
+    return c.json(await searchService.search({ q, wiki, prefix, engine, type }));
   });
 
   return app;
 }
 
-export function createSearchModesRoutes(deps: Pick<ApiDeps, 'getSearchModes'>): Hono<ApiEnv> {
+export function createSearchModesRoutes(searchService: SearchService): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
-  app.get('/', async (c) => c.json(await deps.getSearchModes()));
+  app.get('/', async (c) => c.json(await searchService.getModes()));
 
   return app;
 }

@@ -1,7 +1,7 @@
-import { buildSiteConfig } from 'diffwiki-core';
+import { wikiService } from './api/services';
 
 // api -------------------------------------------------------------------------
 
 export function getSite() {
-  return buildSiteConfig();
+  return wikiService.getSite();
 }

@@ -24,6 +24,10 @@
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
     },
+    "./service": {
+      "types": "./src/service.ts",
+      "import": "./src/service.ts"
+    },
     "./slug": {
       "types": "./src/slug.ts",
       "import": "./src/slug.ts"

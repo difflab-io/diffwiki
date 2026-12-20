@@ -1,7 +1,7 @@
-import { buildLinkGraph } from 'diffwiki-core';
+import { wikiService } from './api/services';
 
 // api -------------------------------------------------------------------------
 
 export function getLinkGraph() {
-  return buildLinkGraph();
+  return wikiService.getLinkGraph();
 }

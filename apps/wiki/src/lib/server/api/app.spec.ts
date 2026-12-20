@@ -1,32 +1,37 @@
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
 import {
   HomeVersionTooNewError,
   InvalidTargetError,
   LegacyMigrationRequiredError,
   WikiNotFoundError,
+  type HomeVersionStatus,
   type LinkGraph,
   type PageData,
   type SiteConfig,
+  type WikiEntry,
   type WikiInfo,
   type WikiTree,
 } from 'diffwiki-core';
-import { describe, expect, it, vi } from 'vitest';
-import type { AppHealthResponse } from '../health';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleChange } from '../watch';
 import { createApiApp } from './app';
-import type { ApiDeps } from './types';
+import {
+  createHealthService,
+  createSearchService,
+  createWikiService,
+  type HealthServiceDeps,
+  type SearchServiceDeps,
+  type WikiServiceDeps,
+} from './services';
 
-function makeHealth(overrides: Partial<AppHealthResponse> = {}): AppHealthResponse {
+function makeStatus(overrides: Partial<HomeVersionStatus> = {}): HomeVersionStatus {
   return {
-    ok: true,
-    version: '0.24.0',
-    home: '/tmp/diffwiki-home',
-    status: {
-      state: 'current',
-      detectedVersion: '0.24.0',
-      targetVersion: '0.24.0',
-      pendingMigrations: [],
-      legacySignals: [],
-    },
+    state: 'current',
+    detectedVersion: '0.24.0',
+    targetVersion: '0.24.0',
+    pendingMigrations: [],
+    legacySignals: [],
     ...overrides,
   };
 }
@@ -46,6 +51,15 @@ function makeWikiInfo(slug = 'notes'): WikiInfo {
   };
 }
 
+function makeWikiEntry(slug = 'remote-kb'): WikiEntry {
+  return {
+    id: `wiki-${slug}`,
+    createdAt: '2026-12-20T00:00:00.000Z',
+    ...makeWikiInfo(slug),
+    managed: true,
+  };
+}
+
 function makeDocPage(wiki: string, slug: string): PageData {
   return {
     kind: 'doc',
@@ -60,32 +74,73 @@ function makeDocPage(wiki: string, slug: string): PageData {
   };
 }
 
-function makeDeps(overrides: Partial<ApiDeps> = {}): Partial<ApiDeps> {
+function makeHealthDeps(overrides: Partial<HealthServiceDeps> = {}): Partial<HealthServiceDeps> {
   return {
-    isStatic: () => false,
-    getAppHealth: vi.fn(async () => makeHealth()),
-    getWikis: vi.fn(async () => [makeWikiInfo()]),
-    getNavTree: vi.fn(async (): Promise<WikiTree[]> => []),
-    openRemoteWiki: vi.fn(async () => ({ wiki: makeWikiInfo('remote-kb'), created: true })),
-    refreshSingleWiki: vi.fn(async (slug) => makeWikiInfo(slug)),
-    readPage: vi.fn(async (wiki, slug): Promise<PageData | null> => makeDocPage(wiki, slug)),
-    getLinkGraph: vi.fn(async (): Promise<LinkGraph> => ({ nodes: [], edges: [] })),
-    runSearch: vi.fn(async ({ q }) => ({ q, results: [], tookMs: 1, engine: 'native' })),
-    getSearchModes: vi.fn(async () => ({
-      modes: [{ engine: 'native' as const, type: 'basic', label: 'native · bm25', available: true }],
-      default: { engine: 'native' as const, type: 'basic' },
-    })),
-    getSite: vi.fn(async (): Promise<SiteConfig> => ({ repo: 'https://github.com/difflab-io/diffwiki' })),
-    subscribeWatch: vi.fn(() => () => {}),
-    watchHeartbeatMs: 60_000,
+    version: '0.24.0',
+    resolveHome: () => '/tmp/diffwiki-home',
+    resolveTargetVersion: (version = '0.24.0') => version,
+    detectHomeVersionStatus: vi.fn(async () => makeStatus()),
     ...overrides,
   };
 }
 
+function makeWikiDeps(overrides: Partial<WikiServiceDeps> = {}): Partial<WikiServiceDeps> {
+  return {
+    isStatic: () => false,
+    showSystemEnabled: vi.fn(async () => false),
+    buildWikis: vi.fn(async () => [makeWikiInfo()]),
+    buildNavTree: vi.fn(async (): Promise<WikiTree[]> => []),
+    openWikiByUrl: vi.fn(async () => ({ wiki: makeWikiEntry('remote-kb'), created: true })),
+    refreshWiki: vi.fn(async (slug?: string) => [makeWikiEntry(slug ?? 'notes')]),
+    invalidateLinkGraph: vi.fn(),
+    resolvePage: vi.fn(async (wiki, slug): Promise<PageData | null> => makeDocPage(wiki, slug)),
+    buildLinkGraph: vi.fn(async (): Promise<LinkGraph> => ({ nodes: [], edges: [] })),
+    buildSiteConfig: vi.fn(async (): Promise<SiteConfig> => ({ repo: 'https://github.com/difflab-io/diffwiki' })),
+    subscribeWatch: vi.fn(() => () => {}),
+    ...overrides,
+  };
+}
+
+function makeSearchDeps(overrides: Partial<SearchServiceDeps> = {}): Partial<SearchServiceDeps> {
+  let tick = 100;
+  return {
+    showSystemEnabled: vi.fn(async () => false),
+    listWikis: vi.fn(async () => [makeWikiEntry('notes')]),
+    search: vi.fn(async () => ({ hits: [], engine: 'native' as const, fellBackToNative: false })),
+    listSearchModes: vi.fn(async () => [
+      { engine: 'native' as const, type: 'basic', label: 'native · bm25', available: true },
+    ]),
+    resolveDefaultSearchMode: vi.fn(async () => ({ engine: 'native' as const, type: 'basic' })),
+    now: () => (tick += 5),
+    ...overrides,
+  };
+}
+
+function makeTestApp(
+  opts: {
+    health?: Partial<HealthServiceDeps>;
+    wiki?: Partial<WikiServiceDeps>;
+    search?: Partial<SearchServiceDeps>;
+    watchHeartbeatMs?: number;
+  } = {},
+) {
+  return createApiApp({
+    healthService: createHealthService({ deps: makeHealthDeps(opts.health) }),
+    wikiService: createWikiService({ deps: makeWikiDeps(opts.wiki) }),
+    searchService: createSearchService({ deps: makeSearchDeps(opts.search) }),
+    watchHeartbeatMs: opts.watchHeartbeatMs ?? 60_000,
+  });
+}
+
 describe('given the Hono /api/* application', () => {
+  afterEach(() => {
+    resetSync();
+    vi.restoreAllMocks();
+  });
+
   it('when requesting /api/health, /api/wikis, /api/nav-tree, /api/graph, /api/site, and /api/search-modes, then each returns JSON 200', async () => {
     // Arrange
-    const app = createApiApp(makeDeps());
+    const app = makeTestApp();
 
     // Act
     const [health, wikis, navTree, graph, site, modes] = await Promise.all([
@@ -108,13 +163,13 @@ describe('given the Hono /api/* application', () => {
     expect(modes.status).toBe(200);
   });
 
-  it('when requesting /api/doc/:wiki with empty or nested slugs, then readPage receives decoded wiki and slug and 404s when missing', async () => {
+  it('when requesting /api/doc/:wiki with empty or nested slugs, then resolvePage receives decoded wiki and slug and 404s when missing', async () => {
     // Arrange
-    const readPage = vi.fn(async (wiki: string, slug: string): Promise<PageData | null> => {
+    const resolvePage = vi.fn(async (wiki: string, slug: string): Promise<PageData | null> => {
       if (slug === 'missing') return null;
       return makeDocPage(wiki, slug);
     });
-    const app = createApiApp(makeDeps({ readPage }));
+    const app = makeTestApp({ wiki: { resolvePage } });
 
     // Act
     const rootRes = await app.request('/api/doc/notes');
@@ -123,44 +178,52 @@ describe('given the Hono /api/* application', () => {
 
     // Assert
     expect(rootRes.status).toBe(200);
-    expect(readPage).toHaveBeenCalledWith('notes', '');
+    expect(resolvePage).toHaveBeenCalledWith('notes', '');
     expect(nestedRes.status).toBe(200);
-    expect(readPage).toHaveBeenCalledWith('notes', 'guides/getting started');
+    expect(resolvePage).toHaveBeenCalledWith('notes', 'guides/getting started');
     expect(missingRes.status).toBe(404);
     expect(await missingRes.json()).toEqual({ error: 'Not found' });
   });
 
-  it('when querying /api/search with parameters, then q, w, prefix, engine, and type are forwarded to runSearch', async () => {
+  it('when querying /api/search with parameters, then q, w, prefix, engine, and type are forwarded to SearchService', async () => {
     // Arrange
-    const runSearch = vi.fn(async ({ q }) => ({ q, results: [], tookMs: 2, engine: 'ripgrep' }));
-    const app = createApiApp(makeDeps({ runSearch }));
+    const search = vi.fn(async () => ({ hits: [], engine: 'ripgrep' as const, fellBackToNative: false }));
+    const app = makeTestApp({ search: { search } });
 
     // Act
     const res = await app.request('/api/search?q=hono&w=notes&prefix=guides&engine=ripgrep&type=fuzzy');
 
     // Assert
     expect(res.status).toBe(200);
-    expect(runSearch).toHaveBeenCalledWith({
-      q: 'hono',
+    expect(search).toHaveBeenCalledWith('hono', {
       wiki: 'notes',
       prefix: 'guides',
       engine: 'ripgrep',
       type: 'fuzzy',
+      showSystem: false,
     });
   });
 
-  it('when posting to /api/wikis/open and /api/wikis/:slug/refresh, then validation, static-mode 403, and domain error codes are preserved', async () => {
+  it('when posting to /api/wikis/open and /api/wikis/:slug/refresh, then validation, static-mode 403, graph invalidation, and domain error codes are preserved', async () => {
     // Arrange
-    const openRemoteWiki = vi.fn(async (url: string) => {
+    const invalidateLinkGraph = vi.fn();
+    const openWikiByUrl = vi.fn(async ({ url }: { url: string; subPath?: string }) => {
       if (url === 'bad') throw new InvalidTargetError('bad', 'expected a Git URL');
-      return { wiki: makeWikiInfo('remote-kb'), created: true };
+      return { wiki: makeWikiEntry('remote-kb'), created: true };
     });
-    const refreshSingleWiki = vi.fn(async (slug: string) => {
+    const refreshWiki = vi.fn(async (slug?: string) => {
       if (slug === 'unknown') throw new WikiNotFoundError(slug);
-      return makeWikiInfo(slug);
+      return [makeWikiEntry(slug ?? 'notes')];
     });
-    const dynamicApp = createApiApp(makeDeps({ openRemoteWiki, refreshSingleWiki }));
-    const staticApp = createApiApp(makeDeps({ isStatic: () => true }));
+    const dynamicApp = makeTestApp({
+      wiki: {
+        openWikiByUrl,
+        refreshWiki,
+        invalidateLinkGraph,
+        buildWikis: vi.fn(async () => [makeWikiInfo('notes'), makeWikiInfo('remote-kb')]),
+      },
+    });
+    const staticApp = makeTestApp({ wiki: { isStatic: () => true } });
 
     // Act
     const okOpen = await dynamicApp.request('/api/wikis/open', {
@@ -188,7 +251,8 @@ describe('given the Hono /api/* application', () => {
 
     // Assert
     expect(okOpen.status).toBe(200);
-    expect(openRemoteWiki).toHaveBeenCalledWith('https://github.com/org/repo', 'docs');
+    expect(openWikiByUrl).toHaveBeenCalledWith({ url: 'https://github.com/org/repo', subPath: 'docs' });
+    expect(invalidateLinkGraph).toHaveBeenCalledTimes(1);
     expect(badJson.status).toBe(400);
     expect(badTarget.status).toBe(400);
     expect(staticOpen.status).toBe(403);
@@ -198,32 +262,28 @@ describe('given the Hono /api/* application', () => {
 
   it('when a route throws LegacyMigrationRequiredError or HomeVersionTooNewError, then the error middleware returns structured HTTP 503', async () => {
     // Arrange
-    const legacyHealth = makeHealth({
-      ok: false,
-      status: {
-        state: 'migration-required',
-        detectedVersion: '0.19.0',
-        targetVersion: '0.24.0',
-        pendingMigrations: ['0.24.0-wikis'],
-        legacySignals: ['registry.json'],
-      },
+    const legacyStatus = makeStatus({
+      state: 'migration-required',
+      detectedVersion: '0.19.0',
+      pendingMigrations: ['0.24.0-wikis'],
+      legacySignals: ['registry.json'],
     });
-    const migrationApp = createApiApp(
-      makeDeps({
-        getAppHealth: vi.fn(async () => legacyHealth),
-        getWikis: vi.fn(async () => {
+    const migrationApp = makeTestApp({
+      health: { detectHomeVersionStatus: vi.fn(async () => legacyStatus) },
+      wiki: {
+        buildWikis: vi.fn(async () => {
           throw new LegacyMigrationRequiredError('0.19.0', '0.24.0', ['registry.json']);
         }),
-      }),
-    );
-    const tooNewApp = createApiApp(
-      makeDeps({
-        getAppHealth: vi.fn(async () => legacyHealth),
-        getLinkGraph: vi.fn(async () => {
+      },
+    });
+    const tooNewApp = makeTestApp({
+      health: { detectHomeVersionStatus: vi.fn(async () => legacyStatus) },
+      wiki: {
+        buildLinkGraph: vi.fn(async () => {
           throw new HomeVersionTooNewError('0.99.0', '0.24.0');
         }),
-      }),
-    );
+      },
+    });
 
     // Act
     const migRes = await migrationApp.request('/api/wikis');
@@ -246,14 +306,14 @@ describe('given the Hono /api/* application', () => {
     // Arrange
     let listener: ((change: ArticleChange) => void) | undefined;
     const unsub = vi.fn();
-    const app = createApiApp(
-      makeDeps({
+    const app = makeTestApp({
+      wiki: {
         subscribeWatch: (fn) => {
           listener = fn;
           return unsub;
         },
-      }),
-    );
+      },
+    });
     const controller = new AbortController();
 
     // Act
@@ -272,5 +332,60 @@ describe('given the Hono /api/* application', () => {
     expect(first).toBe(': connected\n\n');
     expect(second).toBe('data: {"wiki":"notes","slug":"intro","type":"change"}\n\n');
     expect(unsub).toHaveBeenCalledTimes(1);
+  });
+
+  it('when custom loggers are injected into health, wiki, and search services, then API requests emit structured records to those loggers', async () => {
+    // Arrange
+    const records: LogRecord[] = [];
+    configureSync({
+      sinks: { capture: (record) => records.push(record) },
+      loggers: [
+        { category: ['test'], lowestLevel: 'debug', sinks: ['capture'] },
+        { category: [], lowestLevel: 'fatal', sinks: [] },
+      ],
+    });
+    const app = createApiApp({
+      healthService: createHealthService({
+        logger: createLibLogger('test', 'health'),
+        deps: makeHealthDeps(),
+      }),
+      wikiService: createWikiService({
+        logger: createLibLogger('test', 'wiki'),
+        deps: makeWikiDeps(),
+      }),
+      searchService: createSearchService({
+        logger: createLibLogger('test', 'search'),
+        deps: makeSearchDeps({
+          search: vi.fn(async () => ({
+            hits: [],
+            engine: 'native' as const,
+            fellBackToNative: true,
+            error: 'qmd unavailable, fell back to native',
+          })),
+        }),
+      }),
+    });
+
+    // Act
+    const [healthRes, wikisRes, searchRes] = await Promise.all([
+      app.request('/api/health'),
+      app.request('/api/wikis'),
+      app.request('/api/search?q=fallback&engine=qmd'),
+    ]);
+
+    // Assert
+    expect(healthRes.status).toBe(200);
+    expect(wikisRes.status).toBe(200);
+    expect(searchRes.status).toBe(200);
+    expect(records.some((r) => r.category.join('.') === 'test.health' && r.level === 'debug')).toBe(true);
+    expect(records.some((r) => r.category.join('.') === 'test.wiki' && r.level === 'debug')).toBe(true);
+    expect(
+      records.some(
+        (r) =>
+          r.category.join('.') === 'test.search' &&
+          r.level === 'warning' &&
+          r.properties.error === 'qmd unavailable, fell back to native',
+      ),
+    ).toBe(true);
   });
 });

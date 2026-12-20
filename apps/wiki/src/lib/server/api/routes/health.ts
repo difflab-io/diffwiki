@@ -1,12 +1,13 @@
 import { Hono } from 'hono';
-import type { ApiDeps, ApiEnv } from '../types';
+import type { HealthService } from '../services';
+import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
 
-export function createHealthRoutes(deps: Pick<ApiDeps, 'getAppHealth'>): Hono<ApiEnv> {
+export function createHealthRoutes(healthService: HealthService): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
-  app.get('/', async (c) => c.json(await deps.getAppHealth()));
+  app.get('/', async (c) => c.json(await healthService.getHealth()));
 
   return app;
 }

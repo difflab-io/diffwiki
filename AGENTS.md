@@ -41,6 +41,8 @@ Use `// types`, `// api`, and `// helpers` section labels, followed by a space
 and hyphens through column 80. Keep implementation details in helpers; exported
 functions and runtime constants belong in the API section. Omit empty sections.
 
+- [Proposed] Define app-level server services with `defineService()` from `@diffwiki/tsutils/service` so each service accepts injectable loggers and dependencies for app state, logging, and HTTP error mapping while keeping pure domain logic in `libs/*`.
+
 ## Git
 
 Use Conventional Commits with an imperative subject of at most 72 characters.

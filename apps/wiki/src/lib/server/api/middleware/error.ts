@@ -1,6 +1,6 @@
 import { getLogger, HomeVersionTooNewError, LegacyMigrationRequiredError, WikiNotFoundError } from 'diffwiki-core';
 import type { Context, ErrorHandler } from 'hono';
-import type { getAppHealth } from '../../health';
+import type { HealthService } from '../services';
 import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
@@ -11,10 +11,10 @@ const log = getLogger('api');
  * Centralized Hono error handler translating domain and home-version errors
  * into structured HTTP JSON responses.
  */
-export function createErrorHandler(getHealth: typeof getAppHealth): ErrorHandler<ApiEnv> {
+export function createErrorHandler(healthService: HealthService): ErrorHandler<ApiEnv> {
   return async function handleApiError(error: unknown, c: Context<ApiEnv>): Promise<Response> {
     if (error instanceof LegacyMigrationRequiredError || error instanceof HomeVersionTooNewError) {
-      const health = await getHealth();
+      const health = await healthService.getHealth();
       const command = error instanceof LegacyMigrationRequiredError ? 'diffwiki migrate' : 'diffwiki update';
       log.warn('blocked request due to home version mismatch', {
         method: c.req.method,

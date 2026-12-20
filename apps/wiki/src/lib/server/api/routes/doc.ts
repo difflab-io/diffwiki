@@ -1,14 +1,15 @@
 import { Hono } from 'hono';
-import type { ApiDeps, ApiEnv } from '../types';
+import type { WikiService } from '../services';
+import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
 
-export function createDocRoutes(deps: Pick<ApiDeps, 'readPage'>): Hono<ApiEnv> {
+export function createDocRoutes(wikiService: WikiService): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
   app.get('/:wiki', async (c) => {
     const wiki = c.req.param('wiki');
-    const page = await deps.readPage(wiki, '');
+    const page = await wikiService.readPage(wiki, '');
     if (!page) return c.json({ error: 'Not found' }, 404);
     return c.json(page);
   });
@@ -16,7 +17,7 @@ export function createDocRoutes(deps: Pick<ApiDeps, 'readPage'>): Hono<ApiEnv> {
   app.get('/:wiki/*', async (c) => {
     const wiki = c.req.param('wiki');
     const slug = extractDocSlug(c.req.path);
-    const page = await deps.readPage(wiki, slug);
+    const page = await wikiService.readPage(wiki, slug);
     if (!page) return c.json({ error: 'Not found' }, 404);
     return c.json(page);
   });

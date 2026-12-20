@@ -1,12 +1,13 @@
 import { Hono } from 'hono';
-import type { ApiDeps, ApiEnv } from '../types';
+import type { WikiService } from '../services';
+import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
 
-export function createSiteRoutes(deps: Pick<ApiDeps, 'getSite'>): Hono<ApiEnv> {
+export function createSiteRoutes(wikiService: WikiService): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
-  app.get('/', async (c) => c.json(await deps.getSite()));
+  app.get('/', async (c) => c.json(await wikiService.getSite()));
 
   return app;
 }

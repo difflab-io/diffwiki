@@ -6,7 +6,7 @@
 
 ## Requirement
 
-- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/logx`, `./server/netx`, `./server/processx`).
+- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./service`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/logx`, `./server/netx`, `./server/processx`).
 - Keep isomorphic modules and the root barrel (`src/index.ts`) free of Node built-ins so web client bundles never pull `node:fs` or `node:child_process`.
 - Keep CLI logging strictly on `process.stderr` plus rotating file sinks (`./server/logx`) and keep console logging idempotent across Vite SSR reloads (`./logx`).
 - Keep `@diffwiki/tsutils` strictly private (`"private": true`), free of diffwiki domain types, and within `oxlint` complexity limits.
@@ -30,14 +30,17 @@ flowchart LR
   Cli --> Proc
   Wiki["apps/wiki"] --> Logx
   Wiki --> Pathx["tsutils/pathx"]
+  Wiki --> Service["tsutils/service"]
   Mig --> Semver
   ServerLogx --> Logx
+  Service --> Logx
 ```
 
 - `src/logx.ts`: isomorphic LogTape library logger factory, level resolution, line formatting, and idempotent console configuration.
 - `src/migrations.ts`: generic SemVer-keyed migration pipeline primitives with reverse-order rollback on failure.
 - `src/pathx.ts`: URL base-path helpers (`ensureTrailingSlash`, `withBasePath`, `stripBasePath`) and directory containment guard (`assertPathInsideDir`).
 - `src/semver.ts`: lightweight SemVer parsing, comparison, and max selection.
+- `src/service.ts`: typed `defineService` factory pairing scoped injectable LogTape loggers with overridable dependency defaults.
 - `src/slug.ts`: lowercase filesystem-safe `slugify` and `slugifyPath`.
 - `src/server/fsx.ts`: Node-only atomic writes, executable and symlink probes, and SHA-256 verified file and tree copy helpers.
 - `src/server/logx.ts`: Node-only `process.stderr` and rotating file sink configuration.
@@ -54,6 +57,7 @@ Import from explicit subpaths rather than the root barrel. Isomorphic modules li
 | `@diffwiki/tsutils/migrations` | Browser and Node | SemVer-keyed migration pipeline with rollback |
 | `@diffwiki/tsutils/pathx` | Browser and Node | Base-path URL normalization and directory containment checks |
 | `@diffwiki/tsutils/semver` | Browser and Node | SemVer parsing, comparison, and max selection |
+| `@diffwiki/tsutils/service` | Browser and Node | Typed service factory with injectable LogTape loggers and dependency defaults |
 | `@diffwiki/tsutils/slug` | Browser and Node | Filesystem-safe title and path slugging |
 | `@diffwiki/tsutils/server/fsx` | Node only | Atomic file writes, probes, and SHA-256 verified copies |
 | `@diffwiki/tsutils/server/logx` | Node only | Stderr and rotating file sink setup for CLI processes |
@@ -155,6 +159,30 @@ const latest = maxSemver('0.22.0', '0.23.0-rc.1');
 | `compareSemver` | `(a: string, b: string) => number` | Compare two valid SemVer strings; throws `RangeError` if invalid. |
 | `maxSemver` | `(first: string, ...rest: string[]) => string` | Return the highest SemVer string among the arguments. |
 
+#### `@diffwiki/tsutils/service`
+
+**Browser and Node**
+
+```ts
+import { defineService } from '@diffwiki/tsutils/service';
+
+export const createHealthService = defineService({
+  name: 'health',
+  root: 'diffwiki',
+  create: ({ logger }) => ({
+    check: () => logger.debug('health check'),
+  }),
+});
+```
+
+| Export | Signature / Kind | Description |
+| --- | --- | --- |
+| `ServiceContext` | `interface` | Runtime `{ name, logger, deps }` passed to `create`. |
+| `ServiceOptions` | `interface` | Optional `{ logger, deps }` overrides for a service instance. |
+| `ServiceDefinition` | `interface` | Input spec `{ name, root?, scope?, defaults?, create }`. |
+| `ServiceFactory` | `type` | Callable factory tagged with `readonly serviceName`. |
+| `defineService` | `<TService, TDeps>(spec: ServiceDefinition<TService, TDeps>) => ServiceFactory<TService, TDeps>` | Build a typed service factory with default scoped LogTape logger and overridable deps. |
+
 #### `@diffwiki/tsutils/migrations`
 
 **Browser and Node**
@@ -236,7 +264,7 @@ const ready = await waitForHttp(`http://127.0.0.1:${port}`, { timeoutMs: 5000 })
 
 ### Testing
 
-Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `server/logx.spec.ts`, `server/netx.spec.ts`) guard invariants not exercised directly by E2E tests.
+Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `service.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `server/logx.spec.ts`, `server/netx.spec.ts`) guard invariants not exercised directly by E2E tests.
 
 ## References
 
