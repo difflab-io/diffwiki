@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { findFreePort } from '@diffwiki/tsutils/server/netx';
 import { seedProjectHome } from 'diffwiki-core';
 import { resolveAppLaunch } from './app';
 import { openBrowser, waitForServer } from './ui-server';
@@ -16,19 +16,7 @@ export interface PreviewOptions {
 // api -------------------------------------------------------------------------
 
 /** First free TCP port on `host` at or after `start`. */
-export async function findFreePort(start: number, host = '127.0.0.1'): Promise<number> {
-  const isFree = (port: number): Promise<boolean> =>
-    new Promise((resolve) => {
-      const srv = net.createServer();
-      srv.once('error', () => resolve(false));
-      srv.once('listening', () => srv.close(() => resolve(true)));
-      srv.listen(port, host);
-    });
-  for (let port = start; port < start + 100; port += 1) {
-    if (await isFree(port)) return port;
-  }
-  throw new Error(`No free port available in ${start}..${start + 99}`);
-}
+export { findFreePort };
 
 /** Preview the site described by the repo's single-path `diffwiki.yaml` (or `docs/`). */
 export async function runPreview(opts: PreviewOptions): Promise<void> {

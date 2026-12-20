@@ -11,8 +11,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { isExecutable, safeRealpath } from '@diffwiki/tsutils/fsx';
-import { hasCommand, runCommand, splitCommand } from '@diffwiki/tsutils/processx';
+import { isExecutable, safeRealpath } from '@diffwiki/tsutils/server/fsx';
+import { hasCommand, runCommand, splitCommand } from '@diffwiki/tsutils/server/processx';
 
 // types -----------------------------------------------------------------------
 

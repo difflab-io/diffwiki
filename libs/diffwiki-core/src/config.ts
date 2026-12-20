@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { atomicWriteFile } from '@diffwiki/tsutils/fsx';
+import { atomicWriteFile } from '@diffwiki/tsutils/server/fsx';
 import { DiffwikiError, WikiNotFoundError } from './errors';
 import { configPath, resolveHome } from './paths';
 import { listEnabledPlugins } from './plugins/registry';

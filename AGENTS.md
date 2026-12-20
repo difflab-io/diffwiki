@@ -10,6 +10,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Workspace structure is managed by Premise (`premise.yaml`): `apps/*`,
   `libs/*`, and `e2e/*` with Bun workspaces and per-project `mise.toml` files.
 - Put generic, non-domain TypeScript utilities in private `libs/tsutils` (`@diffwiki/tsutils`), organized as one submodule per extension family (`fsx`, `processx`, `semver`, `migrations`, etc.).
+- Place Node/server-only utilities under `src/server/<module>` (exported as `./server/<module>`) and browser/client-only utilities under `src/client/<module>` (exported as `./client/<module>`) inside `@diffwiki/tsutils`; keep isomorphic utilities at `src/<module>`.
 - Isolate TypeScript/JS CLI installation, shim detection, and package-manager update helpers in private `libs/tsinstall` (`@diffwiki/tsinstall`).
 - Place end-to-end test suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`) rather than inside `apps/*` package test directories.
 - Root `mise.toml` sets `DIFFWIKI_HOME` to `.tmp/diffwiki-home` so local
@@ -22,6 +23,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
 - Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a subdirectory with sub-docs for complex libs and apps), scaffolded with the Difflab `software-architecture-design` template.
+- Document library APIs under `### Interfaces and Contracts` in `docs/architecture/<lib>.md` with structured Markdown reference tables (grouped by subpath with export, signature, runtime, and concise usage examples).
 
 ## Tests
 
@@ -43,3 +45,5 @@ functions and runtime constants belong in the API section. Omit empty sections.
 Use Conventional Commits with an imperative subject of at most 72 characters.
 Do not add AI attribution. Run appropriate checks before committing, pull with
 rebase before pushing, and monitor CI for the pushed commit.
+
+- Avoid keeping pure pass-through re-export shims just to keep a diff small; split mechanical import-rename cleanups into a dedicated PR in the stack.

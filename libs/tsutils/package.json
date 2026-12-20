@@ -8,21 +8,41 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
-    "./fsx": {
-      "types": "./src/fsx.ts",
-      "import": "./src/fsx.ts"
+    "./logx": {
+      "types": "./src/logx.ts",
+      "import": "./src/logx.ts"
     },
-    "./processx": {
-      "types": "./src/processx.ts",
-      "import": "./src/processx.ts"
+    "./migrations": {
+      "types": "./src/migrations.ts",
+      "import": "./src/migrations.ts"
+    },
+    "./pathx": {
+      "types": "./src/pathx.ts",
+      "import": "./src/pathx.ts"
     },
     "./semver": {
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
     },
-    "./migrations": {
-      "types": "./src/migrations.ts",
-      "import": "./src/migrations.ts"
+    "./slug": {
+      "types": "./src/slug.ts",
+      "import": "./src/slug.ts"
+    },
+    "./server/fsx": {
+      "types": "./src/server/fsx.ts",
+      "import": "./src/server/fsx.ts"
+    },
+    "./server/logx": {
+      "types": "./src/server/logx.ts",
+      "import": "./src/server/logx.ts"
+    },
+    "./server/netx": {
+      "types": "./src/server/netx.ts",
+      "import": "./src/server/netx.ts"
+    },
+    "./server/processx": {
+      "types": "./src/server/processx.ts",
+      "import": "./src/server/processx.ts"
     }
   },
   "scripts": {
@@ -31,7 +51,21 @@
     "lint": "eslint src --no-error-on-unmatched-pattern && tsc --noEmit",
     "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
   },
+  "peerDependencies": {
+    "@logtape/logtape": "^2.2.4",
+    "@logtape/file": "^2.2.4"
+  },
+  "peerDependenciesMeta": {
+    "@logtape/logtape": {
+      "optional": true
+    },
+    "@logtape/file": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@logtape/file": "^2.2.4",
+    "@logtape/logtape": "^2.2.4",
     "@types/node": "^22.0.0"
   }
 }

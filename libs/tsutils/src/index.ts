@@ -1,4 +1,5 @@
-export * from './fsx';
+export * from './logx';
 export * from './migrations';
-export * from './processx';
+export * from './pathx';
 export * from './semver';
+export * from './slug';

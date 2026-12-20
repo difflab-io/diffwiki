@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import { platform } from 'node:os';
 import path from 'node:path';
-import { safeRealpath } from '@diffwiki/tsutils/fsx';
+import { safeRealpath } from '@diffwiki/tsutils/server/fsx';
+import { waitForHttp } from '@diffwiki/tsutils/server/netx';
 import { atomicWriteFile, getLogger, resolveHome, type HomeVersionStatus } from 'diffwiki-core';
 import { resolveAppLaunch, type AppLaunch } from './app';
 import { version as cliVersion } from './version';
@@ -104,20 +105,7 @@ export function openBrowser(url: string): void {
 
 /** Poll the URL until it responds or the timeout elapses. */
 export function waitForServer(url: string, timeoutMs = 30000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  return new Promise((resolve) => {
-    const tick = () => {
-      const req = http.get(url, (res) => {
-        res.resume();
-        resolve(true);
-      });
-      req.on('error', () => {
-        if (Date.now() > deadline) resolve(false);
-        else setTimeout(tick, 250);
-      });
-    };
-    tick();
-  });
+  return waitForHttp(url, { timeoutMs });
 }
 
 /** Probe `GET /api/health` on a running UI server to verify live version and home. */

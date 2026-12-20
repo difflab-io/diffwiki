@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ChecksumVerificationError } from '@diffwiki/tsutils/fsx';
+import { ChecksumVerificationError } from '@diffwiki/tsutils/server/fsx';
 import { stringify as stringifyYaml } from 'yaml';
 import { atomicWriteFile } from '../config';
 import { defaultCommandRunner, tryResolveForge, type CommandRunner, type ForgeAdapter } from '../forge';

@@ -26,8 +26,8 @@
 ```mermaid
 flowchart LR
   Update["apps/diffwiki/src/update.ts"] --> TsInstall["libs/tsinstall"]
-  TsInstall --> Fsx["tsutils/fsx"]
-  TsInstall --> Proc["tsutils/processx"]
+  TsInstall --> Fsx["tsutils/server/fsx"]
+  TsInstall --> Proc["tsutils/server/processx"]
   TsInstall --> PkgMgr["npm / pnpm / bun + mise reshim"]
   TsInstall --> NextBin["Newly installed CLI binary"]
 ```

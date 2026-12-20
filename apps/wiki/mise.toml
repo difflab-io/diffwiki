@@ -14,7 +14,7 @@ run = "bun run dev"
 
 [tasks.build]
 description = "Build diffwiki-app"
-depends = ["install", "//libs/diffwiki-core:build", "//libs/ui:build"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/tsutils:build", "//libs/ui:build"]
 run = "bun run build"
 
 [tasks.test]
