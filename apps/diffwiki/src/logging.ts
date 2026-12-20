@@ -1,5 +1,5 @@
 /**
- * CLI-side LogTape configuration built on `@diffwiki/tsutils/logx-node`.
+ * CLI-side LogTape configuration built on `@diffwiki/tsutils/server/logx`.
  *
  * Installs a `process.stderr`-only sink and a rotating file sink under
  * `~/.diffwiki/logs/diffwiki.log`. Never writes logs to `process.stdout`.
@@ -9,7 +9,7 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { configureStderrAndFileLogging } from '@diffwiki/tsutils/logx-node';
+import { configureStderrAndFileLogging } from '@diffwiki/tsutils/server/logx';
 import { resolveLogLevel, type DiffwikiLogLevel } from 'diffwiki-core';
 
 // api -------------------------------------------------------------------------

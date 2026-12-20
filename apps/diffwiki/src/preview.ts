@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { findFreePort } from '@diffwiki/tsutils/netx';
+import { findFreePort } from '@diffwiki/tsutils/server/netx';
 import { seedProjectHome } from 'diffwiki-core';
 import { resolveAppLaunch } from './app';
 import { openBrowser, waitForServer } from './ui-server';

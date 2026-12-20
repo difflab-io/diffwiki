@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { getRotatingFileSink } from '@logtape/file';
 import { configureSync, getConfig, type LogLevel, type LogRecord } from '@logtape/logtape';
-import { formatLogLine } from './logx';
+import { formatLogLine } from '../logx';
 
 // types -----------------------------------------------------------------------
 

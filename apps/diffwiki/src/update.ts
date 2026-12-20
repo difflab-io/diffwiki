@@ -17,7 +17,7 @@ import {
   type ShimEntry,
   type ShimReport,
 } from '@diffwiki/tsinstall';
-import { runCommand, splitCommand } from '@diffwiki/tsutils/processx';
+import { runCommand, splitCommand } from '@diffwiki/tsutils/server/processx';
 import {
   detectHomeVersionStatus,
   getLogger,

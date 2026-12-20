@@ -6,9 +6,9 @@
 
 ## Requirement
 
-- Expose focused, tree-shakeable subpath modules grouped by extension family (`./fsx`, `./logx`, `./logx-node`, `./processx`, `./semver`, `./migrations`, `./slug`, `./pathx`, `./netx`).
-- Keep browser-safe modules (`./logx`, `./pathx`, `./slug`, `./semver`) free of Node built-ins so web client bundles never pull `node:fs` or `node:child_process`.
-- Keep CLI logging strictly on `process.stderr` plus rotating file sinks (`./logx-node`) and keep console logging idempotent across Vite SSR reloads (`./logx`).
+- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/logx`, `./server/netx`, `./server/processx`).
+- Keep isomorphic modules and the root barrel (`src/index.ts`) free of Node built-ins so web client bundles never pull `node:fs` or `node:child_process`.
+- Keep CLI logging strictly on `process.stderr` plus rotating file sinks (`./server/logx`) and keep console logging idempotent across Vite SSR reloads (`./logx`).
 - Keep `@diffwiki/tsutils` strictly private (`"private": true`), free of diffwiki domain types, and within `oxlint` complexity limits.
 
 ## Design
@@ -17,55 +17,55 @@
 
 ```mermaid
 flowchart LR
-  Core["libs/diffwiki-core"] --> Fsx["tsutils/fsx"]
+  Core["libs/diffwiki-core"] --> Fsx["tsutils/server/fsx"]
   Core --> Logx["tsutils/logx"]
   Core --> Slug["tsutils/slug"]
   Core --> Semver["tsutils/semver"]
   Core --> Mig["tsutils/migrations"]
   TsInstall["libs/tsinstall"] --> Fsx
-  TsInstall --> Proc["tsutils/processx"]
+  TsInstall --> Proc["tsutils/server/processx"]
   Cli["apps/diffwiki"] --> Fsx
-  Cli --> LogxNode["tsutils/logx-node"]
-  Cli --> Netx["tsutils/netx"]
+  Cli --> ServerLogx["tsutils/server/logx"]
+  Cli --> Netx["tsutils/server/netx"]
   Cli --> Proc
   Wiki["apps/wiki"] --> Logx
   Wiki --> Pathx["tsutils/pathx"]
   Mig --> Semver
-  LogxNode --> Logx
+  ServerLogx --> Logx
 ```
 
-- `src/fsx.ts`: atomic writes, executable and symlink probes, and SHA-256 verified file and tree copy helpers.
-- `src/logx.ts`: browser-safe LogTape library logger factory, level resolution, line formatting, and idempotent console configuration.
-- `src/logx-node.ts`: Node-only `process.stderr` and rotating file sink configuration.
-- `src/processx.ts`: shell-free subprocess execution and PATH command checks.
-- `src/semver.ts`: lightweight SemVer parsing, comparison, and max selection.
+- `src/logx.ts`: isomorphic LogTape library logger factory, level resolution, line formatting, and idempotent console configuration.
 - `src/migrations.ts`: generic SemVer-keyed migration pipeline primitives with reverse-order rollback on failure.
-- `src/slug.ts`: lowercase filesystem-safe `slugify` and `slugifyPath`.
 - `src/pathx.ts`: URL base-path helpers (`ensureTrailingSlash`, `withBasePath`, `stripBasePath`) and directory containment guard (`assertPathInsideDir`).
-- `src/netx.ts`: TCP port availability probing (`isPortFree`), free port discovery (`findFreePort`), and HTTP readiness polling (`waitForHttp`).
+- `src/semver.ts`: lightweight SemVer parsing, comparison, and max selection.
+- `src/slug.ts`: lowercase filesystem-safe `slugify` and `slugifyPath`.
+- `src/server/fsx.ts`: Node-only atomic writes, executable and symlink probes, and SHA-256 verified file and tree copy helpers.
+- `src/server/logx.ts`: Node-only `process.stderr` and rotating file sink configuration.
+- `src/server/netx.ts`: Node-only TCP port availability probing (`isPortFree`), free port discovery (`findFreePort`), and HTTP readiness polling (`waitForHttp`).
+- `src/server/processx.ts`: Node-only shell-free subprocess execution and PATH command checks.
 
 ### Interfaces and Contracts
 
-Import from explicit subpaths rather than the root barrel so browser bundles exclude Node-only modules.
+Import from explicit subpaths rather than the root barrel. Isomorphic modules live at `@diffwiki/tsutils/<module>`, Node/server-only modules live at `@diffwiki/tsutils/server/<module>`, and future browser-only modules belong under `@diffwiki/tsutils/client/<module>`.
 
 | Subpath | Runtime | Purpose |
 | --- | --- | --- |
-| `@diffwiki/tsutils/fsx` | Node only | Atomic file writes, probes, and SHA-256 verified copies |
 | `@diffwiki/tsutils/logx` | Browser and Node | LogTape library loggers, level resolution, formatting, and console setup |
-| `@diffwiki/tsutils/logx-node` | Node only | Stderr and rotating file sink setup for CLI processes |
-| `@diffwiki/tsutils/processx` | Node only | Shell-free subprocess execution and PATH lookups |
-| `@diffwiki/tsutils/semver` | Browser and Node | SemVer parsing, comparison, and max selection |
 | `@diffwiki/tsutils/migrations` | Browser and Node | SemVer-keyed migration pipeline with rollback |
-| `@diffwiki/tsutils/slug` | Browser and Node | Filesystem-safe title and path slugging |
 | `@diffwiki/tsutils/pathx` | Browser and Node | Base-path URL normalization and directory containment checks |
-| `@diffwiki/tsutils/netx` | Node only | TCP port checks, free port selection, and HTTP readiness polling |
+| `@diffwiki/tsutils/semver` | Browser and Node | SemVer parsing, comparison, and max selection |
+| `@diffwiki/tsutils/slug` | Browser and Node | Filesystem-safe title and path slugging |
+| `@diffwiki/tsutils/server/fsx` | Node only | Atomic file writes, probes, and SHA-256 verified copies |
+| `@diffwiki/tsutils/server/logx` | Node only | Stderr and rotating file sink setup for CLI processes |
+| `@diffwiki/tsutils/server/netx` | Node only | TCP port checks, free port selection, and HTTP readiness polling |
+| `@diffwiki/tsutils/server/processx` | Node only | Shell-free subprocess execution and PATH lookups |
 
-#### `@diffwiki/tsutils/fsx`
+#### `@diffwiki/tsutils/server/fsx`
 
 **Node only**
 
 ```ts
-import { atomicWriteFile, copyTreeVerified, verifyCopies } from '@diffwiki/tsutils/fsx';
+import { atomicWriteFile, copyTreeVerified, verifyCopies } from '@diffwiki/tsutils/server/fsx';
 
 await atomicWriteFile('/tmp/config.json', JSON.stringify({ version: 1 }));
 const copied = await copyTreeVerified('/src/dir', '/dst/dir');
@@ -105,12 +105,12 @@ const log = createLibLogger('diffwiki', 'search');
 | `formatLogLine` | `(record: LogRecord) => string` | Format a record as single-line `LEVEL [category] message {props}`. |
 | `configureConsoleLogging` | `(opts: ConsoleLoggingOptions) => boolean` | Idempotently configure a console sink; safe across SSR reloads. |
 
-#### `@diffwiki/tsutils/logx-node`
+#### `@diffwiki/tsutils/server/logx`
 
 **Node only**
 
 ```ts
-import { configureStderrAndFileLogging } from '@diffwiki/tsutils/logx-node';
+import { configureStderrAndFileLogging } from '@diffwiki/tsutils/server/logx';
 
 configureStderrAndFileLogging({ root: 'diffwiki', level: 'info', logFilePath: '/tmp/cli.log' });
 ```
@@ -119,12 +119,12 @@ configureStderrAndFileLogging({ root: 'diffwiki', level: 'info', logFilePath: '/
 | --- | --- | --- |
 | `configureStderrAndFileLogging` | `(opts: StderrFileLoggingOptions) => boolean` | Idempotently configure `process.stderr` and rotating file sinks; never writes to `stdout`. |
 
-#### `@diffwiki/tsutils/processx`
+#### `@diffwiki/tsutils/server/processx`
 
 **Node only**
 
 ```ts
-import { hasCommand, runCommand, splitCommand } from '@diffwiki/tsutils/processx';
+import { hasCommand, runCommand, splitCommand } from '@diffwiki/tsutils/server/processx';
 
 if (await hasCommand('git')) {
   const { stdout } = await runCommand('git', splitCommand('status --short'));
@@ -210,12 +210,12 @@ assertPathInsideDir('/root', '/root/notes/a.md');
 | `stripBasePath` | `(pathname: string, base: string) => string` | Remove a leading `base` mount prefix, defaulting to `'/'`. |
 | `assertPathInsideDir` | `(rootDir: string, candidatePath: string) => string` | Normalize POSIX segments and throw if `candidatePath` escapes `rootDir`. |
 
-#### `@diffwiki/tsutils/netx`
+#### `@diffwiki/tsutils/server/netx`
 
 **Node only**
 
 ```ts
-import { findFreePort, isPortFree, waitForHttp } from '@diffwiki/tsutils/netx';
+import { findFreePort, isPortFree, waitForHttp } from '@diffwiki/tsutils/server/netx';
 
 const port = await findFreePort(4321);
 const free = await isPortFree(port);
@@ -236,7 +236,7 @@ const ready = await waitForHttp(`http://127.0.0.1:${port}`, { timeoutMs: 5000 })
 
 ### Testing
 
-Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `netx.spec.ts`) guard invariants not exercised directly by E2E tests.
+Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `server/logx.spec.ts`, `server/netx.spec.ts`) guard invariants not exercised directly by E2E tests.
 
 ## References
 

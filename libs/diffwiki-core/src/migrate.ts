@@ -24,7 +24,7 @@ import {
   sha256File,
   verifyCopies,
   type CopiedFile,
-} from '@diffwiki/tsutils/fsx';
+} from '@diffwiki/tsutils/server/fsx';
 import {
   MigrationDefinitionError,
   defineMigration as tsDefineMigration,
