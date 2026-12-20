@@ -38,8 +38,29 @@ run = '''
 set -euo pipefail
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-core_tgz="$(cd libs/diffwiki-core && npm pack --pack-destination "$tmp" | tail -n 1)"
-cli_tgz="$(cd apps/diffwiki && npm pack --pack-destination "$tmp" | tail -n 1)"
+
+pack_with_resolved_workspace() {
+  local pkg_dir="$1"
+  local stage="$tmp/stage-$(basename "$pkg_dir")"
+  cp -R "$pkg_dir" "$stage"
+  bun -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const stage = process.argv[1];
+    const pkgPath = path.join(stage, "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    for (const dep of ["diffwiki-core"]) {
+      if (pkg.dependencies?.[dep] === "workspace:*") {
+        pkg.dependencies[dep] = pkg.version;
+      }
+    }
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+  ' "$stage"
+  (cd "$stage" && npm pack --pack-destination "$tmp" | tail -n 1)
+}
+
+core_tgz="$(pack_with_resolved_workspace libs/diffwiki-core)"
+cli_tgz="$(pack_with_resolved_workspace apps/diffwiki)"
 npm install -g "$tmp/$core_tgz" "$tmp/$cli_tgz"
 if command -v mise >/dev/null 2>&1; then
   mise reshim
@@ -317,7 +338,7 @@ exec node apps/diffwiki/dist/bin.js "$@"
 
 [tasks."dev:ui"]
 description = "Start the wiki Vite dev server against .tmp/diffwiki-home (pass 'live' for ~/.diffwiki)"
-depends = ["//libs/diffwiki-core:build"]
+depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
@@ -355,7 +376,7 @@ exec node apps/diffwiki/dist/bin.js migrate "$@"
 
 [tasks.dev]
 description = "Start local dev server for the wiki app (isolated .tmp/diffwiki-home)"
-depends = ["//libs/diffwiki-core:build"]
+depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = "bun run --cwd apps/wiki dev"
 
 [tasks.run]
