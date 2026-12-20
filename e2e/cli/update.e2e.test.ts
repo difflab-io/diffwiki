@@ -166,27 +166,29 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       await fs.rm(tmpDir, { recursive: true, force: true });
     });
 
-    it('then the package installer runs before re-exec', async () => {
-      // Assert
-      const lines = (await fs.readFile(traceFile, 'utf8')).trim().split('\n');
-      expect(cliRun.ok, cliRun.stderr).toBe(true);
-      expect(lines[0]).toBe('installer-ran');
-      expect(lines[1]).toContain('reexec:update --skip-install');
-      expect(report.install?.executed).toBe(true);
-    });
+    describe('when running diffwiki update --json', () => {
+      it('then the package installer runs before re-exec', async () => {
+        // Assert
+        const lines = (await fs.readFile(traceFile, 'utf8')).trim().split('\n');
+        expect(cliRun.ok, cliRun.stderr).toBe(true);
+        expect(lines[0]).toBe('installer-ran');
+        expect(lines[1]).toContain('reexec:update --skip-install');
+        expect(report.install?.executed).toBe(true);
+      });
 
-    it('then the newly installed binary runs --skip-install and executes its pending migration script', async () => {
-      // Assert
-      expect(report.migrations?.status).toBe('migrated');
-      expect(existsSync(path.join(home, 'migrated', 'collections', 'notes', 'doc.md'))).toBe(true);
-      expect(existsSync(path.join(home, 'collections', 'notes', 'doc.md'))).toBe(true);
-    });
+      it('then the newly installed binary runs --skip-install and executes its pending migration script', async () => {
+        // Assert
+        expect(report.migrations?.status).toBe('migrated');
+        expect(existsSync(path.join(home, 'migrated', 'collections', 'notes', 'doc.md'))).toBe(true);
+        expect(existsSync(path.join(home, 'collections', 'notes', 'doc.md'))).toBe(true);
+      });
 
-    it('then the JSON report records the upgraded version and applied migration ID', async () => {
-      // Assert
-      expect(report.migrations?.toVersion).toBe('0.99.0');
-      expect(report.migrations?.steps.map((s) => s.id)).toEqual(['collections-to-wikis']);
-      expect((await readConfig(home)).version).toBe('0.99.0');
+      it('then the JSON report records the upgraded version and applied migration ID', async () => {
+        // Assert
+        expect(report.migrations?.toVersion).toBe('0.99.0');
+        expect(report.migrations?.steps.map((s) => s.id)).toEqual(['collections-to-wikis']);
+        expect((await readConfig(home)).version).toBe('0.99.0');
+      });
     });
   });
 
@@ -309,45 +311,47 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       await fs.rm(home, { recursive: true, force: true });
     });
 
-    it('then the stale UI process stops and a replacement starts on the same port', () => {
-      // Assert
-      expect(updateRun.ok, updateRun.stderr).toBe(true);
-      expect(updateReport.ui?.action).toBe('restarted');
-      expect(updateReport.ui?.state?.port).toBe(port);
-      expect(updateReport.ui?.state?.pid).not.toBe(oldPid);
-      expect(isAlive(oldPid)).toBe(false);
-    });
+    describe('when running diffwiki update --skip-install --json', () => {
+      it('then the stale UI process stops and a replacement starts on the same port', () => {
+        // Assert
+        expect(updateRun.ok, updateRun.stderr).toBe(true);
+        expect(updateReport.ui?.action).toBe('restarted');
+        expect(updateReport.ui?.state?.port).toBe(port);
+        expect(updateReport.ui?.state?.pid).not.toBe(oldPid);
+        expect(isAlive(oldPid)).toBe(false);
+      });
 
-    it('then GET /api/health on the restarted UI matches the current CLI version and DIFFWIKI_HOME', async () => {
-      // Assert
-      const health = await probeUiHealth(`http://127.0.0.1:${port}`);
-      expect(health?.ok).toBe(true);
-      expect(health?.version).toBe(cliVersion);
-      expect(health?.home).toBe(home);
-    });
+      it('then GET /api/health on the restarted UI matches the current CLI version and DIFFWIKI_HOME', async () => {
+        // Assert
+        const health = await probeUiHealth(`http://127.0.0.1:${port}`);
+        expect(health?.ok).toBe(true);
+        expect(health?.version).toBe(cliVersion);
+        expect(health?.home).toBe(home);
+      });
 
-    it('then unmodified templates refresh and skills update delegates to npx skills', async () => {
-      // Assert
-      expect(updateReport.templates?.updated).toContain('guide-template.md');
-      const expectedGuide = await fs.readFile(path.join(bundledTemplates, 'guide-template.md'), 'utf8');
-      expect(await fs.readFile(path.join(home, 'templates', 'guide-template.md'), 'utf8')).toBe(expectedGuide);
-      expect(updateReport.skills?.executed).toBe(true);
-      expect((await fs.readFile(skillsTraceFile, 'utf8')).trim()).toBe('skills-updated');
-    });
+      it('then unmodified templates refresh and skills update delegates to npx skills', async () => {
+        // Assert
+        expect(updateReport.templates?.updated).toContain('guide-template.md');
+        const expectedGuide = await fs.readFile(path.join(bundledTemplates, 'guide-template.md'), 'utf8');
+        expect(await fs.readFile(path.join(home, 'templates', 'guide-template.md'), 'utf8')).toBe(expectedGuide);
+        expect(updateReport.skills?.executed).toBe(true);
+        expect((await fs.readFile(skillsTraceFile, 'utf8')).trim()).toBe('skills-updated');
+      });
 
-    it('then user-edited templates stay intact and report as keptCustom', async () => {
-      // Assert
-      expect(updateReport.templates?.keptCustom).toContain('recipe-template.md');
-      expect(await fs.readFile(path.join(home, 'templates', 'recipe-template.md'), 'utf8')).toBe(
-        '# My custom recipe template\n',
-      );
-    });
+      it('then user-edited templates stay intact and report as keptCustom', async () => {
+        // Assert
+        expect(updateReport.templates?.keptCustom).toContain('recipe-template.md');
+        expect(await fs.readFile(path.join(home, 'templates', 'recipe-template.md'), 'utf8')).toBe(
+          '# My custom recipe template\n',
+        );
+      });
 
-    it('then diffwiki doctor --json reports all checks ok on the converged home', () => {
-      // Assert
-      expect(doctorReport.ok).toBe(true);
-      expect(doctorReport.diagnostics.some((d) => d.level === 'error')).toBe(false);
-      expect(doctorReport.diagnostics.some((d) => d.message.includes('UI server running'))).toBe(true);
+      it('then diffwiki doctor --json reports all checks ok on the converged home', () => {
+        // Assert
+        expect(doctorReport.ok).toBe(true);
+        expect(doctorReport.diagnostics.some((d) => d.level === 'error')).toBe(false);
+        expect(doctorReport.diagnostics.some((d) => d.message.includes('UI server running'))).toBe(true);
+      });
     });
   });
 
@@ -427,8 +431,9 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
     });
   });
 
-  describe('given a home with a pending migration or newer version', () => {
+  describe('given a home with a pending migration', () => {
     let home: string;
+    let beforeCfg: string;
 
     beforeEach(async () => {
       home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-upd-guard-')));
@@ -442,17 +447,15 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
         }),
         'utf8',
       );
+      beforeCfg = JSON.stringify({ version: '0.19.0' }, null, 2);
+      await fs.writeFile(path.join(home, 'config.json'), beforeCfg, 'utf8');
     });
 
     afterEach(async () => {
       await fs.rm(home, { recursive: true, force: true });
     });
 
-    it('when running a normal command against a pending migration, then CLI exits non-zero with LegacyMigrationRequiredError and writes nothing', async () => {
-      // Arrange
-      const beforeCfg = JSON.stringify({ version: '0.19.0' }, null, 2);
-      await fs.writeFile(path.join(home, 'config.json'), beforeCfg, 'utf8');
-
+    it('when running a normal command, then CLI exits non-zero with LegacyMigrationRequiredError and writes nothing', async () => {
       // Act
       const res = await runPackagedCli(home, ['collection', 'list'], {
         DIFFWIKI_TEST_MIGRATION_SPEC: 'collections-to-wikis:0.0.0:0.99.0',
@@ -466,10 +469,6 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
     });
 
     it('when running diffwiki migrate --dry-run --json, then planned scripts print and disk stays untouched', async () => {
-      // Arrange
-      const beforeCfg = JSON.stringify({ version: '0.19.0' }, null, 2);
-      await fs.writeFile(path.join(home, 'config.json'), beforeCfg, 'utf8');
-
       // Act
       const res = await runPackagedCli(home, ['migrate', '--dry-run', '--json'], {
         DIFFWIKI_TEST_MIGRATION_SPEC: 'collections-to-wikis:0.0.0:0.99.0',
@@ -485,9 +484,6 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
     });
 
     it('when running diffwiki update --migrate-only --json, then pending scripts apply and config.json version advances', async () => {
-      // Arrange
-      await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.19.0' }, null, 2), 'utf8');
-
       // Act
       const res = await runPackagedCli(home, ['update', '--migrate-only', '--json'], {
         DIFFWIKI_TEST_MIGRATION_SPEC: 'collections-to-wikis:0.0.0:0.99.0',
@@ -502,11 +498,21 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       expect((await readConfig(home)).version).toBe('0.99.0');
       expect(existsSync(path.join(home, 'collections', 'notes', 'entry.md'))).toBe(true);
     });
+  });
 
-    it('when running a command against a newer config.json version, then CLI exits non-zero with HomeVersionTooNewError', async () => {
-      // Arrange
+  describe('given a home with a newer config.json version', () => {
+    let home: string;
+
+    beforeEach(async () => {
+      home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-upd-newer-')));
       await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '99.0.0' }, null, 2), 'utf8');
+    });
 
+    afterEach(async () => {
+      await fs.rm(home, { recursive: true, force: true });
+    });
+
+    it('when running a normal command, then CLI exits non-zero with HomeVersionTooNewError', async () => {
       // Act
       const res = await runPackagedCli(home, ['collection', 'list']);
 

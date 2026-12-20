@@ -27,6 +27,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 
 - Colocate unit and integration tests beside source files as `*.spec.ts`; place end-to-end suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`).
 - Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
+- Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
 
 ## TypeScript modules

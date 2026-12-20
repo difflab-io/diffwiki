@@ -97,17 +97,19 @@ test.describe('production server (bin)', () => {
       await fs.writeFile(path.join(wikiOutputsDir, 'health.json'), `${JSON.stringify(healthBody, null, 2)}\n`, 'utf8');
     });
 
-    test('when requesting GET /api/health, then status is 200 JSON with version and home', () => {
-      // Assert
-      expect(healthStatus).toBe(200);
-      expect(healthBody.ok).toBe(true);
-      expect(healthBody.version).toMatch(/^\d+\.\d+\.\d+/);
-      expect(healthBody.home.length).toBeGreaterThan(0);
-    });
+    test.describe('when requesting GET /api/health', () => {
+      test('then status is 200 JSON with version and home', () => {
+        // Assert
+        expect(healthStatus).toBe(200);
+        expect(healthBody.ok).toBe(true);
+        expect(healthBody.version).toMatch(/^\d+\.\d+\.\d+/);
+        expect(healthBody.home.length).toBeGreaterThan(0);
+      });
 
-    test('when requesting GET /api/health, then status.state reports current', () => {
-      // Assert
-      expect(['current', 'fresh']).toContain(healthBody.status.state);
+      test('then status.state reports current', () => {
+        // Assert
+        expect(['current', 'fresh']).toContain(healthBody.status.state);
+      });
     });
   });
 
@@ -187,31 +189,30 @@ test.describe('production server (bin)', () => {
       await fs.rm(tempHome, { recursive: true, force: true });
     });
 
-    test('when loading the home page, then MigrationNotice renders with the diffwiki migrate command', async ({
-      page,
-      request,
-    }) => {
-      // Act
-      const apiRes = await request.get(`${serverUrl}/api/collections`);
-      await page.goto(serverUrl, { waitUntil: 'networkidle' });
-      const notice = page.getByTestId('migration-notice');
-      await expect(notice).toBeVisible();
+    test.describe('when loading the home page', () => {
+      test('then MigrationNotice renders with the diffwiki migrate command', async ({ page, request }) => {
+        // Act
+        const apiRes = await request.get(`${serverUrl}/api/collections`);
+        await page.goto(serverUrl, { waitUntil: 'networkidle' });
+        const notice = page.getByTestId('migration-notice');
+        await expect(notice).toBeVisible();
 
-      await fs.mkdir(wikiOutputsDir, { recursive: true });
-      await page.screenshot({ path: path.join(wikiOutputsDir, 'migration-notice.png'), fullPage: true });
+        await fs.mkdir(wikiOutputsDir, { recursive: true });
+        await page.screenshot({ path: path.join(wikiOutputsDir, 'migration-notice.png'), fullPage: true });
 
-      // Assert
-      expect(apiRes.status()).toBe(503);
-      await expect(page.getByTestId('migration-command')).toHaveText('diffwiki migrate');
-      await expect(notice).toContainText('collections-to-wikis');
-    });
+        // Assert
+        expect(apiRes.status()).toBe(503);
+        await expect(page.getByTestId('migration-command')).toHaveText('diffwiki migrate');
+        await expect(notice).toContainText('collections-to-wikis');
+      });
 
-    test('when loading the home page, then config.json and legacy files on disk stay untouched', async () => {
-      // Assert
-      const configAfter = await fs.readFile(path.join(tempHome, 'config.json'), 'utf8');
-      const legacyArticle = await fs.readFile(path.join(tempHome, 'collections', 'notes', 'hello.md'), 'utf8');
-      expect(configAfter).toBe(configBefore);
-      expect(legacyArticle).toBe('# Legacy\n');
+      test('then config.json and legacy files on disk stay untouched', async () => {
+        // Assert
+        const configAfter = await fs.readFile(path.join(tempHome, 'config.json'), 'utf8');
+        const legacyArticle = await fs.readFile(path.join(tempHome, 'collections', 'notes', 'hello.md'), 'utf8');
+        expect(configAfter).toBe(configBefore);
+        expect(legacyArticle).toBe('# Legacy\n');
+      });
     });
   });
 });

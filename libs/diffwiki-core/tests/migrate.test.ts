@@ -184,26 +184,28 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
     await fs.rm(home, { recursive: true, force: true });
   });
 
-  it('then both scripts execute in ascending SemVer order', () => {
-    // Assert
-    expect(executionOrder).toEqual(['collections-to-wikis', 'cache-housekeeping']);
-    expect(runResult.status).toBe('migrated');
-  });
+  describe('when running runMigrations to 0.24.0', () => {
+    it('then both scripts execute in ascending SemVer order', () => {
+      // Assert
+      expect(executionOrder).toEqual(['collections-to-wikis', 'cache-housekeeping']);
+      expect(runResult.status).toBe('migrated');
+    });
 
-  it('then copied files match source byte counts and SHA-256 hashes while legacy files stay byte-for-byte intact', () => {
-    // Assert
-    expect(afterTree['wikis/personal/notes/alpha.md']).toEqual(beforeTree['collections/notes/alpha.md']);
-    expect(afterTree['collections/notes/alpha.md']).toEqual(beforeTree['collections/notes/alpha.md']);
-    expect(afterTree['registry.json']).toEqual(beforeTree['registry.json']);
-    expect(afterTree['housekeeping.txt']?.bytes).toBeGreaterThan(0);
-  });
+    it('then copied files match source byte counts and SHA-256 hashes while legacy files stay byte-for-byte intact', () => {
+      // Assert
+      expect(afterTree['wikis/personal/notes/alpha.md']).toEqual(beforeTree['collections/notes/alpha.md']);
+      expect(afterTree['collections/notes/alpha.md']).toEqual(beforeTree['collections/notes/alpha.md']);
+      expect(afterTree['registry.json']).toEqual(beforeTree['registry.json']);
+      expect(afterTree['housekeeping.txt']?.bytes).toBeGreaterThan(0);
+    });
 
-  it('then config.json records version 0.24.0 and both appliedMigrations IDs', async () => {
-    // Assert
-    const cfg = await readConfig(home);
-    expect(cfg.version).toBe('0.24.0');
-    expect(cfg.editor).toBe('hx');
-    expect(cfg.appliedMigrations?.map((m) => m.id)).toEqual(['collections-to-wikis', 'cache-housekeeping']);
+    it('then config.json records version 0.24.0 and both appliedMigrations IDs', async () => {
+      // Assert
+      const cfg = await readConfig(home);
+      expect(cfg.version).toBe('0.24.0');
+      expect(cfg.editor).toBe('hx');
+      expect(cfg.appliedMigrations?.map((m) => m.id)).toEqual(['collections-to-wikis', 'cache-housekeeping']);
+    });
   });
 });
 
@@ -245,26 +247,28 @@ describe('given a failing copy verification mid-pipeline', () => {
     await fs.rm(home, { recursive: true, force: true });
   });
 
-  it('then runMigrations rejects with ChecksumVerificationError', () => {
-    // Assert
-    expect(caughtError).toBeInstanceOf(ChecksumVerificationError);
-  });
+  describe('when copy verification fails mid-pipeline', () => {
+    it('then runMigrations rejects with ChecksumVerificationError', () => {
+      // Assert
+      expect(caughtError).toBeInstanceOf(ChecksumVerificationError);
+    });
 
-  it('then config.json stays at the prior version', async () => {
-    // Assert
-    const cfg = await readConfig(home);
-    expect(cfg.version).toBe('0.22.0');
-    expect(cfg.appliedMigrations).toBeUndefined();
-  });
+    it('then config.json stays at the prior version', async () => {
+      // Assert
+      const cfg = await readConfig(home);
+      expect(cfg.version).toBe('0.22.0');
+      expect(cfg.appliedMigrations).toBeUndefined();
+    });
 
-  it('then legacy source files stay byte-for-byte intact', async () => {
-    // Assert
-    const afterSource = await sha256File(path.join(home, 'collections', 'notes', 'important.md'));
-    expect(afterSource).toEqual(beforeSource);
+    it('then legacy source files stay byte-for-byte intact', async () => {
+      // Assert
+      const afterSource = await sha256File(path.join(home, 'collections', 'notes', 'important.md'));
+      expect(afterSource).toEqual(beforeSource);
+    });
   });
 });
 
-describe('given isolated homes for dry-run and patch-bump checks', () => {
+describe('given a home at version 0.22.0', () => {
   let home: string;
 
   beforeEach(async () => {
