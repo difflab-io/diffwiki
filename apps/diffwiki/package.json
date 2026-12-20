@@ -9,6 +9,16 @@
     "directory": "apps/diffwiki"
   },
   "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "default": "./dist/bin.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "diffwiki": "./dist/bin.js"
   },
