@@ -16,6 +16,16 @@ export interface WaitForHttpOptions {
 
 // api -------------------------------------------------------------------------
 
+/** Return true if TCP `port` on `host` is free to bind. */
+export function isPortFree(port: number, host = '127.0.0.1'): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => srv.close(() => resolve(true)));
+    srv.listen(port, host);
+  });
+}
+
 /** Return the first free TCP port on `host` at or after `start`. */
 export async function findFreePort(start: number, host = '127.0.0.1', maxOffset = 100): Promise<number> {
   for (let port = start; port < start + maxOffset; port += 1) {
@@ -42,16 +52,5 @@ export function waitForHttp(url: string, opts: WaitForHttpOptions = {}): Promise
       });
     };
     tick();
-  });
-}
-
-// helpers ---------------------------------------------------------------------
-
-function isPortFree(port: number, host: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const srv = net.createServer();
-    srv.once('error', () => resolve(false));
-    srv.once('listening', () => srv.close(() => resolve(true)));
-    srv.listen(port, host);
   });
 }
