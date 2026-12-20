@@ -6,17 +6,16 @@ import { seedProjectHome } from 'diffwiki-core';
 import { resolveAppLaunch } from './app';
 import { openBrowser, waitForServer } from './ui-server';
 
+// types -----------------------------------------------------------------------
+
 export interface PreviewOptions {
   cwd: string;
   port: number;
 }
 
-/**
- * First free TCP port on `host` at or after `start`. Preview MUST bind a port no
- * one else owns: if it reused a busy port (e.g. a running `diffwiki up`), the
- * readiness probe would get a 200 from THAT server and open the browser onto the
- * wrong wiki while preview's own server failed to bind. Probing up front avoids it.
- */
+// api -------------------------------------------------------------------------
+
+/** First free TCP port on `host` at or after `start`. */
 export async function findFreePort(start: number, host = '127.0.0.1'): Promise<number> {
   const isFree = (port: number): Promise<boolean> =>
     new Promise((resolve) => {
@@ -31,20 +30,15 @@ export async function findFreePort(start: number, host = '127.0.0.1'): Promise<n
   throw new Error(`No free port available in ${start}..${start + 99}`);
 }
 
-/**
- * Preview the site described by the repo's diffwiki.yaml. Foreground command:
- * runs until the UI process exits (Ctrl-C). Cleans up the temp home on exit.
- */
+/** Preview the site described by the repo's single-path `diffwiki.yaml` (or `docs/`). */
 export async function runPreview(opts: PreviewOptions): Promise<void> {
   const root = path.resolve(opts.cwd);
-  const { home, entries } = await seedProjectHome(root); // throws if no diffwiki.yaml / no collections
+  const { home, wiki } = await seedProjectHome(root);
 
   const { cmd, args } = resolveAppLaunch();
-  // Bind a FREE port — never blindly reuse the requested one. If it is busy (e.g. a
-  // running `diffwiki up`), reusing it would point the browser at that other server.
   const port = await findFreePort(opts.port);
   const url = `http://127.0.0.1:${port}`;
-  console.log(`Previewing ${entries.length} collection(s) from ${path.join(root, 'diffwiki.yaml')}`);
+  console.log(`Previewing wiki "${wiki.slug}" from ${root}`);
   if (port !== opts.port) console.log(`Port ${opts.port} is in use — using ${port} instead.`);
   console.log(`Starting UI at ${url} …  (Ctrl-C to stop)`);
 
@@ -57,12 +51,9 @@ export async function runPreview(opts: PreviewOptions): Promise<void> {
       HOST: '127.0.0.1',
     },
     stdio: 'inherit',
-    // Own process group so a terminal Ctrl-C doesn't double-signal the child (which
-    // triggers its slow graceful-shutdown countdown). We drive shutdown ourselves.
     detached: true,
   });
 
-  // Signal the whole child group (negative pid) so `npx`→node grandchildren die too.
   const signalTree = (sig: NodeJS.Signals): void => {
     if (child.pid === undefined) return;
     try {
@@ -77,10 +68,10 @@ export async function runPreview(opts: PreviewOptions): Promise<void> {
   };
   let forcing = false;
   const stop = (): void => {
-    if (forcing) return signalTree('SIGKILL'); // second Ctrl-C → kill now
+    if (forcing) return signalTree('SIGKILL');
     forcing = true;
-    signalTree('SIGTERM'); // ask nicely…
-    setTimeout(() => signalTree('SIGKILL'), 1000).unref(); // …then force, no 5s hang
+    signalTree('SIGTERM');
+    setTimeout(() => signalTree('SIGKILL'), 1000).unref();
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);

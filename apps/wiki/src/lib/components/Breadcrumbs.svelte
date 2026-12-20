@@ -3,38 +3,38 @@
   import { Breadcrumbs as UiBreadcrumbs, type BreadcrumbItem } from '@diffwiki/ui';
   import { stripBase, withBase } from '$lib/paths';
   import { resolvePath } from '$lib/resolve-path';
-  import type { CollectionTree } from '$lib/types';
+  import type { WikiTree } from '$lib/types';
 
   interface Crumb {
     label: string;
-    coll?: string;
+    wiki?: string;
     path?: string;
   }
 
-  let { tree }: { tree: CollectionTree[] } = $props();
+  let { tree }: { tree: WikiTree[] } = $props();
 
   const items = $derived.by<BreadcrumbItem[]>(() => {
     const pathname = stripBase(page.url.pathname);
     const r = resolvePath(tree, pathname);
     if (!r) return [];
-    const crumbs: Crumb[] = !r.collection
-      ? [{ label: r.collName }]
+    const crumbs: Crumb[] = !r.wiki
+      ? [{ label: r.wikiSlug }]
       : [
-          { label: r.collection.title ?? r.collName, coll: r.collName },
+          { label: r.wiki.title ?? r.wikiSlug, wiki: r.wikiSlug },
           ...r.chain.map((n) => ({ label: n.title ?? n.name, path: n.path })),
         ];
-    const collName = crumbs[0]?.coll ?? '';
-    const prefix = `/${collName}/`;
+    const wikiSlug = crumbs[0]?.wiki ?? '';
+    const prefix = `/${wikiSlug}/`;
     return crumbs.map((c, i) => {
       const isLast = i === crumbs.length - 1;
-      const splat = c.coll
+      const splat = c.wiki
         ? ''
         : c.path
           ? c.path.startsWith(prefix)
             ? c.path.slice(prefix.length)
             : c.path.replace(/^\//, '')
           : undefined;
-      const rawHref = !isLast && splat !== undefined ? (splat ? `/${collName}/${splat}` : `/${collName}`) : undefined;
+      const rawHref = !isLast && splat !== undefined ? (splat ? `/${wikiSlug}/${splat}` : `/${wikiSlug}`) : undefined;
       return {
         label: c.label,
         href: rawHref ? withBase(rawHref) : undefined,

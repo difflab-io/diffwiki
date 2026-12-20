@@ -5,55 +5,64 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { run } from './helpers';
 
 let home: string;
+let repoDir: string;
+let prevCwd: string;
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-e2e-'));
-  // Resolve symlinks (important on macOS where /tmp is a symlink to /private/tmp)
-  home = await fs.realpath(home);
+  prevCwd = process.cwd();
+  home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-e2e-')));
+  repoDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-repo-')));
   process.env.DIFFWIKI_HOME = home;
+  process.chdir(repoDir);
 });
 
 afterEach(async () => {
+  process.chdir(prevCwd);
   delete process.env.DIFFWIKI_HOME;
   await fs.rm(home, { recursive: true, force: true });
+  await fs.rm(repoDir, { recursive: true, force: true });
 });
 
-describe('global lifecycle', () => {
-  it('create → config → add → list → query → update → tags → remove', async () => {
-    expect((await run(['collection', 'create', 'notes'])).ok).toBe(true);
-    expect((await run(['config', 'set', 'defaultCollection', 'notes'])).ok).toBe(true);
+describe('global wiki lifecycle', () => {
+  it('init -> config -> article create -> list -> search -> update -> tags -> remove', async () => {
+    // Arrange
+    expect((await run(['init', '-n', 'notes', '-p', 'wiki'])).ok).toBe(true);
+    expect((await run(['config', 'set', 'defaultWiki', 'notes'])).ok).toBe(true);
 
+    // Act
     const added = await run(['article', 'create', 'notes:Hello World', '-b', '# Hi', '-t', 'a,b', '-t', 'c']);
-    expect(added.ok).toBe(true);
     const articlePath = added.out.trim();
-    expect(articlePath.endsWith('hello-world.md')).toBe(true);
-    await fs.access(articlePath); // file really exists
-
-    const list = await run(['collection', 'list']);
-    expect(list.out).toContain('notes');
-    expect(list.out).toContain('[global]');
-
+    const list = await run(['list']);
     const q = await run(['search', 'query', 'hello']);
-    expect(q.out).toContain('Hello World');
-
-    // default-collection path: no "collection:" prefix
     const added2 = await run(['article', 'create', 'From Default', '-t', 'x']);
-    expect(added2.ok).toBe(true);
-
-    expect((await run(['article', 'update', 'notes:hello-world', '-b', '# Hi again'])).ok).toBe(true);
-    // update can also overwrite tags (composes setTags); body is optional here
-    expect((await run(['article', 'update', 'notes:hello-world', '-t', 'temp'])).ok).toBe(true);
-    expect((await run(['tags', 'add', 'notes:hello-world', 'd,e'])).ok).toBe(true);
-    expect((await run(['tags', 'remove', 'notes:hello-world', 'a'])).ok).toBe(true);
+    const updated1 = await run(['article', 'update', 'notes:hello-world', '-b', '# Hi again']);
+    const updated2 = await run(['article', 'update', 'notes:hello-world', '-t', 'temp']);
+    const addedTags = await run(['tags', 'add', 'notes:hello-world', 'd,e']);
+    const removedTags = await run(['tags', 'remove', 'notes:hello-world', 'a']);
     const setTags = await run(['tags', 'set', 'notes:hello-world', 'only']);
-    expect(setTags.out).toContain('only');
+    const removed = await run(['article', 'remove', 'notes:hello-world']);
 
-    expect((await run(['article', 'remove', 'notes:hello-world'])).ok).toBe(true);
+    // Assert
+    expect(added.ok, added.err).toBe(true);
+    expect(articlePath.endsWith('hello-world.md')).toBe(true);
+    expect(list.out).toContain('notes');
+    expect(list.out).toContain('[local:writable]');
+    expect(q.out).toContain('Hello World');
+    expect(added2.ok).toBe(true);
+    expect(updated1.ok).toBe(true);
+    expect(updated2.ok).toBe(true);
+    expect(addedTags.ok).toBe(true);
+    expect(removedTags.ok).toBe(true);
+    expect(setTags.out).toContain('only');
+    expect(removed.ok).toBe(true);
     await expect(fs.access(articlePath)).rejects.toBeTruthy();
   });
 
   it('sets audience/status on create and toggles them on update', async () => {
-    await run(['collection', 'create', 'notes']);
+    // Arrange
+    await run(['init', '-n', 'notes', '-p', 'wiki']);
+
+    // Act
     const created = await run([
       'article',
       'create',
@@ -65,38 +74,33 @@ describe('global lifecycle', () => {
       '--status',
       'draft',
     ]);
-    expect(created.ok).toBe(true);
     const file = created.out.trim();
-    let fm = await fs.readFile(file, 'utf8');
-    expect(fm).toContain('audience: private');
-    expect(fm).toContain('status: draft');
+    const initialFm = await fs.readFile(file, 'utf8');
+    const updated = await run(['article', 'update', 'notes:secret', '--audience', 'public']);
+    const nextFm = await fs.readFile(file, 'utf8');
 
-    // Setting audience back to the default (public) drops its frontmatter line; status stays.
-    expect((await run(['article', 'update', 'notes:secret', '--audience', 'public'])).ok).toBe(true);
-    fm = await fs.readFile(file, 'utf8');
-    expect(fm).not.toContain('audience:');
-    expect(fm).toContain('status: draft');
-    // (invalid --audience/--status values are rejected by Commander's choices() at
-    // parse time via process.exit, which the in-process test harness can't trap.)
+    // Assert
+    expect(created.ok).toBe(true);
+    expect(initialFm).toContain('audience: private');
+    expect(initialFm).toContain('status: draft');
+    expect(updated.ok).toBe(true);
+    expect(nextFm).not.toContain('audience:');
+    expect(nextFm).toContain('status: draft');
   });
 
-  it('reports a clean error for a duplicate collection', async () => {
-    await run(['collection', 'create', 'dup']);
-    const second = await run(['collection', 'create', 'dup']);
-    expect(second.ok).toBe(false);
-    expect(second.err).toContain('already exists');
-  });
-
-  it('reports a clean error when no default collection is set', async () => {
+  it('reports a clean error when no default wiki is set', async () => {
+    // Arrange & Act
     const res = await run(['article', 'create', 'Orphan', '-t', 'x']);
+
+    // Assert
     expect(res.ok).toBe(false);
-    expect(res.err).toContain('no default collection');
+    expect(res.err).toContain('no default wiki');
   });
 
-  it('removes an article from the default collection without a collection prefix', async () => {
+  it('removes an article from the default wiki without a wiki prefix', async () => {
     // Arrange
-    await run(['collection', 'create', 'notes']);
-    await run(['config', 'set', 'defaultCollection', 'notes']);
+    await run(['init', '-n', 'notes', '-p', 'wiki']);
+    await run(['config', 'set', 'defaultWiki', 'notes']);
     const created = await run(['article', 'create', 'Scratch Idea', '-t', 'note']);
     const articlePath = created.out.trim();
 
@@ -106,107 +110,5 @@ describe('global lifecycle', () => {
     // Assert
     expect(removed.ok).toBe(true);
     await expect(fs.access(articlePath)).rejects.toBeTruthy();
-  });
-
-  it('fails cleanly when removing without a collection prefix and no defaultCollection is set', async () => {
-    // Arrange
-    await run(['collection', 'create', 'notes']);
-    await run(['article', 'create', 'notes:Scratch Idea', '-t', 'note']);
-
-    // Act
-    const removed = await run(['article', 'remove', 'scratch-idea']);
-
-    // Assert
-    expect(removed.ok).toBe(false);
-    expect(removed.err).toContain('no default collection');
-  });
-});
-
-describe('given global and repo collections', () => {
-  it('deletes the folder, unregisters it, and clears matching defaultCollection when removing an empty or index-only global collection', async () => {
-    // Arrange
-    await run(['collection', 'create', 'scratch']);
-    await run(['config', 'set', 'defaultCollection', 'scratch']);
-    const collPath = path.join(home, 'collections', 'scratch');
-    await fs.writeFile(path.join(collPath, 'index.md'), '---\ntitle: Scratch\n---\n\n# Scratch\n', 'utf8');
-
-    // Act
-    const removed = await run(['collection', 'remove', 'scratch', '--json']);
-
-    // Assert
-    expect(removed.ok, removed.err).toBe(true);
-    const parsed = JSON.parse(removed.out) as { name: string; type: string };
-    expect(parsed.name).toBe('scratch');
-    expect(parsed.type).toBe('global');
-    await expect(fs.access(collPath)).rejects.toBeTruthy();
-    const list = await run(['collection', 'list']);
-    expect(list.out).not.toContain('scratch');
-    const defaultColl = await run(['config', 'get', 'defaultCollection']);
-    expect(defaultColl.out.trim()).toBe('(unset)');
-  });
-
-  it('exits non-zero with CollectionNotEmptyError and keeps articles intact when removing a non-empty global collection without --force', async () => {
-    // Arrange
-    await run(['collection', 'create', 'guides']);
-    const created = await run(['article', 'create', 'guides:Setup Guide', '-b', '# Setup', '-t', 'ops']);
-    const articlePath = created.out.trim();
-
-    // Act
-    const removed = await run(['collection', 'remove', 'guides']);
-
-    // Assert
-    expect(removed.ok).toBe(false);
-    expect(removed.err).toContain('CollectionNotEmptyError');
-    expect(removed.err).toContain('--force');
-    await fs.access(articlePath);
-    const list = await run(['collection', 'list']);
-    expect(list.out).toContain('guides');
-  });
-
-  it('deletes the folder and preserves meta/<name> when removing a non-empty global collection with --force', async () => {
-    // Arrange
-    await run(['collection', 'create', 'guides']);
-    await run(['article', 'create', 'guides:Setup Guide', '-b', '# Setup', '-t', 'ops']);
-    await run(['meta', 'init', 'guides']);
-    const collPath = path.join(home, 'collections', 'guides');
-    const metaIndexPath = path.join(home, 'meta', 'guides', '.meta', 'META.md');
-    const metaMirrorPath = path.join(home, 'meta', 'guides', 'setup-guide.md');
-    await fs.access(metaIndexPath);
-    await fs.access(metaMirrorPath);
-
-    // Act
-    const removed = await run(['collection', 'remove', 'guides', '--force']);
-
-    // Assert
-    expect(removed.ok, removed.err).toBe(true);
-    await expect(fs.access(collPath)).rejects.toBeTruthy();
-    await fs.access(metaIndexPath);
-    await fs.access(metaMirrorPath);
-    const list = await run(['collection', 'list']);
-    expect(list.out).not.toContain('guides');
-  });
-
-  it('unregisters a repo collection without deleting repository files when diffwiki collection remove runs', async () => {
-    // Arrange
-    const repoDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-repo-rm-')));
-    const prevCwd = process.cwd();
-    try {
-      process.chdir(repoDir);
-      await run(['collection', 'init', '-c', 'product-docs', '-p', 'wiki']);
-      const created = await run(['article', 'create', 'product-docs:Overview', '-b', '# Overview', '-t', 'doc']);
-      const articlePath = created.out.trim();
-
-      // Act
-      const removed = await run(['collection', 'remove', 'product-docs']);
-
-      // Assert
-      expect(removed.ok, removed.err).toBe(true);
-      await fs.access(articlePath);
-      const list = await run(['collection', 'list']);
-      expect(list.out).not.toContain('product-docs');
-    } finally {
-      process.chdir(prevCwd);
-      await fs.rm(repoDir, { recursive: true, force: true });
-    }
   });
 });

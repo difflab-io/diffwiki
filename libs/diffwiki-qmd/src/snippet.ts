@@ -9,7 +9,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArticle, stripFrontmatter } from 'diffwiki-core/plugin';
-import type { QmdRow, Hit, Collection } from './types.js';
+import type { QmdRow, Hit, Wiki } from './types.js';
 
 /** Default maximum snippet length, in characters, before truncation. */
 export const DEFAULT_SNIPPET_MAX = 200;
@@ -133,8 +133,8 @@ export function sanitizeSnippet(raw: string | undefined, maxLength = DEFAULT_SNI
   return text;
 }
 
-/** Derive collection + relPath from a qmd row's `file` (strip `qmd://`) or `displayPath`. */
-export function splitQmdPath(row: QmdRow): { collection: string; relPath: string } {
+/** Derive wiki + relPath from a qmd row's `file` (strip `qmd://`) or `displayPath`. */
+export function splitQmdPath(row: QmdRow): { wiki: string; relPath: string } {
   let raw = '';
   if (typeof row.file === 'string' && row.file.length > 0) {
     raw = row.file.replace(/^qmd:\/\//, '');
@@ -144,16 +144,16 @@ export function splitQmdPath(row: QmdRow): { collection: string; relPath: string
   raw = raw.replace(/[?#].*$/, '');
   raw = raw.replace(/^\/+/, '');
   const slash = raw.indexOf('/');
-  if (slash === -1) return { collection: raw, relPath: '' };
-  return { collection: raw.slice(0, slash), relPath: raw.slice(slash + 1) };
+  if (slash === -1) return { wiki: raw, relPath: '' };
+  return { wiki: raw.slice(0, slash), relPath: raw.slice(slash + 1) };
 }
 
 /** Map an array of qmd rows to diffwiki hits. Shared by the warm and cold paths. */
 export function rowsToHits(rows: QmdRow[]): Hit[] {
   return (Array.isArray(rows) ? rows : []).map((row) => {
-    const { collection, relPath } = splitQmdPath(row);
+    const { wiki, relPath } = splitQmdPath(row);
     return {
-      collection,
+      wiki,
       relPath,
       title: typeof row.title === 'string' ? row.title : relPath,
       snippet: sanitizeSnippet(row.bestChunk),
@@ -203,11 +203,11 @@ export async function bodyPreview(absPath: string): Promise<string | undefined> 
  *
  * Hits in an unknown collection or with an unreadable source are left as-is.
  */
-export async function enrichHits(hits: Hit[], collections: Collection[]): Promise<void> {
-  const byName = new Map(collections.map((c) => [c.name, c.path]));
+export async function enrichHits(hits: Hit[], wikis: Wiki[]): Promise<void> {
+  const bySlug = new Map(wikis.map((w) => [w.slug, w.path]));
   await Promise.all(
     hits.map(async (hit) => {
-      const base = byName.get(hit.collection);
+      const base = bySlug.get(hit.wiki);
       if (!base || !hit.relPath) return;
       let raw: string;
       try {

@@ -1,11 +1,11 @@
 import path from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
-import { listCollections } from 'diffwiki-core';
+import { listWikis } from 'diffwiki-core';
 
 // types -----------------------------------------------------------------------
 
 export interface ArticleChange {
-  coll: string;
+  wiki: string;
   slug: string;
   type: 'add' | 'change' | 'unlink';
 }
@@ -28,14 +28,19 @@ let watcher: FSWatcher | undefined;
 let starting: Promise<void> | undefined;
 const listeners = new Set<Listener>();
 const debounce = new Map<string, ReturnType<typeof setTimeout>>();
-let dirs: { name: string; dir: string }[] = [];
+let dirs: { slug: string; dir: string }[] = [];
 
 async function ensureWatching(): Promise<void> {
   if (watcher) return;
   if (starting) return starting;
   starting = (async () => {
-    const entries = await listCollections();
-    dirs = entries.map((e) => ({ name: e.name, dir: path.resolve(e.path) }));
+    let entries;
+    try {
+      entries = await listWikis();
+    } catch {
+      return;
+    }
+    dirs = entries.map((e) => ({ slug: e.slug, dir: path.resolve(e.path) }));
     watcher = chokidar.watch(
       dirs.map((d) => d.dir),
       { ignoreInitial: true, depth: 99 },
@@ -47,13 +52,13 @@ async function ensureWatching(): Promise<void> {
       if (!match) return;
       const rel = path.relative(match.dir, abs).replace(/\\/g, '/');
       const slug = rel.replace(/\.(mdx?)$/, '');
-      const key = `${match.name}:${slug}:${type}`;
+      const key = `${match.slug}:${slug}:${type}`;
       clearTimeout(debounce.get(key));
       debounce.set(
         key,
         setTimeout(() => {
           debounce.delete(key);
-          const change: ArticleChange = { coll: match.name, slug, type };
+          const change: ArticleChange = { wiki: match.slug, slug, type };
           for (const l of listeners) l(change);
         }, 120),
       );

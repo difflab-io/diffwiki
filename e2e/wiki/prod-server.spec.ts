@@ -192,7 +192,7 @@ test.describe('production server (bin)', () => {
     test.describe('when loading the home page', () => {
       test('then MigrationNotice renders with the diffwiki migrate command', async ({ page, request }) => {
         // Act
-        const apiRes = await request.get(`${serverUrl}/api/collections`);
+        const apiRes = await request.get(`${serverUrl}/api/wikis`);
         await page.goto(serverUrl, { waitUntil: 'networkidle' });
         const notice = page.getByTestId('migration-notice');
         await expect(notice).toBeVisible();

@@ -14,7 +14,7 @@ export * from './errors';
 
 // Configuration and paths
 export * from './paths';
-export { ensureHome } from './home';
+export { ensureHome, detectLegacyLayout, type EnsureHomeOptions } from './home';
 export {
   seedTemplates,
   refreshTemplates,
@@ -30,16 +30,15 @@ export * from './migrate';
 export * from './config';
 export * from './meta';
 
-// Registry and collections
+// Registry, wikis, and migration
 export * from './registry';
 export * from './slugify';
 export * from './frontmatter';
-export * from './collections';
+export * from './wikis';
+export * from './migrations/first-class-wikis';
 export * from './articles';
 export * from './repo';
 export * from './project';
-// Git identity + external collections helpers, and site builders (used by the
-// wiki app's server functions AND the static exporter)
 export * from './git';
 export * from './forge';
 export * from './sync';
@@ -49,17 +48,15 @@ export * from './select';
 // Search
 export { search, query, nativeSearch, resolveDefaultSearchMode } from './query';
 export type { SearchOutcome } from './query';
-// Pure BM25 scorer + index types (also exposed browser-side via `diffwiki-core/bm25`)
 export { tokenize, rankDocs } from './bm25';
 export type { RankableFields, SearchDoc } from './bm25';
-// Static search index (consumed by the exporter to build search-index.json)
 export * from './search';
 
 // Diagnostics
 export { doctor, type DoctorOptions } from './doctor';
 
 // Linter
-export { lintArticle, lintCollections } from './lint';
+export { lintArticle, lintWikis } from './lint';
 export type { LintLevel, LintFinding, LintFileResult, LintResult } from './lint';
 
 // Logging (LogTape wrappers; core NEVER configures — apps do)

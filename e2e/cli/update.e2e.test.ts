@@ -183,10 +183,10 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
         expect(existsSync(path.join(home, 'collections', 'notes', 'doc.md'))).toBe(true);
       });
 
-      it('then the JSON report records the upgraded version and applied migration ID', async () => {
+      it('then the JSON report records the upgraded version and applied migration IDs', async () => {
         // Assert
         expect(report.migrations?.toVersion).toBe('0.99.0');
-        expect(report.migrations?.steps.map((s) => s.id)).toEqual(['collections-to-wikis']);
+        expect(report.migrations?.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'collections-to-wikis']);
         expect((await readConfig(home)).version).toBe('0.99.0');
       });
     });
@@ -420,9 +420,9 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       expect(data.ui.status).toBe('stale-version');
     });
 
-    it('when running a normal command (collection list), then stdout succeeds and stderr emits one UI drift notice', async () => {
+    it('when running a normal command (list), then stdout succeeds and stderr emits one UI drift notice', async () => {
       // Act
-      const res = await runPackagedCli(home, ['collection', 'list'], { PATH: fakePath });
+      const res = await runPackagedCli(home, ['list'], { PATH: fakePath });
 
       // Assert
       expect(res.ok, res.stderr).toBe(true);
@@ -457,7 +457,7 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
 
     it('when running a normal command, then CLI exits non-zero with LegacyMigrationRequiredError and writes nothing', async () => {
       // Act
-      const res = await runPackagedCli(home, ['collection', 'list'], {
+      const res = await runPackagedCli(home, ['list'], {
         DIFFWIKI_TEST_MIGRATION_SPEC: 'collections-to-wikis:0.0.0:0.99.0',
       });
 
@@ -478,7 +478,7 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       // Assert
       expect(res.ok, res.stderr).toBe(true);
       expect(parsed.status).toBe('planned');
-      expect(parsed.steps.map((s) => s.id)).toEqual(['collections-to-wikis']);
+      expect(parsed.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'collections-to-wikis']);
       expect(await fs.readFile(path.join(home, 'config.json'), 'utf8')).toBe(beforeCfg);
       expect(existsSync(path.join(home, 'migrated'))).toBe(false);
     });
@@ -514,7 +514,7 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
 
     it('when running a normal command, then CLI exits non-zero with HomeVersionTooNewError', async () => {
       // Act
-      const res = await runPackagedCli(home, ['collection', 'list']);
+      const res = await runPackagedCli(home, ['list']);
 
       // Assert
       expect(res.ok).toBe(false);

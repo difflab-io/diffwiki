@@ -5,7 +5,25 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { registerWiki } from 'diffwiki-core';
 import { run } from './helpers';
+
+async function seedWiki(homeDir: string, slug: string): Promise<string> {
+  const dir = path.join(homeDir, 'wikis', slug, 'repo');
+  await fs.mkdir(dir, { recursive: true });
+  await registerWiki({
+    id: `path:${dir}#.`,
+    slug,
+    source: { kind: 'local' },
+    path: dir,
+    repoRoot: dir,
+    subPath: '.',
+    managed: true,
+    writable: true,
+    createdAt: new Date().toISOString(),
+  });
+  return dir;
+}
 
 /** The subprocess plugin fixture, loaded from a real file (not an inline string). */
 const FIXTURE = readFileSync(new URL('./fixtures/stub-plugin.mjs', import.meta.url), 'utf8');
@@ -64,7 +82,7 @@ afterEach(async () => {
 
 describe('plugin lifecycle (fixture subprocess plugin, no npm/network)', () => {
   it('register -> list -> doctor -> index -> query -> default routing -> remove', async () => {
-    expect((await run(['collection', 'create', 'stub'])).ok).toBe(true);
+    await seedWiki(home, 'stub');
 
     const reg = await run(['plugin', 'register', 'stub', '--command', 'node', scriptPath]);
     expect(reg.ok).toBe(true);
@@ -104,7 +122,7 @@ describe('plugin lifecycle (fixture subprocess plugin, no npm/network)', () => {
   });
 
   it('doctor surfaces the tool-missing diagnostic and exits non-zero', async () => {
-    expect((await run(['collection', 'create', 'stub'])).ok).toBe(true);
+    await seedWiki(home, 'stub');
     expect((await run(['plugin', 'register', 'stub', '--command', 'node', scriptPath])).ok).toBe(true);
 
     process.env.DIFFWIKI_FIXTURE_TOOL_MISSING = '1';
@@ -114,7 +132,7 @@ describe('plugin lifecycle (fixture subprocess plugin, no npm/network)', () => {
   });
 
   it('doctor warns when defaultSearch points at an uninstalled engine', async () => {
-    expect((await run(['collection', 'create', 'stub'])).ok).toBe(true);
+    await seedWiki(home, 'stub');
     expect((await run(['config', 'set', 'defaultSearch', 'ghost:semantic'])).ok).toBe(true);
 
     const doc = await run(['doctor']);
@@ -141,8 +159,7 @@ describe.skipIf(!rgOnPath)('real ripgrep plugin e2e (rg on PATH)', () => {
       stdio: 'ignore',
     });
 
-    expect((await run(['collection', 'create', 'rg-test'])).ok).toBe(true);
-    const collDir = path.join(home, 'collections', 'rg-test');
+    const collDir = await seedWiki(home, 'rg-test');
     await fs.writeFile(
       path.join(collDir, 'searchable.md'),
       '---\ntitle: The Quick Brown Fox\ntags:\n  - animals\n---\n\nThe quick brown fox jumps over the lazy dog.\n',
@@ -159,7 +176,7 @@ describe.skipIf(!rgOnPath)('real ripgrep plugin e2e (rg on PATH)', () => {
     const origCwd = process.cwd();
     try {
       process.chdir(externalDir);
-      await run(['collection', 'init', '--collection', 'external-rg', '--path', '.']);
+      await run(['init', '--name', 'external-rg', '--path', '.']);
     } finally {
       process.chdir(origCwd);
     }
@@ -196,8 +213,7 @@ describe.skipIf(!(process.env.DIFFWIKI_E2E_REAL && qmdOnPath))(
         stdio: 'ignore',
       });
 
-      expect((await run(['collection', 'create', 'qmd-test'])).ok).toBe(true);
-      const collDir = path.join(home, 'collections', 'qmd-test');
+      const collDir = await seedWiki(home, 'qmd-test');
       await fs.writeFile(
         path.join(collDir, 'qmd-article.md'),
         '---\ntitle: Quantum Computing Basics\ntags:\n  - physics\n  - computing\n---\n\nQuantum computing uses qubits instead of classical bits.\n',

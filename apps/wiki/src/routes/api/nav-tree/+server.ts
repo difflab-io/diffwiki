@@ -1,7 +1,6 @@
 import { json } from '@sveltejs/kit';
-import { getNavTree } from '$lib/server/collections';
 import { withVersionGuard } from '$lib/server/health';
+import { getNavTree } from '$lib/server/wikis';
+import type { RequestHandler } from './$types';
 
-export function GET() {
-  return withVersionGuard(async () => json(await getNavTree()));
-}
+export const GET: RequestHandler = () => withVersionGuard(async () => json(await getNavTree()));

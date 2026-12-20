@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseArticle, serializeArticle, patchArticle, parseFrontmatter } from '../src/frontmatter';
 import { slugifyPath } from '../src/slugify';
-import { readContextCollections } from '../src/project';
+import { readContextWikis } from '../src/project';
 import { setConfigValue, showSystemEnabled } from '../src/config';
 
 describe('status + audience round-trip', () => {
@@ -73,9 +73,9 @@ describe('diffwiki.yaml context + showSystem config', () => {
     await fs.rm(home, { recursive: true, force: true });
   });
 
-  it('reads context.collections', async () => {
-    await fs.writeFile(path.join(dir, 'diffwiki.yaml'), 'collections: []\ncontext:\n  collections: [a, kb]\n', 'utf8');
-    expect(await readContextCollections(dir)).toEqual(['a', 'kb']);
+  it('reads context.wikis', async () => {
+    await fs.writeFile(path.join(dir, 'diffwiki.yaml'), 'path: wiki\ncontext:\n  wikis: [a, kb]\n', 'utf8');
+    expect(await readContextWikis(dir)).toEqual(['a', 'kb']);
   });
   it('showSystemEnabled reflects config', async () => {
     expect(await showSystemEnabled()).toBe(false);

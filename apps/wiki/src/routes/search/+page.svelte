@@ -5,9 +5,4 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<SearchView
-  initialSearch={data.search}
-  collections={data.collections}
-  modes={data.modes}
-  defaultMode={data.defaultMode}
-/>
+<SearchView initialSearch={data.search} wikis={data.wikis} modes={data.modes} defaultMode={data.defaultMode} />

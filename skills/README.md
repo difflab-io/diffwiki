@@ -5,11 +5,11 @@ Agent-agnostic skills for diffwiki. Each skill is a standard `SKILL.md` package 
 ## Skills
 
 - `dw-install`: install the diffwiki CLI.
-- `dw-init`: set up a wiki collection and configure recall context.
-- `dw-remember`: create or update one templated draft routed to the best-fit collection (including nested paths such as `react/tanstack`).
-- `dw-forget`: remove articles from `defaultCollection` or a named collection, or remove collections via `diffwiki collection remove`.
-- `dw-recall`: fetch relevant entries as compact snippets while excluding `system` content.
-- `dw-sync`: pull `origin/main` and push non-draft updates to `origin/user/<username>`, joining or opening a single pull request on the linked GitHub repository (never merges unless requested).
+- `dw-init`: initialize an in-repo wiki or add a Git repository wiki and configure recall context.
+- `dw-remember`: create or update one templated draft routed to a writable wiki and topic folder (for example `personal/react/tanstack`).
+- `dw-forget`: remove articles from `defaultWiki` or a named wiki, or unregister wikis via `diffwiki remove`.
+- `dw-recall`: fetch relevant entries as compact snippets while honoring `context.wikis` and excluding `system` content.
+- `dw-sync`: pull upstream changes and push non-draft updates across remembered remote wikis (or one wiki with `-w`), skipping read-only wikis on push and never merging unless requested.
 - `dw-lint`: run `diffwiki lint` and offer fixes via `dw-reviewer`.
 - `dw-learn`: capture raw harness sessions and `.difflab` plan/review feedback into `transcripts` metadata, propose learning candidates, and draft approved entries across `session`, `history`, and `repo` modes.
 - `dw-dream`: run a periodic improve, dedupe, and prune pass using `transcripts` and source metadata.

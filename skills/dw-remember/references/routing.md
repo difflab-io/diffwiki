@@ -1,47 +1,40 @@
-# dw-remember — routing (pick the best-fit collection and nested subpath)
+# dw-remember — routing (pick the best-fit writable wiki and topic folder)
 
-Route by the NATURE of the knowledge **and the collections that actually exist**. Fit the knowledge to the user's collections, nest subtopics under parent collections for better recall, and propose a new collection when nothing fits.
+Route by the NATURE of the knowledge **and the wikis that actually exist**. Every wiki is backed by one Git source; topics live as nested folders inside a wiki rather than separate wikis. Never target a read-only wiki (`writable: false`).
 
 ## 1. See what exists
 
 ```bash
-diffwiki collection list          # names + [type] + path
+diffwiki list --json              # slugs, source kind, path, and writable state
 ```
 
-- In-repo collections show `[repo]`/`[external]`; global ones show `[global]`.
-- If the repo's `diffwiki.yaml` has `context.collections`, prefer targets from that set.
+- Check `writable: true` before routing writes. Read-only remote wikis can be searched and read, never mutated.
+- If the repo's `diffwiki.yaml` has `context.wikis`, prefer writable targets from that set.
 
-## 2. Pick the best fit by subject — and nest subtopics
+## 2. Pick the best fit by subject — and organize topics as nested folders
 
-Match the knowledge to the closest **existing** collection, and encourage **nested subpaths** (`<collection>/<subtopic>`) so related frameworks, libraries, and sub-domains stay grouped under one parent collection for recall:
+Match the knowledge to the right **writable** wiki and organize subjects as nested folders (`<wiki>/<topic>/<subtopic>`):
 
-- **About THIS repo/project** — its architecture, build, conventions, gotchas, decisions → the repo's own collection (or a nested folder like `<repo>/architecture`).
-- **About a language / framework / ecosystem / subject** — route to the parent ecosystem collection and nest the specific framework or library underneath:
-  - Specific React frameworks or libraries → `react/<framework>` (e.g. `react/nextjs`, `react/remix`, `react/tanstack`).
-  - General Python libraries → `python/<library>` (e.g. `python/pydantic`, `python/fastapi`, `python/pytest`).
-  - TypeScript libraries or tools → `typescript/<tool>` (e.g. `typescript/vitest`, `typescript/zod`).
-  - General engineering / agent workflows → `<topic>/<subtopic>` (e.g. `devtools/git`, `ai/agents`).
+- **About THIS repo/project** — its architecture, build, conventions, gotchas, decisions → the repo's own wiki (for example `<repo>/architecture`).
+- **About a language / framework / ecosystem / general subject** — route to the user's writable personal/shared wiki (`personal` or `defaultWiki`) with a clean topic folder path:
+  - Specific React frameworks or libraries → `personal/react/<framework>` (e.g. `personal/react/nextjs`, `personal/react/tanstack`).
+  - General Python libraries → `personal/python/<library>` (e.g. `personal/python/pydantic`, `personal/python/fastapi`).
+  - TypeScript libraries or tools → `personal/typescript/<tool>` (e.g. `personal/typescript/vitest`, `personal/typescript/zod`).
+  - General engineering / agent workflows → `personal/<topic>/<subtopic>` (e.g. `personal/devtools/git`, `personal/ai/agents`).
 
-Why nest: adding `react` or `python` once to `context.collections` recalls every nested framework and library under that collection without cluttering top-level collections.
+Why nest inside one wiki: one Git repository holds all personal topic notes together, and `diffwiki search query -w personal --prefix typescript` scopes searches to any folder cleanly.
 
-## 3. Show the proposed target collection
+## 3. Show the proposed target wiki path
 
-Routing has an element of taste. Whenever you propose or confirm an article (in `dw-remember` or `dw-learn`), **always show the target collection path** (e.g. `react/tanstack`, `python/pydantic`, or `<collection>`) alongside the proposed title so the user can see and adjust where it will live.
+Routing has an element of taste. Whenever you propose or confirm an article (in `dw-remember` or `dw-learn`), **always show the target wiki path** (e.g. `personal/react/tanstack`, `personal/python/pydantic`, or `<repo>/architecture`) alongside the proposed title so the user can see and adjust where it will live.
 
-If two collections or nesting levels could plausibly fit, show both and ask the user once.
+If two wikis or folder paths could plausibly fit, show both and ask the user once.
 
-## 4. No good fit? Propose a new collection.
+## 4. No writable wiki yet?
 
-Don't force knowledge into a poorly-matched collection. If nothing existing fits the parent topic, propose creating one (confirm once with the user, suggesting a name):
-
-```bash
-diffwiki collection create <topic>     # global parent topic (e.g. react, python, postgres)
-# for project-specific knowledge that should live in the repo: /dw-init
-```
-
-## Default layout — only when the user hasn't set one up
-
-If there are few or no collections yet, the sensible default is **one parent collection per broad language or domain** (e.g. `python`, `react`, `typescript`, `postgres`) with **nested folders for specific frameworks/libraries** (`react/nextjs`, `python/pydantic`), **plus one per project** (the repo's own wiki). Always honor the structure the user already has.
+If the user has no writable wiki yet:
+- For project-specific knowledge inside a Git repo: guide them through `/dw-init` (`diffwiki init`).
+- For personal/cross-project knowledge: initialize or add a local Git repo (`diffwiki add <path> -n personal`).
 
 ## Title — a human name, never the path
 
@@ -50,10 +43,10 @@ The article **title** is a short, human-readable phrase in Title Case — what a
 - ✅ `Add a Subcommand`, `Workspace Setup`, `Query Invalidation`
 - ❌ `typescript/commander-cli/add-command`, `pnpm-workspace`, any slugified path
 
-Pass nested targets as either `<collection>/<subpath>:<Human Title>` or `<collection>:<subpath>/<Human Title>`:
+Pass nested targets as either `<wiki>/<subpath>:<Human Title>` or `<wiki>:<subpath>/<Human Title>`:
 
 ```bash
-diffwiki article create "react/tanstack:Query Invalidation" -b "..." -t "recipe,react,tanstack" --status draft
+diffwiki article create "personal/react/tanstack:Query Invalidation" -b "..." -t "recipe,react,tanstack" --status draft
 ```
 
-The CLI places the file at `react/tanstack/query-invalidation.md` and writes the clean leaf title (`Query Invalidation`) into frontmatter.
+The CLI places the file at `<personal-repo>/react/tanstack/query-invalidation.md` and writes the clean leaf title (`Query Invalidation`) into frontmatter.

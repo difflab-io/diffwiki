@@ -4,16 +4,16 @@
 // These are pure logic checks that must run in any CI environment (rg/fzf may not be
 // installed). Real rg is gated to tests/ripgrep.e2e.test.ts with describe.skipIf.
 import { describe, expect, it, vi } from 'vitest';
-import { makePluginDefinition, matchCollection, type Collection } from '../src/bin.js';
+import { makePluginDefinition, matchWiki, type Wiki } from '../src/bin.js';
 import { parseRgLine, tokenize } from '../src/ripgrep.js';
 import type { ReadFileFn, SpawnRgFn, SpawnFzfFn } from '../src/ripgrep.js';
 
 const noopLog = () => {};
 
 // Two collection roots -- one global, one in-repo wiki OUTSIDE ~/.diffwiki
-const COLLECTIONS: Collection[] = [
-  { name: 'global-wiki', path: '/home/user/.diffwiki/collections/global-wiki' },
-  { name: 'repo-docs', path: '/workspace/my-repo/docs' },
+const WIKIS: Wiki[] = [
+  { slug: 'global-wiki', path: '/home/user/.diffwiki/wikis/global-wiki/repo' },
+  { slug: 'repo-docs', path: '/workspace/my-repo/docs' },
 ];
 
 /** Build a canned ripgrep plain stdout string (`path:line:text`). */
@@ -55,28 +55,28 @@ const fakeReadFn: ReadFileFn = async () => ['# My Title', '', 'Some content here
 // matchCollection
 // ---------------------------------------------------------------------------
 
-describe('matchCollection', () => {
-  it('matches a file under global-wiki to the correct collection and relPath', () => {
-    const result = matchCollection('/home/user/.diffwiki/collections/global-wiki/guide/intro.md', COLLECTIONS);
-    expect(result).toEqual({ collection: 'global-wiki', relPath: 'guide/intro.md' });
+describe('matchWiki', () => {
+  it('matches a file under global-wiki to the correct wiki and relPath', () => {
+    const result = matchWiki('/home/user/.diffwiki/wikis/global-wiki/repo/guide/intro.md', WIKIS);
+    expect(result).toEqual({ wiki: 'global-wiki', relPath: 'guide/intro.md' });
   });
 
   it('matches a file under in-repo docs path outside ~/.diffwiki', () => {
-    const result = matchCollection('/workspace/my-repo/docs/api/overview.md', COLLECTIONS);
-    expect(result).toEqual({ collection: 'repo-docs', relPath: 'api/overview.md' });
+    const result = matchWiki('/workspace/my-repo/docs/api/overview.md', WIKIS);
+    expect(result).toEqual({ wiki: 'repo-docs', relPath: 'api/overview.md' });
   });
 
-  it('returns null for a path that does not match any collection root', () => {
-    expect(matchCollection('/some/other/path/file.md', COLLECTIONS)).toBeNull();
+  it('returns null for a path that does not match any wiki root', () => {
+    expect(matchWiki('/some/other/path/file.md', WIKIS)).toBeNull();
   });
 
   it('resolves ambiguity by longest-prefix-first', () => {
-    const ambiguous: Collection[] = [
-      { name: 'short', path: '/workspace/my-repo' },
-      { name: 'long', path: '/workspace/my-repo/docs' },
+    const ambiguous: Wiki[] = [
+      { slug: 'short', path: '/workspace/my-repo' },
+      { slug: 'long', path: '/workspace/my-repo/docs' },
     ];
-    const result = matchCollection('/workspace/my-repo/docs/readme.md', ambiguous);
-    expect(result).toEqual({ collection: 'long', relPath: 'readme.md' });
+    const result = matchWiki('/workspace/my-repo/docs/readme.md', ambiguous);
+    expect(result).toEqual({ wiki: 'long', relPath: 'readme.md' });
   });
 });
 
@@ -118,7 +118,7 @@ describe('search handler -- arg construction', () => {
     const { spawnFn, calls } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    await handlers.search({ term: 'hello world', collections: COLLECTIONS, type: 'fuzzy' }, noopLog);
+    await handlers.search({ term: 'hello world', wikis: WIKIS, type: 'fuzzy' }, noopLog);
     expect(calls).toHaveLength(1);
     const eIdx = calls[0].indexOf('-e');
     expect(eIdx).toBeGreaterThan(-1);
@@ -132,35 +132,35 @@ describe('search handler -- arg construction', () => {
     const { spawnFn, calls } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    await handlers.search({ term: 'foo', collections: COLLECTIONS, limit: 20 }, noopLog);
+    await handlers.search({ term: 'foo', wikis: WIKIS, limit: 20 }, noopLog);
     const idx = calls[0].indexOf('--max-count');
     expect(idx).toBeGreaterThan(-1);
     expect(calls[0][idx + 1]).toBe('20');
   });
 
-  it('includes both collection roots when no collection filter is set', async () => {
+  it('includes both wiki roots when no wiki filter is set', async () => {
     const { spawnFn, calls } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    await handlers.search({ term: 'foo', collections: COLLECTIONS }, noopLog);
-    expect(calls[0]).toContain(COLLECTIONS[0].path);
-    expect(calls[0]).toContain(COLLECTIONS[1].path);
+    await handlers.search({ term: 'foo', wikis: WIKIS }, noopLog);
+    expect(calls[0]).toContain(WIKIS[0].path);
+    expect(calls[0]).toContain(WIKIS[1].path);
   });
 
-  it('collection filter restricts roots to the named collection only', async () => {
+  it('wiki filter restricts roots to the named wiki only', async () => {
     const { spawnFn, calls } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    await handlers.search({ term: 'foo', collections: COLLECTIONS, collection: 'repo-docs' }, noopLog);
-    expect(calls[0]).toContain(COLLECTIONS[1].path);
-    expect(calls[0]).not.toContain(COLLECTIONS[0].path);
+    await handlers.search({ term: 'foo', wikis: WIKIS, wiki: 'repo-docs' }, noopLog);
+    expect(calls[0]).toContain(WIKIS[1].path);
+    expect(calls[0]).not.toContain(WIKIS[0].path);
   });
 
   it('skips ripgrep entirely for a query with no word tokens', async () => {
     const { spawnFn, calls } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    const result = await handlers.search({ term: '   ', collections: COLLECTIONS }, noopLog);
+    const result = await handlers.search({ term: '   ', wikis: WIKIS }, noopLog);
     expect(result.hits).toEqual([]);
     expect(calls).toHaveLength(0);
   });
@@ -171,24 +171,24 @@ describe('search handler -- arg construction', () => {
 // ---------------------------------------------------------------------------
 
 describe('search handler -- fzf ranking + hit assembly', () => {
-  it('maps ranked lines across two roots to correct collection/relPath/snippet', async () => {
+  it('maps ranked lines across two roots to correct wiki/relPath/snippet', async () => {
     const stdout = cannedRgOutput([
-      { filePath: '/home/user/.diffwiki/collections/global-wiki/guide/intro.md', lineText: 'This is the intro.' },
+      { filePath: '/home/user/.diffwiki/wikis/global-wiki/repo/guide/intro.md', lineText: 'This is the intro.' },
       { filePath: '/workspace/my-repo/docs/api/overview.md', lineText: 'API overview here.' },
     ]);
     const { spawnFn } = fakeSpawn(stdout);
-    const { fzfFn } = fakeFzf(); // identity → keeps rg order
+    const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    const result = await handlers.search({ term: 'intro', collections: COLLECTIONS }, noopLog);
+    const result = await handlers.search({ term: 'intro', wikis: WIKIS }, noopLog);
 
     expect(result.hits).toHaveLength(2);
     expect(result.hits[0]).toMatchObject({
-      collection: 'global-wiki',
+      wiki: 'global-wiki',
       relPath: 'guide/intro.md',
       snippet: 'This is the intro.',
       title: 'My Title',
     });
-    expect(result.hits[1]).toMatchObject({ collection: 'repo-docs', relPath: 'api/overview.md' });
+    expect(result.hits[1]).toMatchObject({ wiki: 'repo-docs', relPath: 'api/overview.md' });
   });
 
   it('orders hits by fzf ranking (not ripgrep order)', async () => {
@@ -201,7 +201,7 @@ describe('search handler -- fzf ranking + hit assembly', () => {
     const { fzfFn, calls } = fakeFzf((input) => input.trim().split('\n').reverse().join('\n'));
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
     const result = await handlers.search(
-      { term: 'alpha beta', collections: [{ name: 'repo-docs', path: '/workspace/my-repo/docs' }] },
+      { term: 'alpha beta', wikis: [{ slug: 'repo-docs', path: '/workspace/my-repo/docs' }] },
       noopLog,
     );
     expect(result.hits.map((h) => h.relPath)).toEqual(['b.md', 'a.md']);
@@ -219,7 +219,7 @@ describe('search handler -- fzf ranking + hit assembly', () => {
     const { spawnFn } = fakeSpawn(stdout);
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn: missingFzf, readFn: fakeReadFn });
     const result = await handlers.search(
-      { term: 'first second', collections: [{ name: 'repo-docs', path: '/workspace/my-repo/docs' }] },
+      { term: 'first second', wikis: [{ slug: 'repo-docs', path: '/workspace/my-repo/docs' }] },
       noopLog,
     );
     expect(result.hits.map((h) => h.relPath)).toEqual(['a.md', 'b.md']);
@@ -233,7 +233,7 @@ describe('search handler -- fzf ranking + hit assembly', () => {
     const { fzfFn } = fakeFzf(() => ''); // fzf: no line matches the whole query
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
     const result = await handlers.search(
-      { term: 'partial nomatch', collections: [{ name: 'repo-docs', path: '/workspace/my-repo/docs' }] },
+      { term: 'partial nomatch', wikis: [{ slug: 'repo-docs', path: '/workspace/my-repo/docs' }] },
       noopLog,
     );
     expect(result.hits.map((h) => h.relPath)).toEqual(['a.md']);
@@ -248,7 +248,7 @@ describe('search handler -- fzf ranking + hit assembly', () => {
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
     const result = await handlers.search(
-      { term: 'line', collections: [{ name: 'repo-docs', path: '/workspace/my-repo/docs' }] },
+      { term: 'line', wikis: [{ slug: 'repo-docs', path: '/workspace/my-repo/docs' }] },
       noopLog,
     );
     expect(result.hits).toHaveLength(1);
@@ -264,7 +264,7 @@ describe('search handler -- fzf ranking + hit assembly', () => {
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
     const result = await handlers.search(
-      { term: 'content', collections: [{ name: 'repo-docs', path: '/workspace/my-repo/docs' }], limit: 3 },
+      { term: 'content', wikis: [{ slug: 'repo-docs', path: '/workspace/my-repo/docs' }], limit: 3 },
       noopLog,
     );
     expect(result.hits).toHaveLength(3);
@@ -274,7 +274,7 @@ describe('search handler -- fzf ranking + hit assembly', () => {
     const { spawnFn } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    const result = await handlers.search({ term: 'nothing', collections: COLLECTIONS }, noopLog);
+    const result = await handlers.search({ term: 'nothing', wikis: WIKIS }, noopLog);
     expect(result.hits).toEqual([]);
   });
 });
@@ -288,7 +288,7 @@ describe('health handler', () => {
     const { spawnFn } = fakeSpawn(new Error('command not found: rg'));
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    const result = await handlers.health({ collections: [] }, noopLog);
+    const result = await handlers.health({ wikis: [] }, noopLog);
 
     expect(result.ready).toBe(false);
     expect(result.readiness!.toolInstalled).toBe(false);
@@ -301,7 +301,7 @@ describe('health handler', () => {
     const { spawnFn } = fakeSpawn('ripgrep 14.1.1');
     const { fzfFn } = fakeFzf(); // resolves the --version probe → present
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    const result = await handlers.health({ collections: [] }, noopLog);
+    const result = await handlers.health({ wikis: [] }, noopLog);
 
     expect(result.ready).toBe(true);
     expect(result.readiness!.toolInstalled).toBe(true);
@@ -312,7 +312,7 @@ describe('health handler', () => {
   it('warns (but stays ready) when rg is present but fzf is missing', async () => {
     const { spawnFn } = fakeSpawn('ripgrep 14.1.1');
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn: missingFzf, readFn: fakeReadFn });
-    const result = await handlers.health({ collections: [] }, noopLog);
+    const result = await handlers.health({ wikis: [] }, noopLog);
 
     expect(result.ready).toBe(true);
     const fzfDiag = result.diagnostics.find((d) => /fzf/.test(d.message));
@@ -354,7 +354,7 @@ describe('setup handler', () => {
     const log = vi.fn();
     const { installFn } = fakeInstall({ rg: { present: false } });
     const { handlers } = makePluginDefinition({ installFn, readFn: fakeReadFn });
-    const result = await handlers.setup({ collections: [] }, log);
+    const result = await handlers.setup({ wikis: [] }, log);
 
     expect(result.ready).toBe(false);
     expect(result.steps).toHaveLength(1);
@@ -365,7 +365,7 @@ describe('setup handler', () => {
   it('attempts to install both rg and fzf and reports ok when present', async () => {
     const { installFn, installed } = fakeInstall({ rg: { present: true }, fzf: { present: true } });
     const { handlers } = makePluginDefinition({ installFn, readFn: fakeReadFn });
-    const result = await handlers.setup({ collections: [] }, noopLog);
+    const result = await handlers.setup({ wikis: [] }, noopLog);
 
     expect(installed).toEqual(['rg', 'fzf']); // both install attempts were made
     expect(result.ready).toBe(true);
@@ -379,7 +379,7 @@ describe('setup handler', () => {
       fzf: { present: true, installed: true, method: 'brew' },
     });
     const { handlers } = makePluginDefinition({ installFn, readFn: fakeReadFn });
-    const result = await handlers.setup({ collections: [] }, noopLog);
+    const result = await handlers.setup({ wikis: [] }, noopLog);
     expect(result.steps?.find((s) => s.step === 'verify-fzf')?.message).toContain('via brew');
   });
 
@@ -387,7 +387,7 @@ describe('setup handler', () => {
     const log = vi.fn();
     const { installFn } = fakeInstall({ rg: { present: true }, fzf: { present: false } });
     const { handlers } = makePluginDefinition({ installFn, readFn: fakeReadFn });
-    const result = await handlers.setup({ collections: [] }, log);
+    const result = await handlers.setup({ wikis: [] }, log);
 
     expect(result.ready).toBe(true);
     expect(result.steps?.find((s) => s.step === 'verify-fzf')).toMatchObject({ ok: false });
@@ -404,7 +404,7 @@ describe('index handler', () => {
     const { spawnFn, calls } = fakeSpawn('');
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
-    const result = await handlers.index({ collections: COLLECTIONS }, noopLog);
+    const result = await handlers.index({ wikis: WIKIS }, noopLog);
     expect(result.indexed).toBe(0);
     expect(calls).toHaveLength(0);
   });
@@ -416,7 +416,7 @@ describe('onEvent handler', () => {
     const { fzfFn } = fakeFzf();
     const { handlers } = makePluginDefinition({ spawnFn, fzfFn, readFn: fakeReadFn });
     const result = await handlers.onEvent(
-      { event: 'article-updated', collection: { name: 'repo-docs', path: '/workspace/my-repo/docs' }, collections: [] },
+      { event: 'article-updated', wiki: { slug: 'repo-docs', path: '/workspace/my-repo/docs' }, wikis: [] },
       noopLog,
     );
     expect(result.accepted).toBe(true);
@@ -435,7 +435,7 @@ describe('describe via definePlugin', () => {
     expect(definition.kind).toBe('search');
     expect(definition.version).toBe('0.4.0');
     expect(definition.capabilities.searchTypes).toEqual(['fuzzy']);
-    expect(definition.capabilities.collectionFilter).toBe(true);
+    expect(definition.capabilities.wikiFilter).toBe(true);
     expect(definition.capabilities.events).toBe(false);
   });
 });

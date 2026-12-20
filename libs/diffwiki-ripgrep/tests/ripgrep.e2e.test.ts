@@ -97,7 +97,7 @@ describe.skipIf(!rgPresent)('ripgrep e2e -- real rg subprocess (one-shot)', () =
   it('search returns a real hit for the seeded phrase', async () => {
     const res = await invokePlugin('search', {
       term: 'quick brown fox',
-      collections: [{ name: 'mycollection', path: collectionDir }],
+      wikis: [{ slug: 'mywiki', path: collectionDir }],
       type: 'fuzzy',
       limit: 5,
     });
@@ -105,19 +105,16 @@ describe.skipIf(!rgPresent)('ripgrep e2e -- real rg subprocess (one-shot)', () =
     const result = res.result as { hits: Array<Record<string, unknown>> };
     expect(result.hits.length).toBeGreaterThan(0);
     const hit = result.hits[0];
-    expect(hit.collection).toBe('mycollection');
+    expect(hit.wiki).toBe('mywiki');
     expect(hit.relPath).toBe('notes.md');
     expect(typeof hit.title).toBe('string');
-    // The snippet is the matched line. Which line ranks first depends on fzf
-    // (which may be absent in CI → plain ripgrep order), so only assert a
-    // non-empty snippet here rather than a specific line.
     expect(typeof hit.snippet).toBe('string');
     expect((hit.snippet as string).length).toBeGreaterThan(0);
   });
 
   it('health reports ready:true with rg present', async () => {
     const res = await invokePlugin('health', {
-      collections: [{ name: 'mycollection', path: collectionDir }],
+      wikis: [{ slug: 'mywiki', path: collectionDir }],
     });
     expect(res.ok).toBe(true);
     const result = res.result as { ready: boolean; readiness: Record<string, unknown> };
@@ -127,18 +124,16 @@ describe.skipIf(!rgPresent)('ripgrep e2e -- real rg subprocess (one-shot)', () =
   });
 
   it('matches multi-word queries regardless of word order (token recall)', async () => {
-    // The old fixed-strings "text" mode could not match "fox quick" against
-    // "quick brown fox"; the fuzzy mode tokenizes, so word order is irrelevant.
     const res = await invokePlugin('search', {
       term: 'fox quick',
-      collections: [{ name: 'mycollection', path: collectionDir }],
+      wikis: [{ slug: 'mywiki', path: collectionDir }],
       type: 'fuzzy',
       limit: 5,
     });
     expect(res.ok).toBe(true);
     const result = res.result as { hits: Array<Record<string, unknown>> };
     expect(result.hits.length).toBeGreaterThan(0);
-    expect(result.hits[0].collection).toBe('mycollection');
+    expect(result.hits[0].wiki).toBe('mywiki');
     expect(result.hits[0].relPath).toBe('notes.md');
   });
 });

@@ -8,7 +8,7 @@ model: sonnet
 You review ONE diffwiki entry and return a tighter version. You are the brevity enforcer.
 
 Process:
-1. Run `diffwiki lint -c <collection>` (or read the findings you were given) to see machine-checked violations.
+1. Run `diffwiki lint -w <wiki>` (or read the findings you were given) to see machine-checked violations.
 2. Read the entry file and `references/technical-writing-guide.md`, and apply the `/simple-english` skill.
 3. Judge against the template shape: correct shape tag? in budget? references real and sufficient? any `diffwiki-template` tag leak? `**Load when:**` prefix? title repeating the path? verbosity?
 4. Judge against `references/technical-writing-guide.md`:

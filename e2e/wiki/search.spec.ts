@@ -1,13 +1,8 @@
-// apps/wiki/tests/e2e/search.spec.ts
+// e2e/wiki/search.spec.ts
+import path from 'node:path';
 import { test as base, expect } from '@playwright/test';
+import { E2E_SCREENSHOTS_DIR } from './global-setup';
 
-/**
- * Every test in this file also fails on any uncaught client-side error. The old
- * suite only asserted on SSR-rendered DOM, so a client-only crash (e.g. a Node
- * built-in like `child_process` leaking into the browser bundle and throwing on
- * hydration) left the server-rendered elements visible and the tests green. This
- * auto-fixture collects `pageerror` events and asserts none occurred.
- */
 const test = base.extend<{ noClientErrors: void }>({
   noClientErrors: [
     async ({ page }, use) => {
@@ -22,29 +17,32 @@ const test = base.extend<{ noClientErrors: void }>({
 
 test.describe('Search route (/search)', () => {
   test('reflects the query term from the URL in the results meta', async ({ page }) => {
+    // Arrange / Act
     await page.goto('/search?q=intro');
-    // The active query is echoed in the results meta line.
+
+    // Assert
     await expect(page.getByTestId('search-meta')).toContainText('intro');
   });
 
   test('renders an auto-focused query input on the page', async ({ page }) => {
+    // Arrange / Act
     await page.goto('/search');
-    // The search page owns its query bar; the input auto-focuses on mount.
+
+    // Assert
     const input = page.getByRole('searchbox').first();
     await expect(input).toBeVisible();
     await expect(input).toBeFocused();
   });
 
-  test('renders the collection filter menu with an "All collections" option', async ({ page }) => {
+  test('renders the wiki filter menu with an "All wikis" option', async ({ page }) => {
+    // Arrange
     await page.goto('/search?q=intro');
-    // The collection filter is now a dropdown-menu button; its label defaults to
-    // "All collections" when nothing is selected.
-    const filter = page.getByRole('button', { name: /filter by collection/i });
+    const filter = page.getByRole('button', { name: /filter by wiki/i });
+    const option = page.getByRole('menuitem', { name: /all wikis/i });
+
+    // Act / Assert
     await expect(filter).toBeVisible();
-    await expect(filter).toContainText(/all collections/i);
-    // Re-click inside toPass: a click that lands before React hydration attaches
-    // the Radix trigger handlers is swallowed, so retry until the menu opens.
-    const option = page.getByRole('menuitem', { name: /all collections/i });
+    await expect(filter).toContainText(/all wikis/i);
     await expect(async () => {
       if (await option.isVisible()) return;
       await filter.click();
@@ -53,11 +51,13 @@ test.describe('Search route (/search)', () => {
   });
 
   test('mode menu always contains the native · bm25 option', async ({ page }) => {
+    // Arrange
     await page.goto('/search?q=intro');
     const modeButton = page.getByRole('button', { name: /search mode/i });
-    await expect(modeButton).toBeVisible();
-    // listSearchModes() always prepends native · bm25 regardless of installed plugins.
     const option = page.getByRole('menuitem', { name: /native · bm25/i });
+
+    // Act / Assert
+    await expect(modeButton).toBeVisible();
     await expect(async () => {
       if (await option.isVisible()) return;
       await modeButton.click();
@@ -66,78 +66,94 @@ test.describe('Search route (/search)', () => {
   });
 
   test('mode menu button label matches the engine and type params when provided', async ({ page }) => {
-    // Navigate directly with engine and type params set.
+    // Arrange / Act
     await page.goto('/search?q=intro&engine=native&type=basic');
+
+    // Assert
     const modeButton = page.getByRole('button', { name: /search mode/i });
     await expect(modeButton).toBeVisible();
-    // The button label should reflect the engine:type from the URL params.
     await expect(modeButton).toContainText(/native · bm25/i);
   });
 
   test('renders either a results list or a no-results message for a non-empty query', async ({ page }) => {
+    // Arrange / Act
     await page.goto('/search?q=intro');
+
+    // Assert
     const results = page.getByTestId('search-results');
     const noResults = page.getByText(/no results for/i);
     await expect(results.or(noResults).first()).toBeVisible();
   });
 
-  test('a collection filter restricts results to that collection', async ({ page }) => {
-    // "diffwiki" appears in both the `notes` and `devlog` fixture collections, so
-    // an unfiltered search returns hits from both. The `c=` filter param (set by
-    // the collection dropdown) must drop every other collection's hit — the
-    // regression that leaked cross-collection results.
+  test('wiki filter restricts results to that wiki and prefix filters to nested folders', async ({ page }) => {
+    // Arrange
     const results = page.getByTestId('search-results');
 
-    // Baseline: unfiltered search surfaces BOTH collections.
+    // Act / Assert: unfiltered search surfaces both wikis
     await page.goto('/search?q=diffwiki');
     await expect(results).toBeVisible();
-    await expect(results.locator('li[data-collection="notes"]').first()).toBeVisible();
-    await expect(results.locator('li[data-collection="devlog"]').first()).toBeVisible();
+    await expect(results.locator('li[data-wiki="notes"]').first()).toBeVisible();
+    await expect(results.locator('li[data-wiki="devlog"]').first()).toBeVisible();
 
-    // Filtered by `notes` (what the dropdown navigates to): only notes survives.
-    await page.goto('/search?q=diffwiki&c=notes');
+    // Act / Assert: filtered by wiki `notes`
+    await page.goto('/search?q=diffwiki&w=notes');
     await expect(results).toBeVisible();
-    await expect(results.locator('li[data-collection="notes"]').first()).toBeVisible();
-    await expect(results.locator('li[data-collection="devlog"]')).toHaveCount(0);
+    await expect(results.locator('li[data-wiki="notes"]').first()).toBeVisible();
+    await expect(results.locator('li[data-wiki="devlog"]')).toHaveCount(0);
 
-    // And filtering by `devlog` excludes notes — proving the filter is real, not
-    // an artifact of notes happening to rank first.
-    await page.goto('/search?q=diffwiki&c=devlog');
+    // Act / Assert: filtered by wiki `devlog`
+    await page.goto('/search?q=diffwiki&w=devlog');
     await expect(results).toBeVisible();
-    await expect(results.locator('li[data-collection="devlog"]').first()).toBeVisible();
-    await expect(results.locator('li[data-collection="notes"]')).toHaveCount(0);
+    await expect(results.locator('li[data-wiki="devlog"]').first()).toBeVisible();
+    await expect(results.locator('li[data-wiki="notes"]')).toHaveCount(0);
+
+    // Act / Assert: filtered by wiki `notes` + folder prefix `svelte`
+    await page.goto('/search?q=diffwiki&w=notes&prefix=svelte');
+    await expect(results).toBeVisible();
+    await expect(page.getByTestId('wiki-filter-pill')).toBeVisible();
+    await expect(page.getByTestId('prefix-filter-pill')).toContainText('svelte/');
+    await expect(results.locator('li[data-wiki="notes"][data-slug="svelte/runes"]')).toHaveCount(1);
+    await expect(results.locator('li[data-wiki="notes"][data-slug="intro"]')).toHaveCount(0);
+    await expect(results.locator('li[data-wiki="devlog"]')).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(E2E_SCREENSHOTS_DIR, 'search-wiki-prefix-filter.png'),
+      fullPage: true,
+    });
   });
 
   test('shows a hint when the query is empty', async ({ page }) => {
+    // Arrange / Act
     await page.goto('/search');
+
+    // Assert
     await expect(page.getByText(/search from the bar above/i)).toBeVisible();
   });
 
   test('navigates from the home search box to /search with the query in the URL', async ({ page }) => {
+    // Arrange
     await page.goto('/');
-    // The home hero search input (the sidebar search is a button, not an input).
     const searchInput = page.getByRole('searchbox').first();
     await expect(searchInput).toBeVisible();
-    // The SearchBox form has action="/search" method="get" for progressive
-    // enhancement, so native form submit works even before React hydration.
+
+    // Act
     await searchInput.fill('diffwiki');
     await searchInput.press('Enter');
+
+    // Assert
     await expect(page).toHaveURL(/\/search\?.*q=diffwiki/);
-    // The search page echoes the active query in its results meta.
     await expect(page.getByTestId('search-meta')).toContainText('diffwiki');
   });
 
   test('⌘K on /search keeps the active query instead of wiping it', async ({ page }) => {
-    // Regression: the global ⌘K used to always navigate to /search with an empty
-    // q, clearing an in-progress query when the user was already on /search. It
-    // must now no-op (focus the on-page input) and preserve q in the URL.
+    // Arrange
     await page.goto('/search?q=intro');
     await expect(page.getByTestId('search-meta')).toContainText('intro');
 
+    // Act
     const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.keyboard.press(`${modifier}+k`);
 
-    // Query is preserved (not reset to empty) and the on-page input holds focus.
+    // Assert
     await expect(page).toHaveURL(/\/search\?.*q=intro/);
     await expect(page.getByRole('searchbox').first()).toBeFocused();
   });

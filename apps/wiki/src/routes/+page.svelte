@@ -5,4 +5,4 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<HomeView collections={data.collections} site={data.site} />
+<HomeView wikis={data.wikis} site={data.site} migrationRequired={data.migrationRequired} />

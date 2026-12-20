@@ -1,7 +1,7 @@
 // apps/wiki/tests/e2e/content.spec.ts
 import { test, expect } from '@playwright/test';
 
-test.describe('Content route (/$coll/*path)', () => {
+test.describe('Content route (/[wiki]/[...slug])', () => {
   test.describe('intro.md — markdown with code block + mermaid', () => {
     test.beforeEach(async ({ page }) => {
       // The fixture article is at notes/intro.md → route /notes/intro

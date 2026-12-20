@@ -36,39 +36,33 @@ import {
   spawnFzf,
   spawnRg,
 } from './ripgrep.js';
-import type { Collection, Hit, Deps } from './types.js';
+import type { Wiki, Hit, Deps } from './types.js';
 
 // Re-export types so existing imports from this module continue to resolve.
-export type { Collection, RgLine, Hit, Deps } from './types.js';
+export type { Wiki, RgLine, Hit, Deps } from './types.js';
 
 const VERSION = '0.4.0';
 
 const RG_INSTALL = 'https://github.com/BurntSushi/ripgrep';
 const FZF_INSTALL = 'https://github.com/junegunn/fzf';
 
-function asCollections(raw: unknown): Collection[] {
+function asWikis(raw: unknown): Wiki[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter(
-      (c): c is Collection =>
-        !!c && typeof (c as Collection).name === 'string' && typeof (c as Collection).path === 'string',
-    )
-    .map((c) => ({ name: (c as Collection).name, path: (c as Collection).path }));
+    .filter((w): w is Wiki => !!w && typeof (w as Wiki).slug === 'string' && typeof (w as Wiki).path === 'string')
+    .map((w) => ({ slug: (w as Wiki).slug, path: (w as Wiki).path }));
 }
 
-/** Prefix-match `filePath` against collections (longest first). Returns null if no match. */
-export function matchCollection(
-  filePath: string,
-  collections: Collection[],
-): { collection: string; relPath: string } | null {
-  const sorted = [...collections].sort((a, b) => b.path.length - a.path.length);
-  for (const col of sorted) {
-    const prefix = col.path.endsWith('/') ? col.path : col.path + '/';
+/** Prefix-match `filePath` against wikis (longest first). Returns null if no match. */
+export function matchWiki(filePath: string, wikis: Wiki[]): { wiki: string; relPath: string } | null {
+  const sorted = [...wikis].sort((a, b) => b.path.length - a.path.length);
+  for (const w of sorted) {
+    const prefix = w.path.endsWith('/') ? w.path : w.path + '/';
     if (filePath.startsWith(prefix)) {
-      return { collection: col.name, relPath: filePath.slice(prefix.length) };
+      return { wiki: w.slug, relPath: filePath.slice(prefix.length) };
     }
-    if (filePath === col.path) {
-      return { collection: col.name, relPath: '' };
+    if (filePath === w.path) {
+      return { wiki: w.slug, relPath: '' };
     }
   }
   return null;
@@ -96,80 +90,24 @@ export function makePluginDefinition(deps: Deps = {}): {
   const handlers = {
     async search(params: SearchParams): Promise<SearchHandlerResult> {
       const term = params.term ?? '';
-      const collections = asCollections(params.collections);
-      const collectionFilter =
-        typeof params.collection === 'string' && params.collection.length > 0 ? params.collection : null;
       const limit = params.limit && params.limit > 0 ? params.limit : 20;
-
-      let roots: string[];
-      let activeCollections: Collection[];
-      if (collectionFilter !== null) {
-        const found = collections.find((c) => c.name === collectionFilter);
-        roots = found ? [found.path] : [];
-        activeCollections = found ? [found] : [];
-      } else {
-        roots = collections.map((c) => c.path);
-        activeCollections = collections;
-      }
+      const pathPrefix = normalizeSearchPrefix(params.prefix);
+      const { roots, activeWikis } = resolveSearchScope(asWikis(params.wikis), params.wiki);
 
       if (roots.length === 0 || term.trim().length === 0) {
         return { hits: [] };
       }
 
-      // 1. ripgrep for candidate lines (any token, high recall).
       const candidates = await runRg(spawnFn, term, roots, { limit });
       if (candidates.trim().length === 0) {
         return { hits: [] };
       }
 
-      // 2. fzf fuzzy-rank the candidates against the full query. Best-effort:
-      //    if fzf is missing (spawn throws) or finds no full match, keep rg's
-      //    order so a partial-recall result still surfaces.
-      let ranked = candidates;
-      let fuzzyRanked = false;
-      try {
-        const fzfOut = await fuzzyRank(fzfFn, candidates, term);
-        if (fzfOut.trim().length > 0) {
-          ranked = fzfOut;
-          fuzzyRanked = true;
-        }
-      } catch {
-        /* fzf unavailable — fall back to ripgrep order */
-      }
-
-      // 3. Map ranked lines → hits, one per file (first = best-ranked).
-      const seen = new Set<string>();
-      const hits: Hit[] = [];
-      for (const line of ranked.split('\n')) {
-        if (hits.length >= limit) break;
-        const parsed = parseRgLine(line);
-        if (!parsed) continue;
-        if (seen.has(parsed.path)) continue;
-        seen.add(parsed.path);
-
-        const matched = matchCollection(parsed.path, activeCollections);
-        if (!matched) continue;
-
-        const title = await cheapTitle(parsed.path, readFn);
-        const snippet = parsed.text.trim();
-        hits.push({
-          collection: matched.collection,
-          relPath: matched.relPath,
-          title,
-          snippet: snippet.length > 0 ? snippet : undefined,
-        });
-      }
-
-      // Assign a rank-derived score (best = 1, descending) so the UI shows a
-      // relevance badge like the other plugins — but only when fzf actually
-      // ranked; plain ripgrep order isn't relevance, so leave it score-less.
+      const { ranked, fuzzyRanked } = await rankCandidates(fzfFn, candidates, term);
+      const hits = await collectSearchHits(ranked, activeWikis, pathPrefix, limit, readFn);
       if (fuzzyRanked && hits.length > 0) {
-        const total = hits.length;
-        hits.forEach((hit, i) => {
-          hit.score = Number(((total - i) / total).toFixed(3));
-        });
+        assignRankScores(hits);
       }
-
       return { hits };
     },
 
@@ -246,7 +184,7 @@ export function makePluginDefinition(deps: Deps = {}): {
     version: VERSION,
     capabilities: {
       searchTypes: ['fuzzy'],
-      collectionFilter: true,
+      wikiFilter: true,
       events: false,
     },
     handlers,
@@ -263,3 +201,76 @@ export function createPlugin(deps?: Deps): ReturnType<typeof definePlugin> {
 
 // Run when invoked as a binary.
 createPlugin().run();
+
+// helpers ---------------------------------------------------------------------
+
+function normalizeSearchPrefix(prefix: unknown): string | null {
+  if (typeof prefix !== 'string' || prefix.trim().length === 0) return null;
+  return prefix
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+function resolveSearchScope(wikis: Wiki[], wikiParam: unknown): { roots: string[]; activeWikis: Wiki[] } {
+  const wikiFilter = typeof wikiParam === 'string' && wikiParam.length > 0 ? wikiParam : null;
+  if (wikiFilter === null) {
+    return { roots: wikis.map((w) => w.path), activeWikis: wikis };
+  }
+  const found = wikis.find((w) => w.slug === wikiFilter);
+  return found ? { roots: [found.path], activeWikis: [found] } : { roots: [], activeWikis: [] };
+}
+
+async function rankCandidates(
+  fzfFn: NonNullable<Deps['fzfFn']>,
+  candidates: string,
+  term: string,
+): Promise<{ ranked: string; fuzzyRanked: boolean }> {
+  try {
+    const fzfOut = await fuzzyRank(fzfFn, candidates, term);
+    if (fzfOut.trim().length > 0) {
+      return { ranked: fzfOut, fuzzyRanked: true };
+    }
+  } catch {
+    /* fzf unavailable — fall back to ripgrep order */
+  }
+  return { ranked: candidates, fuzzyRanked: false };
+}
+
+async function collectSearchHits(
+  ranked: string,
+  activeWikis: Wiki[],
+  pathPrefix: string | null,
+  limit: number,
+  readFn: NonNullable<Deps['readFn']>,
+): Promise<Hit[]> {
+  const seen = new Set<string>();
+  const hits: Hit[] = [];
+  for (const line of ranked.split('\n')) {
+    if (hits.length >= limit) break;
+    const parsed = parseRgLine(line);
+    if (!parsed || seen.has(parsed.path)) continue;
+    seen.add(parsed.path);
+
+    const matched = matchWiki(parsed.path, activeWikis);
+    if (!matched) continue;
+    if (pathPrefix && matched.relPath !== pathPrefix && !matched.relPath.startsWith(`${pathPrefix}/`)) continue;
+
+    const title = await cheapTitle(parsed.path, readFn);
+    const snippet = parsed.text.trim();
+    hits.push({
+      wiki: matched.wiki,
+      relPath: matched.relPath,
+      title,
+      snippet: snippet.length > 0 ? snippet : undefined,
+    });
+  }
+  return hits;
+}
+
+function assignRankScores(hits: Hit[]): void {
+  const total = hits.length;
+  hits.forEach((hit, i) => {
+    hit.score = Number(((total - i) / total).toFixed(3));
+  });
+}

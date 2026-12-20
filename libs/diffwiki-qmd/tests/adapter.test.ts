@@ -103,32 +103,31 @@ const SAMPLE_ROWS: QmdRow[] = [
 ];
 
 describe('splitQmdPath', () => {
-  it('strips qmd:// and splits collection from relPath', () => {
+  it('strips qmd:// and splits wiki from relPath', () => {
     expect(splitQmdPath({ file: 'qmd://docs/guide/intro.md' })).toEqual({
-      collection: 'docs',
+      wiki: 'docs',
       relPath: 'guide/intro.md',
     });
   });
 
   it('falls back to displayPath when file is absent', () => {
     expect(splitQmdPath({ displayPath: 'notes/todo.md' })).toEqual({
-      collection: 'notes',
+      wiki: 'notes',
       relPath: 'todo.md',
     });
   });
 
-  it('handles a bare collection with no relPath', () => {
-    expect(splitQmdPath({ file: 'qmd://docs' })).toEqual({ collection: 'docs', relPath: '' });
+  it('handles a bare wiki with no relPath', () => {
+    expect(splitQmdPath({ file: 'qmd://docs' })).toEqual({ wiki: 'docs', relPath: '' });
   });
 
   it('strips the ?index=<name> query qmd adds for a named index', () => {
     expect(splitQmdPath({ file: 'qmd://devtools/helix/splits.md?index=diffwiki' })).toEqual({
-      collection: 'devtools',
+      wiki: 'devtools',
       relPath: 'helix/splits.md',
     });
-    // also on displayPath, and with a #fragment
     expect(splitQmdPath({ displayPath: 'notes/todo.md?index=diffwiki#frag' })).toEqual({
-      collection: 'notes',
+      wiki: 'notes',
       relPath: 'todo.md',
     });
   });
@@ -204,10 +203,7 @@ describe('search handler', () => {
   ])('type %s uses qmd %s and maps rows to hits', async (type, sub) => {
     mockRunProcessJson.mockResolvedValue(SAMPLE_ROWS);
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    const result = await handlers.search(
-      { term: 'foo', type, collections: [], collection: undefined, limit: undefined },
-      noopLog,
-    );
+    const result = await handlers.search({ term: 'foo', type, wikis: [], wiki: undefined, limit: undefined }, noopLog);
 
     expect(mockRunProcessJson).toHaveBeenCalledTimes(1);
     const [file, args] = mockRunProcessJson.mock.calls[0];
@@ -219,7 +215,7 @@ describe('search handler', () => {
     expect(args).toContain('json');
     expect(result.hits).toEqual([
       {
-        collection: 'docs',
+        wiki: 'docs',
         relPath: 'guide/intro.md',
         title: 'Intro',
         snippet: 'the intro chunk',
@@ -230,7 +226,7 @@ describe('search handler', () => {
         docid: 'doc-1',
       },
       {
-        collection: 'notes',
+        wiki: 'notes',
         relPath: 'todo.md',
         title: 'Todo',
         snippet: 'a todo',
@@ -246,23 +242,17 @@ describe('search handler', () => {
   it('applies the default limit of 20', async () => {
     mockRunProcessJson.mockResolvedValue([]);
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search(
-      { term: 'foo', type: 'keyword', collections: [], collection: undefined, limit: undefined },
-      noopLog,
-    );
+    await handlers.search({ term: 'foo', type: 'keyword', wikis: [], wiki: undefined, limit: undefined }, noopLog);
     const [, args] = mockRunProcessJson.mock.calls[0];
     const nIdx = (args as string[]).indexOf('-n');
     expect(nIdx).toBeGreaterThan(-1);
     expect((args as string[])[nIdx + 1]).toBe('20');
   });
 
-  it('adds -c <collection> when a collection filter is set', async () => {
+  it('adds -c <wiki> when a wiki filter is set', async () => {
     mockRunProcessJson.mockResolvedValue([]);
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search(
-      { term: 'foo', type: 'keyword', collection: 'docs', collections: [], limit: undefined },
-      noopLog,
-    );
+    await handlers.search({ term: 'foo', type: 'keyword', wiki: 'docs', wikis: [], limit: undefined }, noopLog);
     const [, args] = mockRunProcessJson.mock.calls[0];
     const cIdx = (args as string[]).indexOf('-c');
     expect(cIdx).toBeGreaterThan(-1);
@@ -278,7 +268,7 @@ describe('health handler', () => {
       stderr: '',
     });
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    const result = await handlers.health({ collections: [] }, noopLog);
+    const result = await handlers.health({ wikis: [] }, noopLog);
 
     expect(result.ready).toBe(true);
     expect(result.readiness?.toolInstalled).toBe(true);
@@ -291,7 +281,7 @@ describe('health handler', () => {
   it('reports firstSearchCost model-download and a diagnostic when tool missing', async () => {
     mockCommandExists.mockResolvedValue(false);
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    const result = await handlers.health({ collections: [] }, noopLog);
+    const result = await handlers.health({ wikis: [] }, noopLog);
 
     expect(result.ready).toBe(false);
     expect(result.readiness?.toolInstalled).toBe(false);
@@ -323,7 +313,7 @@ describe('setup handler', () => {
       installFn,
     });
     const result = await handlers.setup(
-      { collections: [{ name: 'docs', path: '/abs/docs' }], embed: undefined, prefetchModels: undefined },
+      { wikis: [{ slug: 'docs', path: '/abs/docs' }], embed: undefined, prefetchModels: undefined },
       log,
     );
 
@@ -356,7 +346,7 @@ describe('setup handler', () => {
       installFn,
     });
     const result = await handlers.setup(
-      { collections: [{ name: 'docs', path: '/abs/docs' }], embed: undefined, prefetchModels: undefined },
+      { wikis: [{ slug: 'docs', path: '/abs/docs' }], embed: undefined, prefetchModels: undefined },
       noopLog,
     );
 
@@ -376,13 +366,13 @@ describe('setup handler', () => {
     });
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
     const result = await handlers.setup(
-      { collections: [{ name: 'docs', path: '/abs/docs' }], embed: undefined, prefetchModels: undefined },
+      { wikis: [{ slug: 'docs', path: '/abs/docs' }], embed: undefined, prefetchModels: undefined },
       noopLog,
     );
 
     expect(result.ready).toBe(true);
     expect(result.steps?.find((s) => s.step === 'verify-qmd')?.ok).toBe(true);
-    expect(result.steps?.find((s) => s.step === 'add-collections')?.ok).toBe(true);
+    expect(result.steps?.find((s) => s.step === 'add-wikis')?.ok).toBe(true);
     expect(result.steps?.find((s) => s.step === 'index')?.ok).toBe(true);
     // no embed step because embed/prefetchModels were not requested
     expect(result.steps?.find((s) => s.step === 'embed')).toBeUndefined();
@@ -395,9 +385,9 @@ describe('index and onEvent handlers', () => {
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
     const result = await handlers.index(
       {
-        collections: [
-          { name: 'docs', path: '/abs/docs' },
-          { name: 'notes', path: '/abs/notes' },
+        wikis: [
+          { slug: 'docs', path: '/abs/docs' },
+          { slug: 'notes', path: '/abs/notes' },
         ],
         embed: undefined,
       },
@@ -412,7 +402,7 @@ describe('index and onEvent handlers', () => {
     mockRunProcess.mockRejectedValue(new Error('transient failure'));
     const { handlers } = makePluginDefinition({ home: '/tmp/home', fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
     const result = await handlers.onEvent(
-      { event: 'article-updated', collection: { name: 'docs', path: '/abs/docs' }, collections: [] },
+      { event: 'article-updated', wiki: { slug: 'docs', path: '/abs/docs' }, wikis: [] },
       noopLog,
     );
 
@@ -426,7 +416,7 @@ describe('describe via definition', () => {
     expect(definition.name).toBe('diffwiki-qmd');
     expect(definition.kind).toBe('search');
     expect(definition.capabilities.searchTypes).toEqual(['keyword', 'semantic', 'hybrid']);
-    expect(definition.capabilities.collectionFilter).toBe(true);
+    expect(definition.capabilities.wikiFilter).toBe(true);
     expect(definition.capabilities.events).toBe(true);
   });
 });
@@ -462,13 +452,13 @@ describe('search handler — staleness check', () => {
     await import('node:fs/promises').then((fs) => fs.mkdir(notesDir, { recursive: true }));
     await writeFile(join(docsDir, 'article.md'), '# test', 'utf8');
 
-    const collections = [
-      { name: 'docs', path: docsDir },
-      { name: 'notes', path: notesDir },
+    const wikis = [
+      { slug: 'docs', path: docsDir },
+      { slug: 'notes', path: notesDir },
     ];
 
     const { handlers } = makePluginDefinition({ home: HOME, statMtime, fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search({ term: 'foo', type: 'keyword', collections }, noopLog);
+    await handlers.search({ term: 'foo', type: 'keyword', wikis }, noopLog);
 
     // qmd update should have been called BEFORE the search subcommand
     const updateIdx = calls.findIndex((c) => (c.args as string[]).includes('update'));
@@ -507,10 +497,10 @@ describe('search handler — staleness check', () => {
     await import('node:fs/promises').then((fs) => fs.mkdir(docsDir, { recursive: true }));
     await writeFile(join(docsDir, 'article.md'), '# test', 'utf8');
 
-    const collections = [{ name: 'docs', path: docsDir }];
+    const wikis = [{ slug: 'docs', path: docsDir }];
 
     const { handlers } = makePluginDefinition({ home: HOME, statMtime, fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search({ term: 'foo', type: 'keyword', collections }, noopLog);
+    await handlers.search({ term: 'foo', type: 'keyword', wikis }, noopLog);
 
     // Only the search subcommand should have been called — no update
     expect(calls.every((c) => !(c.args as string[]).includes('update'))).toBe(true);
@@ -547,10 +537,10 @@ describe('search handler — staleness check', () => {
     await import('node:fs/promises').then((fs) => fs.mkdir(docsDir, { recursive: true }));
     await writeFile(join(docsDir, 'article.md'), '# test', 'utf8');
 
-    const collections = [{ name: 'docs', path: docsDir }];
+    const wikis = [{ slug: 'docs', path: docsDir }];
 
     const { handlers } = makePluginDefinition({ home: HOME, statMtime, fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search({ term: 'foo', type: 'keyword', collections }, noopLog);
+    await handlers.search({ term: 'foo', type: 'keyword', wikis }, noopLog);
 
     // The -wal mtime keeps the index fresh, so no update runs.
     expect(calls.every((c) => !(c.args as string[]).includes('update'))).toBe(true);
@@ -586,10 +576,10 @@ describe('search handler — staleness check', () => {
     await import('node:fs/promises').then((fs) => fs.mkdir(docsDir, { recursive: true }));
     await writeFile(join(docsDir, 'article.md'), '# test', 'utf8');
 
-    const collections = [{ name: 'docs', path: docsDir }];
+    const wikis = [{ slug: 'docs', path: docsDir }];
 
     const { handlers } = makePluginDefinition({ home: HOME, statMtime, fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search({ term: 'foo', type: 'keyword', collections }, noopLog);
+    await handlers.search({ term: 'foo', type: 'keyword', wikis }, noopLog);
 
     const updateIdx = calls.findIndex((c) => (c.args as string[]).includes('update'));
     expect(updateIdx).toBeGreaterThanOrEqual(0);
@@ -628,10 +618,10 @@ describe('search handler — staleness check', () => {
     await import('node:fs/promises').then((fs) => fs.mkdir(docsDir, { recursive: true }));
     await writeFile(join(docsDir, 'article.md'), '# test', 'utf8');
 
-    const collections = [{ name: 'docs', path: docsDir }];
+    const wikis = [{ slug: 'docs', path: docsDir }];
 
     const { handlers } = makePluginDefinition({ home: HOME, statMtime, fetchFn: coldOnlyFetch, spawnFn: neverSpawn });
-    await handlers.search({ term: 'foo', type: 'semantic', collections }, noopLog);
+    await handlers.search({ term: 'foo', type: 'semantic', wikis }, noopLog);
 
     const updateIdx = calls.findIndex((c) => (c.args as string[]).includes('update'));
     const embedIdx = calls.findIndex((c) => (c.args as string[]).includes('embed'));
@@ -710,11 +700,11 @@ describe('bodyPreview + enrichHits (frontmatter-chunk fallback)', () => {
       'utf8',
     );
     const hits: Hit[] = [
-      { collection: 'kb', relPath: 'a.md', title: 'A', snippet: undefined }, // frontmatter-only chunk → fill
-      { collection: 'kb', relPath: 'b.md', title: 'B', snippet: 'existing good snippet' }, // keep
-      { collection: 'other', relPath: 'c.md', title: 'C', snippet: undefined }, // unknown collection → left empty
+      { wiki: 'kb', relPath: 'a.md', title: 'A', snippet: undefined },
+      { wiki: 'kb', relPath: 'b.md', title: 'B', snippet: 'existing good snippet' },
+      { wiki: 'other', relPath: 'c.md', title: 'C', snippet: undefined },
     ];
-    await enrichHits(hits, [{ name: 'kb', path: dir }]);
+    await enrichHits(hits, [{ slug: 'kb', path: dir }]);
     expect(hits[0].snippet).toBe('The body of document A explains the concept clearly.');
     expect(hits[0].snippetFromBody).toBe(true); // filled from body → flagged for the popover
     expect(hits[1].snippet).toBe('existing good snippet');
@@ -736,10 +726,10 @@ describe('bodyPreview + enrichHits (frontmatter-chunk fallback)', () => {
     // b.md has no frontmatter title → qmd's title must be kept.
     await writeFile(join(dir, 'b.md'), '## Heading only\n\nbody', 'utf8');
     const hits: Hit[] = [
-      { collection: 'kb', relPath: 'a.md', title: 'Recipe', snippet: 'chain the command' },
-      { collection: 'kb', relPath: 'b.md', title: 'Heading only', snippet: 'body' },
+      { wiki: 'kb', relPath: 'a.md', title: 'Recipe', snippet: 'chain the command' },
+      { wiki: 'kb', relPath: 'b.md', title: 'Heading only', snippet: 'body' },
     ];
-    await enrichHits(hits, [{ name: 'kb', path: dir }]);
+    await enrichHits(hits, [{ slug: 'kb', path: dir }]);
     expect(hits[0].title).toBe('Add a Subcommand'); // frontmatter title wins over the "Recipe" heading
     expect(hits[0].snippet).toBe('chain the command'); // good snippet untouched
     expect(hits[1].title).toBe('Heading only'); // no frontmatter title → qmd's title kept

@@ -2,7 +2,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createCollection, resolveEditTarget, resolveEditorCommand, setConfigValue } from '../src/index';
+import {
+  registerWiki,
+  resolveEditorCommand,
+  resolveEditTarget,
+  setConfigValue,
+  WikiReadOnlyError,
+  type WikiEntry,
+} from '../src/index';
 
 let home: string;
 
@@ -18,29 +25,52 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
 });
 
+async function seedWiki(slug: string, writable = true): Promise<WikiEntry> {
+  const wikiPath = path.join(home, 'wikis', slug, 'repo');
+  await fs.mkdir(wikiPath, { recursive: true });
+  const entry: WikiEntry = {
+    id: `path:${wikiPath}#.`,
+    slug,
+    source: { kind: 'local' },
+    path: wikiPath,
+    repoRoot: wikiPath,
+    subPath: '.',
+    managed: true,
+    writable,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  await registerWiki(entry);
+  return entry;
+}
+
 describe('resolveEditTarget', () => {
-  it('opens a collection directory for a bare collection name', async () => {
-    const c = await createCollection('notes');
+  it('opens a wiki directory for a bare wiki slug', async () => {
+    const w = await seedWiki('notes');
     const t = await resolveEditTarget('notes', '/tmp');
-    expect(t).toEqual({ path: c.path, kind: 'collection' });
+    expect(t).toEqual({ path: w.path, kind: 'wiki' });
   });
 
-  it('opens a single article file for "collection:slug"', async () => {
-    const c = await createCollection('notes');
-    await fs.writeFile(path.join(c.path, 'hello.md'), '---\ntitle: Hello\n---\n# Hello\n');
+  it('opens a single article file for "wiki:slug"', async () => {
+    const w = await seedWiki('notes');
+    await fs.writeFile(path.join(w.path, 'hello.md'), '---\ntitle: Hello\n---\n# Hello\n');
     const t = await resolveEditTarget('notes:hello', '/tmp');
     expect(t.kind).toBe('article');
-    expect(t.path).toBe(path.join(c.path, 'hello.md'));
+    expect(t.path).toBe(path.join(w.path, 'hello.md'));
   });
 
-  it('throws for an unknown collection', async () => {
+  it('rejects editing a read-only wiki with WikiReadOnlyError', async () => {
+    await seedWiki('ro', false);
+    await expect(resolveEditTarget('ro', '/tmp')).rejects.toBeInstanceOf(WikiReadOnlyError);
+  });
+
+  it('throws for an unknown wiki', async () => {
     await expect(resolveEditTarget('ghost', '/tmp')).rejects.toThrow();
   });
 
-  it('falls back to the collections root when cwd is not a collection', async () => {
+  it('falls back to the wikis root when cwd is not a wiki and no defaultWiki is set', async () => {
     const t = await resolveEditTarget(undefined, os.tmpdir());
     expect(t.kind).toBe('root');
-    expect(t.path).toBe(path.join(home, 'collections'));
+    expect(t.path).toBe(path.join(home, 'wikis'));
   });
 });
 

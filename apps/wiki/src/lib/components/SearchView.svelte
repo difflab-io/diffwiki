@@ -1,13 +1,13 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { Check, ChevronDown, X } from 'lucide-svelte';
+  import { Check, ChevronDown, Folder, X } from 'lucide-svelte';
   import { Badge, Popover, PopoverContent, PopoverTrigger } from '@cloudvoyant/helical-svelte';
   import { buttonVariants } from '@cloudvoyant/helical-ui';
   import type { SearchMode } from 'diffwiki-core';
   import { IS_STATIC, loadSearch, type SearchResponse } from '$lib/data-source';
   import { withBase } from '$lib/paths';
-  import type { CollectionInfo } from '$lib/types';
+  import type { WikiInfo } from '$lib/types';
   import { cn } from '$lib/utils';
   import InspectChunk from './InspectChunk.svelte';
   import PageLayout from './PageLayout.svelte';
@@ -15,26 +15,32 @@
 
   interface Props {
     initialSearch: SearchResponse;
-    collections: CollectionInfo[];
+    wikis: WikiInfo[];
     modes: SearchMode[];
     defaultMode: { engine: string; type: string };
   }
 
-  let { initialSearch, collections, modes, defaultMode }: Props = $props();
+  let { initialSearch, wikis, modes, defaultMode }: Props = $props();
 
-  let collMenuOpen = $state(false);
+  let wikiMenuOpen = $state(false);
   let modeMenuOpen = $state(false);
   let clientSearch = $state<SearchResponse | null>(null);
+  let prefixInput = $state('');
 
   const paramQ = $derived(page.url.searchParams.get('q') ?? '');
-  const paramC = $derived(page.url.searchParams.get('c') ?? undefined);
+  const paramW = $derived(page.url.searchParams.get('w') ?? undefined);
+  const paramPrefix = $derived(page.url.searchParams.get('prefix') ?? undefined);
   const paramEngine = $derived(page.url.searchParams.get('engine') ?? undefined);
   const paramType = $derived(page.url.searchParams.get('type') ?? undefined);
 
   $effect(() => {
+    prefixInput = paramPrefix ?? '';
+  });
+
+  $effect(() => {
     if (!IS_STATIC) return;
     let cancelled = false;
-    void loadSearch({ q: paramQ, c: paramC }).then((r) => {
+    void loadSearch({ q: paramQ, w: paramW, prefix: paramPrefix }).then((r) => {
       if (!cancelled) clientSearch = r;
     });
     return () => {
@@ -46,11 +52,11 @@
   const q = $derived(search.q.trim());
   const defaultModeKey = $derived(`${defaultMode.engine}:${defaultMode.type}`);
   const currentModeKey = $derived(paramEngine && paramType ? `${paramEngine}:${paramType}` : defaultModeKey);
-  const selectedCollection = $derived(paramC ? collections.find((c) => c.name === paramC) : undefined);
-  const collectionLabel = $derived(selectedCollection ? (selectedCollection.title ?? selectedCollection.name) : paramC);
+  const selectedWiki = $derived(paramW ? wikis.find((w) => w.slug === paramW) : undefined);
+  const wikiLabel = $derived(selectedWiki ? (selectedWiki.title ?? selectedWiki.slug) : paramW);
   const currentMode = $derived(modes.find((m) => `${m.plugin}:${m.type}` === currentModeKey));
   const isNonDefaultMode = $derived(currentModeKey !== defaultModeKey);
-  const hasPills = $derived(Boolean(paramC || (isNonDefaultMode && currentMode)));
+  const hasPills = $derived(Boolean(paramW || paramPrefix || (isNonDefaultMode && currentMode)));
 
   function updateParams(patch: Record<string, string | undefined>) {
     const next = new URLSearchParams(page.url.searchParams);
@@ -70,9 +76,20 @@
     updateParams({ engine: engine || undefined, type: type || undefined });
   }
 
-  function clearCollection() {
-    collMenuOpen = false;
-    updateParams({ c: undefined });
+  function clearWiki() {
+    wikiMenuOpen = false;
+    updateParams({ w: undefined });
+  }
+
+  function clearPrefix() {
+    prefixInput = '';
+    updateParams({ prefix: undefined });
+  }
+
+  function handlePrefixSubmit(e: SubmitEvent) {
+    e.preventDefault();
+    const cleaned = prefixInput.trim().replace(/^\/+|\/+$/g, '');
+    updateParams({ prefix: cleaned || undefined });
   }
 
   function clearMode() {
@@ -85,13 +102,26 @@
 </script>
 
 {#snippet filterPills()}
-  {#if paramC}
-    <Badge variant="subtle" color="secondary" class="gap-1 pr-1">
-      {collectionLabel}
+  {#if paramW}
+    <Badge variant="subtle" color="secondary" class="gap-1 pr-1" data-testid="wiki-filter-pill">
+      {wikiLabel}
       <button
         type="button"
-        aria-label={`Remove collection filter ${collectionLabel}`}
-        onclick={clearCollection}
+        aria-label={`Remove wiki filter ${wikiLabel}`}
+        onclick={clearWiki}
+        class="flex size-3.5 items-center justify-center rounded-full hover:bg-foreground/10"
+      >
+        <X class="size-3" aria-hidden="true" />
+      </button>
+    </Badge>
+  {/if}
+  {#if paramPrefix}
+    <Badge variant="subtle" color="secondary" class="gap-1 pr-1" data-testid="prefix-filter-pill">
+      {paramPrefix}/
+      <button
+        type="button"
+        aria-label={`Remove folder prefix filter ${paramPrefix}`}
+        onclick={clearPrefix}
         class="flex size-3.5 items-center justify-center rounded-full hover:bg-foreground/10"
       >
         <X class="size-3" aria-hidden="true" />
@@ -121,8 +151,8 @@
       </div>
 
       <Popover
-        open={collMenuOpen}
-        onOpenChange={(d) => (collMenuOpen = d.open)}
+        open={wikiMenuOpen}
+        onOpenChange={(d) => (wikiMenuOpen = d.open)}
         positioning={{ placement: 'bottom-end' }}
       >
         <PopoverTrigger>
@@ -131,9 +161,9 @@
               {...triggerProps()}
               type="button"
               class={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'shrink-0')}
-              aria-label="Filter by collection"
+              aria-label="Filter by wiki"
             >
-              {collectionLabel ?? 'All collections'}
+              {wikiLabel ?? 'All wikis'}
               <ChevronDown class="size-4 opacity-60" aria-hidden="true" />
             </button>
           {/snippet}
@@ -142,28 +172,40 @@
           <button
             type="button"
             role="menuitem"
-            onclick={clearCollection}
+            onclick={clearWiki}
             class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
           >
-            <Check class={cn('size-4', paramC ? 'opacity-0' : 'opacity-100')} aria-hidden="true" />
-            All collections
+            <Check class={cn('size-4', paramW ? 'opacity-0' : 'opacity-100')} aria-hidden="true" />
+            All wikis
           </button>
-          {#each collections as c (c.name)}
+          {#each wikis as w (w.slug)}
             <button
               type="button"
               role="menuitem"
               onclick={() => {
-                collMenuOpen = false;
-                updateParams({ c: c.name });
+                wikiMenuOpen = false;
+                updateParams({ w: w.slug });
               }}
               class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
             >
-              <Check class={cn('size-4', paramC === c.name ? 'opacity-100' : 'opacity-0')} aria-hidden="true" />
-              {c.title ?? c.name}
+              <Check class={cn('size-4', paramW === w.slug ? 'opacity-100' : 'opacity-0')} aria-hidden="true" />
+              {w.title ?? w.slug}
             </button>
           {/each}
         </PopoverContent>
       </Popover>
+
+      <form onsubmit={handlePrefixSubmit} class="relative flex items-center">
+        <Folder class="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+        <input
+          type="text"
+          name="prefix"
+          bind:value={prefixInput}
+          placeholder="Folder prefix…"
+          aria-label="Filter by folder prefix"
+          class="h-8 w-36 rounded-md border border-border bg-background pr-2 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </form>
 
       {#if modes.length > 0}
         <Popover
@@ -221,10 +263,10 @@
           <p class="text-sm text-muted-foreground">No results for &ldquo;{q}&rdquo;.</p>
         {:else}
           <ul data-testid="search-results" class="flex flex-col divide-y divide-border">
-            {#each search.results as r (`${r.coll}/${r.slug}`)}
-              <li class="relative py-3" data-collection={r.coll}>
+            {#each search.results as r (`${r.wiki}/${r.slug}`)}
+              <li class="relative py-3" data-wiki={r.wiki} data-slug={r.slug}>
                 <a
-                  href={withBase(r.slug ? `/${r.coll}/${r.slug}` : `/${r.coll}`)}
+                  href={withBase(r.slug ? `/${r.wiki}/${r.slug}` : `/${r.wiki}`)}
                   class="group block pr-8 focus:outline-none"
                 >
                   <span class="flex items-baseline gap-2">
@@ -238,7 +280,7 @@
                       </span>
                     {/if}
                   </span>
-                  <span class="mt-0.5 block text-xs text-muted-foreground">{r.coll}/{r.slug}</span>
+                  <span class="mt-0.5 block text-xs text-muted-foreground">{r.wiki}/{r.slug}</span>
                   {#if r.snippet}
                     <span class="mt-1 block line-clamp-2 text-sm text-muted-foreground">{r.snippet}</span>
                   {/if}

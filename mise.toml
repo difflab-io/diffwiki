@@ -202,11 +202,20 @@ while IFS= read -r -d '' entry; do
   cp -a "$entry" "$dest/"
 done < <(find "$src" -mindepth 1 -maxdepth 1 -print0)
 
-# Rewrite global collection paths inside the copied registry so local dev writes stay inside .tmp/diffwiki-home.
+# Rewrite managed paths inside the copied registry/wikis.json so local dev writes stay inside .tmp/diffwiki-home.
 node -e '
   const fs = require("node:fs");
   const path = require("node:path");
   const [srcRaw, srcReal, dest] = process.argv.slice(1);
+  const rewritePath = (value) => {
+    if (typeof value !== "string") return value;
+    for (const prefix of [srcReal, srcRaw]) {
+      if (value === prefix || value.startsWith(prefix + path.sep)) {
+        return dest + value.slice(prefix.length);
+      }
+    }
+    return value;
+  };
   const regFile = path.join(dest, "registry.json");
   if (fs.existsSync(regFile)) {
     const reg = JSON.parse(fs.readFileSync(regFile, "utf8"));
@@ -214,16 +223,33 @@ node -e '
       let changed = false;
       for (const c of reg.collections) {
         if (c.type === "global" && typeof c.path === "string") {
-          for (const prefix of [srcReal, srcRaw]) {
-            if (c.path === prefix || c.path.startsWith(prefix + path.sep)) {
-              c.path = dest + c.path.slice(prefix.length);
-              changed = true;
-              break;
-            }
+          const next = rewritePath(c.path);
+          if (next !== c.path) {
+            c.path = next;
+            changed = true;
           }
         }
       }
       if (changed) fs.writeFileSync(regFile, JSON.stringify(reg, null, 2) + "\n", "utf8");
+    }
+  }
+  const wikisFile = path.join(dest, "wikis.json");
+  if (fs.existsSync(wikisFile)) {
+    const wikisReg = JSON.parse(fs.readFileSync(wikisFile, "utf8"));
+    if (Array.isArray(wikisReg.wikis)) {
+      let changed = false;
+      for (const w of wikisReg.wikis) {
+        if (w.managed) {
+          for (const key of ["path", "repoRoot"]) {
+            const next = rewritePath(w[key]);
+            if (next !== w[key]) {
+              w[key] = next;
+              changed = true;
+            }
+          }
+        }
+      }
+      if (changed) fs.writeFileSync(wikisFile, JSON.stringify(wikisReg, null, 2) + "\n", "utf8");
     }
   }
 ' "$src" "$src_real" "$dest"
@@ -261,9 +287,14 @@ node -e '
   const home = process.argv[1];
   const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
   const cfg = readJson(path.join(home, "config.json"));
+  const wikis = readJson(path.join(home, "wikis.json"));
   const reg = readJson(path.join(home, "registry.json"));
   console.log(`Config version: ${cfg?.version ?? "(unset)"}`);
-  console.log(`Collections: ${Array.isArray(reg?.collections) ? reg.collections.length : 0}`);
+  if (Array.isArray(wikis?.wikis)) {
+    console.log(`Wikis: ${wikis.wikis.length}`);
+  } else {
+    console.log(`Legacy collections: ${Array.isArray(reg?.collections) ? reg.collections.length : 0}`);
+  }
   console.log(`UI state: ${fs.existsSync(path.join(home, "ui.json")) ? "present" : "absent"}`);
 ' "$home"
 echo "Files: $files"

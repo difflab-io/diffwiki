@@ -4,32 +4,60 @@ import type { SearchExpansion } from './plugins/types';
 
 export type { SearchExpansion };
 
-/** Audience axis — who an article is for. Private is never published; system is diffwiki-internal (hidden unless `showSystem`). Missing/invalid → 'public'. */
+/** Audience axis — who an article is for. Private is never published; system is diffwiki-internal (hidden unless `showSystem`). Missing/invalid -> 'public'. */
 export type Audience = 'public' | 'private' | 'system';
-/** Lifecycle axis — readiness. Draft is unpublished; deprecated is superseded. Missing/invalid → 'published'. */
+/** Lifecycle axis — readiness. Draft is unpublished; deprecated is superseded. Missing/invalid -> 'published'. */
 export type PublishStatus = 'draft' | 'published' | 'deprecated';
 
-export type CollectionType = 'global' | 'repo' | 'external';
+export type WikiSourceKind = 'local' | 'remote';
+export type WikiForgeKind = 'github' | 'gitlab';
 
-export interface CollectionEntry {
-  name: string;
-  type: CollectionType;
-  /** Absolute path to the collection's content directory. */
-  path: string;
-  createdAt: string;
-  /** Marks a diffwiki-internal collection (e.g. `transcripts`). 'system' hides it unless `showSystem`. */
-  audience?: Audience;
-  /** External only: stable git repo id (see `repoId`). Identity + dedupe key. */
-  id?: string;
-  /** External only: absolute repo root (branch/behind + open-at-root). */
-  repoRoot?: string;
-  /** External only: content dir relative to `repoRoot` (default "docs"). */
-  docsDir?: string;
+export interface WikiSource {
+  kind: WikiSourceKind;
+  remoteUrl?: string;
+  forge?: WikiForgeKind;
+  defaultBranch?: string;
 }
 
-export interface Registry {
-  version: number;
-  collections: CollectionEntry[];
+export interface WikiEntry {
+  /** Stable dedupe key combining git repoId (or absolute repoRoot fallback) and normalized subPath. */
+  id: string;
+  /** Unique URL-safe handle (no '.' characters). */
+  slug: string;
+  /** Optional display title from diffwiki.yaml or root index frontmatter. */
+  title?: string;
+  source: WikiSource;
+  /** Absolute content directory (for example <repoRoot>/wiki or <repoRoot>/docs). */
+  path: string;
+  /** Absolute Git repository root. */
+  repoRoot: string;
+  /** Content directory relative to repoRoot ('.' for root, 'wiki', 'docs', etc.). */
+  subPath: string;
+  /** True when diffwiki owns the clone under ~/.diffwiki/wikis/<slug>/repo. */
+  managed: boolean;
+  /** Cached editability derived from local-only status or ForgeAdapter.canPush(). */
+  writable: boolean;
+  writableCheckedAt?: string;
+  /** Marks a diffwiki-internal wiki (for example 'system' hides it unless `showSystem`). */
+  audience?: Audience;
+  createdAt: string;
+}
+
+export interface WikiRegistry {
+  version: 2;
+  wikis: WikiEntry[];
+}
+
+export interface MigrationResult {
+  dryRun: boolean;
+  personalRepoPath?: string;
+  migratedWikis: WikiEntry[];
+  copiedFiles: number;
+  verifiedChecksums: number;
+  preservedGitHistory: boolean;
+  preservedRemote?: string;
+  legacyPathsRetained: string[];
+  warnings: string[];
 }
 
 export interface AssetBaseline {
@@ -54,15 +82,13 @@ export interface AssetRefreshResult {
 }
 
 export interface Config {
-  defaultCollection?: string;
+  defaultWiki?: string;
   defaultSearch?: string;
   /** Editor command used by `diffwiki edit` (e.g. "code -w", "hx"). Falls back to $VISUAL/$EDITOR. */
   editor?: string;
   /** Reveal system-audience content in search, nav, and the UI (default: false). Stored as boolean or "true". */
   showSystem?: boolean;
-  /** Linked remote URL for global wiki sync. */
-  syncRepo?: string;
-  /** Resolved user branch slug (<username> in user/<username>) for global wiki sync. */
+  /** Resolved user branch slug (<username> in user/<username>) for per-wiki Git sync. */
   syncUser?: string;
   /** SemVer CLI version this ~/.diffwiki home is synced to (e.g. "0.22.0"). */
   version?: string;
@@ -77,26 +103,20 @@ export interface Article {
   tags: string[];
   /** Absolute path to the article file. */
   path: string;
-  collection: string;
-}
-
-export interface RepoConfig {
-  collection: string;
-  /** Path to the wiki directory, relative to the repo root. */
-  path: string;
+  wiki: string;
 }
 
 /** A home-page card (VitePress-style): icon + title + subtitle linking into the site. */
 export interface HomeCard {
-  /** Icon name from the curated home-card icon set; unknown/missing → no icon. */
+  /** Icon name from the curated home-card icon set; unknown/missing -> no icon. */
   icon?: string;
   title: string;
   subtitle?: string;
-  /** In-site path, e.g. "/getting-started". */
+  /** In-site path, e.g. "/diffwiki/getting-started". */
   link: string;
 }
 
-/** Home-page customization from `diffwiki.yaml` → `site.home`. */
+/** Home-page customization from `diffwiki.yaml` -> `site.home`. */
 export interface SiteHome {
   /** Line shown under the wordmark on the home page. */
   tagline?: string;
@@ -104,7 +124,7 @@ export interface SiteHome {
   cards?: HomeCard[];
 }
 
-/** Footer copyright notice from `diffwiki.yaml` → `site.copyright`. Applies to the
+/** Footer copyright notice from `diffwiki.yaml` -> `site.copyright`. Applies to the
  *  site/software; article CONTENT copyright stays with its respective authors. */
 export interface SiteCopyright {
   /** The full notice text, e.g. "© 2026 Acme, Inc." */
@@ -113,7 +133,7 @@ export interface SiteCopyright {
   url?: string;
 }
 
-/** Site-level config from `diffwiki.yaml` → `site`. The diffwiki logo + wordmark
+/** Site-level config from `diffwiki.yaml` -> `site`. The diffwiki logo + wordmark
  *  are fixed branding and deliberately not configurable. */
 export interface SiteConfig {
   /** Project repository URL for the top-nav GitHub link. */
@@ -123,44 +143,35 @@ export interface SiteConfig {
   home?: SiteHome;
 }
 
-/** One collection declared in `diffwiki.yaml` → `collections[]`. */
-export interface ProjectCollection {
-  name: string;
-  /** Content directory, relative to the project root. */
-  path: string;
-  /** Optional display order (ascending). Unset sorts after ordered ones, keeping list order. */
-  order?: number;
-}
-
-/** Optional recall/search context from `diffwiki.yaml` → `context`. */
+/** Optional recall/search context from `diffwiki.yaml` -> `context`. */
 export interface ProjectContext {
-  /** Collection names recall/search should filter to by default. */
-  collections: string[];
+  /** Wiki slugs recall/search should filter to by default. */
+  wikis: string[];
+  /** Optional folder path prefixes inside those wikis. */
+  paths?: string[];
 }
 
-/**
- * Normalised repo-root `diffwiki.yaml`. The extended form carries `site` +
- * `collections[]`; the legacy `{ collection, path }` form is folded into a
- * one-element `collections` by the parser.
- */
+/** Normalised repo-root `diffwiki.yaml` declaring one wiki root `path`. */
 export interface ProjectConfig {
+  title?: string;
+  /** Single wiki content directory relative to `diffwiki.yaml` (default '.'). */
+  path: string;
   site?: SiteConfig;
-  collections: ProjectCollection[];
   context?: ProjectContext;
 }
 
-/** A node in a collection's article tree. Branches have `children`; leaves have `slug`. */
+/** A node in a wiki's article tree. Branches have `children`; leaves have `slug`. */
 export interface ArticleNode {
   /** Segment label — dir name for branches, filename-without-ext for leaves. */
   name: string;
   /** Display title — frontmatter `title` (leaf) or the folder's index title, else `name`. */
   title?: string;
   /**
-   * Path within the collection, without extension, e.g. "guide/setup". Set on
+   * Path within the wiki, without extension, e.g. "guide/setup". Set on
    * leaves (the article) and on branches (the folder, navigable to its index).
    */
   slug?: string;
-  /** Audience, set only when 'private' (omitted for 'public'). */
+  /** Audience, set only when 'private' or 'system' (omitted for 'public'). */
   audience?: Audience;
   /** Lifecycle status, set only when 'draft' (omitted for 'published'). */
   status?: PublishStatus;
@@ -172,7 +183,7 @@ export interface ArticleNode {
 
 /** A resolved article's content, returned by `readArticle`. */
 export interface ArticleContent {
-  coll: string;
+  wiki: string;
   slug: string;
   title: string;
   tags: string[];
@@ -186,9 +197,7 @@ export interface ArticleContent {
   path: string;
   /**
    * True when the resolved file is a folder-index page (`<slug>/index.md` or
-   * `<slug>/README.md`) rather than a leaf `<slug>.md`. The route slug is the
-   * same for both, so this flag is needed to resolve folder-local relative
-   * links against the article's own folder.
+   * `<slug>/README.md`) rather than a leaf `<slug>.md`.
    */
   isIndex: boolean;
 }
@@ -197,21 +206,20 @@ export type PluginKind = 'search';
 
 export interface QueryOptions {
   engine?: string;
-  /** Limit to a single collection name, or a set of names. Empty/undefined = all. */
-  collection?: string | string[];
+  /** Limit to a single wiki slug, or a set of slugs. Empty/undefined = all. */
+  wiki?: string | string[];
+  /** Optional path prefix within matched wikis (for example "typescript" or "api-docs"). */
+  prefix?: string;
   type?: string;
   limit?: number;
   /** Reveal system-audience content (default: config `showSystem`, else false). */
   showSystem?: boolean;
-  /**
-   * Pre-expanded query variants (from a smarter upstream LLM). When present, an
-   * engine that supports structured search should use these instead of expanding
-   * the bare term itself. The `term` is still passed as ranking intent.
-   */
+  /** Pre-expanded query variants (from a smarter upstream LLM). */
   expansions?: SearchExpansion[];
 }
+
 export interface QueryHit {
-  collection: string;
+  wiki: string;
   path: string;
   title: string;
   tags: string[];
@@ -227,11 +235,14 @@ export interface QueryHit {
   /** True when `snippet` is a body-preview fallback rather than the cleaned chunk. */
   snippetFromBody?: boolean;
 }
+
 export type DiagnosticLevel = 'ok' | 'warn' | 'error';
+
 export interface Diagnostic {
   level: DiagnosticLevel;
   message: string;
 }
+
 export interface PluginRecord {
   name: string;
   kind: PluginKind;
@@ -242,19 +253,22 @@ export interface PluginRecord {
   enabled: boolean;
   managed?: boolean;
 }
+
 export interface PluginRegistryFile {
   version: number;
   plugins: PluginRecord[];
 }
+
 /** Capabilities a plugin advertises via the `describe` op, cached in the registry. */
 export interface PluginCapabilities {
   /** Search types the plugin supports (e.g. `['keyword', 'semantic', 'hybrid']`). */
   searchTypes: string[];
-  /** Whether the plugin supports filtering results by collection. */
-  collectionFilter: boolean;
-  /** Whether the plugin handles lifecycle events (article/collection mutations). */
+  /** Whether the plugin supports filtering results by wiki. */
+  wikiFilter: boolean;
+  /** Whether the plugin handles lifecycle events (article/wiki mutations). */
   events: boolean;
 }
+
 export interface PluginReadiness {
   toolInstalled: boolean;
   modelsPresent: boolean;
@@ -263,40 +277,32 @@ export interface PluginReadiness {
   embeddingsPending: number;
   firstSearchCost: 'instant' | 'model-load' | 'model-download';
 }
+
 export interface PluginHealth {
   ready: boolean;
   readiness?: PluginReadiness;
   diagnostics: Diagnostic[];
 }
+
 export interface SearchMode {
   plugin: string;
   type: string;
   label: string;
 }
-export type PluginEvent =
-  'collection-added' | 'collection-removed' | 'article-created' | 'article-updated' | 'article-removed';
+
+export type PluginEvent = 'wiki-added' | 'wiki-removed' | 'article-created' | 'article-updated' | 'article-removed';
+
 /**
  * Host-side facade for a search plugin. Each method is backed by a one-shot
- * subprocess invocation -- there is no persistent process and no `close()`.
+ * subprocess invocation — there is no persistent process and no `close()`.
  */
 export interface SearchProvider {
-  /** Plugin name. */
   name: string;
-  /** Plugin capabilities (cached from the `describe` op). */
   capabilities: PluginCapabilities;
-  /** Run a search query and return hits with absolute paths. */
-  handleSearch(term: string, collections: CollectionEntry[], opts?: QueryOptions): Promise<QueryHit[]>;
-  /** Rebuild the search index. Returns the number of documents indexed. */
-  reindex(collections: CollectionEntry[], opts?: { embed?: boolean }): Promise<number>;
-  /** Emit a lifecycle event to the plugin (best-effort). */
-  emitEvent(
-    event: PluginEvent,
-    collection: string,
-    relPath: string | undefined,
-    collections: CollectionEntry[],
-  ): Promise<void>;
-  /** Check plugin health and readiness. */
-  health(collections: CollectionEntry[]): Promise<PluginHealth>;
+  handleSearch(term: string, wikis: WikiEntry[], opts?: QueryOptions): Promise<QueryHit[]>;
+  reindex(wikis: WikiEntry[], opts?: { embed?: boolean }): Promise<number>;
+  emitEvent(event: PluginEvent, wiki: string, relPath: string | undefined, wikis: WikiEntry[]): Promise<void>;
+  health(wikis: WikiEntry[]): Promise<PluginHealth>;
 }
 
 // ── Site view types (consumed by the wiki app + static exporter) ─────────────
@@ -304,6 +310,7 @@ export interface SearchProvider {
 export interface NodeMeta {
   branch?: string;
   behind?: number;
+  writable?: boolean;
 }
 
 export interface TreeNode {
@@ -315,26 +322,30 @@ export interface TreeNode {
   /** Lifecycle status; present only when 'draft' (drives the sidebar DRAFT tag). */
   status?: PublishStatus;
   children?: TreeNode[];
-  /** Set only on top-level collection rows: git branch/behind badge data. */
+  /** Set only on top-level wiki rows: git branch/behind/writable badge data. */
   meta?: NodeMeta;
 }
 
-export interface CollectionInfo {
-  name: string;
-  type: CollectionType;
-  path: string;
-  /** Display title from the collection's root index page frontmatter; falls back to `name` in the UI. */
+export interface WikiInfo {
+  slug: string;
   title?: string;
+  path: string;
+  repoRoot: string;
+  subPath: string;
+  source: WikiSource;
+  managed: boolean;
+  writable: boolean;
+  writableCheckedAt?: string;
   branch?: string;
   behind?: number;
-  /** Audience from the collection's root index page; present only when 'private'. */
+  /** Audience from the wiki's root index page or entry; present only when 'private' or 'system'. */
   audience?: Audience;
-  /** Lifecycle status from the collection's root index page; present only when 'draft'. */
+  /** Lifecycle status from the wiki's root index page; present only when 'draft'. */
   status?: PublishStatus;
 }
 
-export interface CollectionTree {
-  collection: CollectionInfo;
+export interface WikiTree {
+  wiki: WikiInfo;
   nodes: TreeNode[];
 }
 
@@ -345,7 +356,7 @@ export interface TocItem {
 }
 
 export interface DocData {
-  coll: string;
+  wiki: string;
   slug: string;
   title: string;
   tags: string[];
@@ -372,46 +383,29 @@ export interface ListingEntry {
 }
 
 export type PageData =
-  ({ kind: 'doc' } & DocData) | { kind: 'listing'; coll: string; slug: string; title: string; entries: ListingEntry[] };
+  ({ kind: 'doc' } & DocData) | { kind: 'listing'; wiki: string; slug: string; title: string; entries: ListingEntry[] };
 
 // ── Knowledge graph view types (consumed by the wiki app + static exporter) ───
 
-/**
- * One node in the knowledge graph. Two kinds:
- * - `article` — a wiki page. `id` is `"<coll>/<slug>"`, with `coll`/`slug` set.
- * - `tag` — an Obsidian-style tag hub. `id` is `"tag:<name>"`; `coll`/`slug` are
- *   empty (a tag is not a page, so clicking it never navigates), `title` is `#name`.
- */
 export interface GraphNode {
   id: string;
   kind: 'article' | 'tag';
-  coll: string;
+  wiki: string;
   slug: string;
   title: string;
 }
 
-/**
- * A graph edge. `kind` distinguishes an explicit hyperlink between two articles
- * (`link`) from an article↔tag-hub membership edge (`tag`). For `link` edges the
- * direction (source→target) is the link direction; `tag` edges go article→tag.
- */
 export interface GraphEdge {
   source: string;
   target: string;
   kind: 'link' | 'tag';
 }
 
-/** The whole-wiki knowledge graph. */
 export interface LinkGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
 
-/**
- * The local neighbourhood of one node: the node itself plus its directly linked
- * (outgoing) and linking (incoming) neighbours, and the edges among them. `focus`
- * is the id of the page this neighbourhood is centred on.
- */
 export interface LocalGraph {
   focus: string;
   nodes: GraphNode[];

@@ -3,9 +3,10 @@
 Capture your harness's PAST sessions and `.difflab` plan/review history scoped to the current project, store their verbatim raw transcripts and review feedback in `transcripts` metadata, write the summary articles in `transcripts`, and then propose learning candidates via `references/mine.md`.
 
 ## 1. Ensure the `transcripts` store
-If `diffwiki collection list` lacks `transcripts`, create it hidden:
+If `diffwiki list` lacks `transcripts`, register a hidden local wiki for it:
 ```bash
-diffwiki collection create transcripts --hidden
+mkdir -p ~/.diffwiki/wikis/transcripts/repo
+diffwiki add ~/.diffwiki/wikis/transcripts/repo -n transcripts --hidden
 ```
 
 ## 2. Identify the project
@@ -48,10 +49,10 @@ Keep only sessions belonging to this project; skip sessions already captured in 
    ```bash
    diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>.md" --template history --json
    ```
-   Copy/attach the verbatim raw session log, session artifacts, and `.difflab` plan/review feedback into `~/.diffwiki/meta/transcripts/.meta/attachments/<record-id>/` (redacting secrets), fill the returned history record in `~/.diffwiki/meta/transcripts/.meta/records/<record-id>.md`, and run:
+   Copy/attach the verbatim raw session log, session artifacts, and `.difflab` plan/review feedback into `~/.diffwiki/wikis/transcripts/meta/.meta/attachments/<record-id>/` (redacting secrets), fill the returned history record in `~/.diffwiki/wikis/transcripts/meta/.meta/records/<record-id>.md`, and run:
    ```bash
    diffwiki meta reindex transcripts --json
    ```
 
 ## 6. Propose learning candidates (`references/mine.md`)
-Read this project's captured transcripts and metadata records, then run `references/mine.md` to propose candidates (showing title, nested target collection path, shape, and `CREATE`/`UPDATE` action) and wait for user approval unless `--yes` / `--auto` or prior permission was given.
+Read this project's captured transcripts and metadata records, then run `references/mine.md` to propose candidates (showing title, target writable wiki + topic folder, shape, and `CREATE`/`UPDATE` action) and wait for user approval unless `--yes` / `--auto` or prior permission was given.

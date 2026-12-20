@@ -5,11 +5,11 @@ import type { LinkGraph } from '../../src/lib/types';
 // Articles a→b (link); a, b, c all carry #shared (a also #solo) — so every article pair shares one tag.
 const base: LinkGraph = {
   nodes: [
-    { id: 'n/a', kind: 'article', coll: 'n', slug: 'a', title: 'A' },
-    { id: 'n/b', kind: 'article', coll: 'n', slug: 'b', title: 'B' },
-    { id: 'n/c', kind: 'article', coll: 'n', slug: 'c', title: 'C' },
-    { id: 'tag:shared', kind: 'tag', coll: '', slug: '', title: '#shared' },
-    { id: 'tag:solo', kind: 'tag', coll: '', slug: '', title: '#solo' },
+    { id: 'n/a', kind: 'article', wiki: 'n', slug: 'a', title: 'A' },
+    { id: 'n/b', kind: 'article', wiki: 'n', slug: 'b', title: 'B' },
+    { id: 'n/c', kind: 'article', wiki: 'n', slug: 'c', title: 'C' },
+    { id: 'tag:shared', kind: 'tag', wiki: '', slug: '', title: '#shared' },
+    { id: 'tag:solo', kind: 'tag', wiki: '', slug: '', title: '#solo' },
   ],
   edges: [
     { source: 'n/a', target: 'n/b', kind: 'link' },

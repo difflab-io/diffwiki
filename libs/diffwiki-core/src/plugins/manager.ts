@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pluginsDir } from '../paths';
 import { PluginError } from '../errors';
-import { listCollections } from '../collections';
+import { listWikis } from '../wikis';
 import { setConfigValue } from '../config';
 import { deregisterPlugin, readPluginRegistry, upsertPlugin } from './registry';
 import { invokePlugin, LONG_TIMEOUT_MS } from './host';
@@ -203,12 +203,12 @@ export interface InstallOutcome {
  */
 async function runSetup(command: string[], name?: string): Promise<SetupOutcome> {
   try {
-    const collections = await listCollections();
+    const wikis = await listWikis();
     const result = await invokePlugin<{ ready?: boolean; steps?: SetupStep[] }>(
       command,
       'setup',
       {
-        collections: collections.map((c) => ({ name: c.name, path: c.path })),
+        wikis: wikis.map((w) => ({ slug: w.slug, path: w.path })),
         embed: false,
         prefetchModels: false,
       },

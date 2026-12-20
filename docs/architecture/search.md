@@ -1,11 +1,11 @@
 # Search
 
 <!-- Component type: library -->
-<!-- Path: packages/diffwiki-core/src/{bm25,query,search}.ts + apps/wiki/src/components/search-box.tsx -->
+<!-- Path: libs/diffwiki-core/src/{bm25,query,search}.ts + apps/wiki/src/lib/components/SearchBox.svelte -->
 
 ## Overview
 
-Search finds articles across every collection, ranked by relevance. One BM25 (Best Matching 25) ranking implementation serves three runtimes — the command-line interface (CLI), the live web app, and the exported static site — so results are consistent everywhere and the algorithm never forks. The live app can additionally route to subprocess plugin engines (keyword via ripgrep, semantic/hybrid via qmd); those need a server, so the static site uses the built-in BM25 alone.
+Search finds articles across remembered wikis, ranked by relevance, with optional wiki (`-w` / `w=`) and folder prefix (`--prefix` / `prefix=`) scoping. One BM25 (Best Matching 25) ranking implementation serves three runtimes — the command-line interface (CLI), the live SvelteKit web app, and the exported static site — so results are consistent everywhere and the algorithm never forks.
 
 ## Requirements
 
@@ -54,14 +54,14 @@ graph LR
 
 ```ts
 interface SearchDoc {
-  collection: string;
+  wiki: string;
   slug: string;                 // article route slug, e.g. "guide/setup"
   title: string;
   tags: string[];
-  fields: {                     // pre-tokenized, what BM25 ranks (weighted title×3, tags×2, collection×1.5, body×1)
+  fields: {                     // pre-tokenized, what BM25 ranks (weighted title×3, tags×2, wiki×1.5, body×1)
     title: string[];
     tags: string[];
-    collection: string[];
+    wiki: string[];
     body: string[];
   };
 }

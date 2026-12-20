@@ -24,7 +24,7 @@
         </span>
       </div>
       <p class="mb-2 font-mono text-xs text-muted-foreground">
-        source: {result.coll}/{result.slug}{typeof result.line === 'number' ? ` · L${result.line}` : ''}
+        source: {result.wiki}/{result.slug}{typeof result.line === 'number' ? ` · L${result.line}` : ''}
       </p>
       <p class="mb-1 text-[0.65rem] font-semibold tracking-wide text-muted-foreground/70 uppercase">
         Raw chunk (verbatim)

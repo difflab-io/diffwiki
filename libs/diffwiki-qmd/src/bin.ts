@@ -60,10 +60,10 @@ import {
   pruneMirrorFile,
   type ArticleMeta,
 } from './stripped.js';
-import type { Collection, Hit, StatMtimeFn, QmdStatusInfo, FetchFn, SpawnFn, SearchExpansion } from './types.js';
+import type { Wiki, Hit, StatMtimeFn, QmdStatusInfo, FetchFn, SpawnFn, SearchExpansion } from './types.js';
 
 // Re-export types so existing imports from this module continue to resolve.
-export type { Collection, QmdRow, Hit, StatMtimeFn, QmdStatusInfo } from './types.js';
+export type { Wiki, QmdRow, Hit, StatMtimeFn, QmdStatusInfo } from './types.js';
 // Re-export daemon types used in makePluginDefinition's public signature.
 export type { FetchFn, SpawnFn } from './types.js';
 
@@ -135,54 +135,40 @@ function isAlreadyExists(err: unknown): boolean {
   return /already exists/i.test(msg);
 }
 
-function asCollections(raw: unknown): Collection[] {
+function asWikis(raw: unknown): Wiki[] {
   if (!Array.isArray(raw)) return [];
   return raw
-    .filter(
-      (c): c is Collection =>
-        !!c && typeof (c as Collection).name === 'string' && typeof (c as Collection).path === 'string',
-    )
-    .map((c) => ({ name: (c as Collection).name, path: (c as Collection).path }));
+    .filter((w): w is Wiki => !!w && typeof (w as Wiki).slug === 'string' && typeof (w as Wiki).path === 'string')
+    .map((w) => ({ slug: (w as Wiki).slug, path: (w as Wiki).path }));
 }
 
-/**
- * Ensure each collection's qmd registration points at its stripped mirror, not
- * the source tree. qmd's `collection add` won't re-point an existing name, so the
- * one-time migration drops the old (source-pointed) registration and re-adds the
- * mirror; a marker file makes it idempotent thereafter.
- */
 async function ensureMirrorRegistered(
   env: NodeJS.ProcessEnv,
   home: string,
-  collections: Collection[],
+  wikis: Wiki[],
   log: PluginLogFn,
 ): Promise<void> {
-  for (const c of collections) {
-    const mirror = mirrorDir(home, c.name);
-    const marker = registeredMarker(home, c.name);
+  for (const w of wikis) {
+    const mirror = mirrorDir(home, w.slug);
+    const marker = registeredMarker(home, w.slug);
     const migrated = existsSync(marker);
     if (!migrated) {
-      // First activation: drop the old source-pointed registration (if any), re-add the mirror.
       try {
-        await collectionRemove(c.name, { env });
+        await collectionRemove(w.slug, { env });
       } catch (err) {
-        // Tolerate "not found" / "does not exist" — the collection was never
-        // registered, so there is nothing to remove. Any other failure (e.g.
-        // permissions, corrupt index) is re-thrown so it surfaces rather than
-        // being silently swallowed before the collectionAdd call.
         const msg = err instanceof Error ? err.message : String(err);
         if (!/not found|does not exist|no such/i.test(msg)) throw err;
       }
     }
     try {
-      await collectionAdd(mirror, c.name, { env });
+      await collectionAdd(mirror, w.slug, { env });
     } catch (err) {
       if (!isAlreadyExists(err)) throw err;
     }
     if (!migrated) {
       await mkdir(dirname(marker), { recursive: true });
       await writeFile(marker, 'registered\n', 'utf8');
-      log('info', `re-pointed collection ${c.name} at stripped mirror (${mirror})`);
+      log('info', `re-pointed wiki ${w.slug} at stripped mirror (${mirror})`);
     }
   }
 }
@@ -214,17 +200,17 @@ async function addContextEntries(
 async function fullStrippedReindex(
   env: NodeJS.ProcessEnv,
   home: string,
-  collections: Collection[],
+  wikis: Wiki[],
   log: PluginLogFn,
 ): Promise<void> {
-  const metaByCollection = new Map<string, Array<{ relPath: string; meta: ArticleMeta }>>();
-  for (const c of collections) {
-    metaByCollection.set(c.name, await rebuildStrippedMirror(c.path, mirrorDir(home, c.name)));
+  const metaByWiki = new Map<string, Array<{ relPath: string; meta: ArticleMeta }>>();
+  for (const w of wikis) {
+    metaByWiki.set(w.slug, await rebuildStrippedMirror(w.path, mirrorDir(home, w.slug)));
   }
-  await ensureMirrorRegistered(env, home, collections, log);
+  await ensureMirrorRegistered(env, home, wikis, log);
   await qmdUpdate({ env });
-  for (const c of collections) {
-    await addContextEntries(env, c.name, metaByCollection.get(c.name) ?? [], log);
+  for (const w of wikis) {
+    await addContextEntries(env, w.slug, metaByWiki.get(w.slug) ?? [], log);
   }
 }
 
@@ -268,9 +254,9 @@ export function makePluginDefinition(
    * Skipped when the warm daemon is up — a concurrent CLI write can corrupt the
    * FTS index while the daemon holds the DB. User must run `diffwiki index` to refresh.
    */
-  async function ensureFresh(collections: Collection[], searchType: string, log: PluginLogFn): Promise<void> {
+  async function ensureFresh(wikis: Wiki[], searchType: string, log: PluginLogFn): Promise<void> {
     try {
-      const roots = collections.map((c) => c.path);
+      const roots = wikis.map((w) => w.path);
       const contentMtime = await newestMdMtime(roots, statMtime);
       if (contentMtime === 0) return;
       const indexMtime = await qmdIndexMtime(home, statMtime);
@@ -278,18 +264,14 @@ export function makePluginDefinition(
 
       const env = qmdEnv(home);
 
-      // Daemon holds the DB — skip CLI write to avoid FTS corruption.
       if (await probeHealth(mcpBaseUrl(env), fetchFn, 1000)) {
         log('warn', 'qmd daemon is serving the index — skipping on-search update; run `diffwiki index` to refresh');
         return;
       }
 
       log('info', 'index stale — syncing stripped mirror and running qmd update');
-      // Refresh the frontmatter-stripped mirror qmd indexes (only files whose
-      // source is newer) before re-indexing, so edits don't reintroduce
-      // frontmatter chunks. No-op for collections not yet migrated to a mirror.
-      for (const c of collections) {
-        await syncStrippedContent(c.path, mirrorDir(home, c.name), statMtime);
+      for (const w of wikis) {
+        await syncStrippedContent(w.path, mirrorDir(home, w.slug), statMtime);
       }
       await qmdUpdate({ env });
 
@@ -359,38 +341,45 @@ export function makePluginDefinition(
       const term = params.term ?? '';
       const type = params.type ?? 'keyword';
       const limit = params.limit && params.limit > 0 ? params.limit : 20;
-      const collection = params.collection && params.collection.length > 0 ? params.collection : undefined;
+      const wiki = params.wiki && params.wiki.length > 0 ? params.wiki : undefined;
+      const pathPrefix =
+        typeof params.prefix === 'string' && params.prefix.trim().length > 0
+          ? params.prefix
+              .trim()
+              .replace(/\\/g, '/')
+              .replace(/^\/+|\/+$/g, '')
+          : undefined;
 
-      const collections = asCollections(params.collections);
+      const wikis = asWikis(params.wikis);
       const expansions =
         Array.isArray(params.expansions) && params.expansions.length > 0 ? params.expansions : undefined;
-      await ensureFresh(collections, type, log);
+      await ensureFresh(wikis, type, log);
 
       let hits: Hit[] | null = null;
       if (warmEnabled(env)) {
-        hits = await warmSearch(env, term, type, limit, collection, log, expansions);
+        hits = await warmSearch(env, term, type, limit, wiki, log, expansions);
       }
       if (hits === null) {
-        hits = await coldSearch(env, term, type, limit, collection, expansions);
+        hits = await coldSearch(env, term, type, limit, wiki, expansions);
       }
 
-      // Enrich hits from source: restore the real frontmatter title (qmd only
-      // sees the frontmatter-stripped mirror, so its title is the body heading),
-      // and fall back to a body preview for hits whose chunk sanitized to
-      // nothing (the match was the metadata block).
-      await enrichHits(hits, collections);
+      if (pathPrefix) {
+        hits = hits.filter((h) => h.relPath === pathPrefix || h.relPath.startsWith(`${pathPrefix}/`));
+      }
+
+      await enrichHits(hits, wikis);
       return { hits };
     },
 
     async index(params: IndexParams, log: PluginLogFn): Promise<IndexHandlerResult> {
       const env = qmdEnv(home);
-      const collections = asCollections(params.collections);
-      await fullStrippedReindex(env, home, collections, log);
+      const wikis = asWikis(params.wikis);
+      await fullStrippedReindex(env, home, wikis, log);
       if (params.embed === true) {
         log('info', 'embedding index');
         await qmdEmbed({ env });
       }
-      return { indexed: collections.length };
+      return { indexed: wikis.length };
     },
 
     async setup(params: SetupParams, log: PluginLogFn): Promise<SetupHandlerResult> {
@@ -398,9 +387,6 @@ export function makePluginDefinition(
       const steps: Array<{ step: string; ok: boolean; message?: string }> = [];
       let installed = await qmdOnPath();
       if (!installed) {
-        // Best-effort auto-install (mise's npm backend), then re-resolve. The
-        // qmd binary normally rides in as the plugin's npm dependency; this
-        // covers a manually-registered plugin or a broken npm install.
         const outcome = await installFn(
           { command: 'qmd', mise: 'npm:@tobilu/qmd', manual: QMD_DEPENDENCY.hint ?? 'npm i -g @tobilu/qmd' },
           { install: true, log },
@@ -417,13 +403,13 @@ export function makePluginDefinition(
         steps.push({ step: 'verify-qmd', ok: true });
       }
 
-      const collections = asCollections(params.collections);
+      const wikis = asWikis(params.wikis);
       try {
-        await fullStrippedReindex(env, home, collections, log);
+        await fullStrippedReindex(env, home, wikis, log);
         steps.push({
-          step: 'add-collections',
+          step: 'add-wikis',
           ok: true,
-          message: `${collections.length} collection(s), frontmatter-stripped`,
+          message: `${wikis.length} wiki(s), frontmatter-stripped`,
         });
         steps.push({ step: 'index', ok: true });
       } catch (err) {
@@ -447,23 +433,19 @@ export function makePluginDefinition(
 
     async onEvent(params: EventParams, log: PluginLogFn): Promise<EventHandlerResult> {
       const env = qmdEnv(home);
-      const collection = params.collection;
-      if (collection && typeof collection.name === 'string' && typeof collection.path === 'string') {
+      const wiki = params.wiki;
+      if (wiki && typeof wiki.slug === 'string' && typeof wiki.path === 'string') {
         try {
-          const mirror = mirrorDir(home, collection.name);
+          const mirror = mirrorDir(home, wiki.slug);
           if (params.event === 'article-removed' && params.relPath) {
-            // Delete the mirror file so the removed article is pruned from
-            // qmd's index on the next update, not kept until a full rebuild.
             await pruneMirrorFile(mirror, params.relPath);
           } else {
-            // Refresh the stripped mirror for this collection before re-indexing
-            // it, so the edited file's frontmatter stays out of the index.
-            await syncStrippedContent(collection.path, mirror, statMtime);
+            await syncStrippedContent(wiki.path, mirror, statMtime);
           }
-          await qmdUpdate({ env }, collection.name);
+          await qmdUpdate({ env }, wiki.slug);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          log('warn', `event update failed for ${collection.name}: ${message}`);
+          log('warn', `event update failed for ${wiki.slug}: ${message}`);
         }
       }
       return { accepted: true };
@@ -563,7 +545,7 @@ export function makePluginDefinition(
     version: VERSION,
     capabilities: {
       searchTypes: ['keyword', 'semantic', 'hybrid'],
-      collectionFilter: true,
+      wikiFilter: true,
       events: true,
     },
     dependencies: [QMD_DEPENDENCY],

@@ -24,7 +24,7 @@ Rules (non-negotiable):
 - **Take a mandatory second pass** over your draft to check whether you can shorten or simplify it further before returning.
 - Include a `## References` section OR inline links to real, specific sources — never neither. Do not invent URLs; use only references you were given or verified.
 - Intro prose is the implicit trigger — name the concrete symbols, commands, and error strings a reader would search for. No `**Load when:**` prefix.
-- Title is a short, human-readable phrase in Title Case — what a person would call the entry (e.g. `Add a Subcommand`, `Connection Pool Timeouts`). NEVER a path or slug (`typescript/commander-cli/add-command` ❌), and it never repeats the collection/path.
+- Title is a short, human-readable phrase in Title Case — what a person would call the entry (e.g. `Add a Subcommand`, `Connection Pool Timeouts`). NEVER a path or slug (`typescript/commander-cli/add-command` ❌), and it never repeats the wiki or folder path.
 - Soft-wrap prose; code blocks under ~40 lines; one H2 per topic.
 - **On UPDATE: make minimal, purposeful changes.** Read the existing entry first. Preserve human-authored text that is correct and in budget — rewrite only what lint flags, what is factually wrong, or what the caller explicitly asked to change. Do not rewrite for style alone. A sentence the human wrote that passes lint is a sentence you keep.
 

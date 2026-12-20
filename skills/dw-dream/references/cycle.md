@@ -1,14 +1,14 @@
 # dw-dream — the maintenance cycle
 
 ## Order (each step bounded, each reversible)
-1. **Signal** — `diffwiki lint -c <scope>`, recent transcripts (`diffwiki search query "" -c transcripts`), and a browse of the scope.
+1. **Signal** — `diffwiki lint -w <scope>`, recent transcripts (`diffwiki search query "" -w transcripts`), and a browse of the scope. Skip read-only wikis (`writable: false`).
 2. **Improve** — thin/stale/error entries → research + rewrite → `update --status draft`.
 
 ### Improve substeps
 
 For each entry flagged for improvement:
 
-2a. **Read templates and evidence.** Use the effective template path from `diffwiki templates list --json`. Read page/collection source manifests and original records through `source-capture.md`. Preserve human rationale and raw snippets before rewriting; missing evidence stays missing.
+2a. **Read templates and evidence.** Use the effective template path from `diffwiki templates list --json`. Read page/wiki source manifests and original records under `~/.diffwiki/wikis/<wiki>/meta/` through `source-capture.md`. Preserve human rationale and raw snippets before rewriting; missing evidence stays missing.
 
 2b. **Writing guide + lint check.** Dispatch `dw-reviewer` with the entry body, the lint findings (from Step 2), and `references/technical-writing-guide.md`. The reviewer checks template conformance, applies `/simple-english` and the five technical writing rules, and performs a second pass to shorten the entry further.
 
@@ -17,15 +17,15 @@ For each entry flagged for improvement:
    - Check any file paths referenced still exist.
    - Flag anything that looks stale or broken — note it in the proposal rather than silently rewriting.
 
-2d. **Rewrite (or propose).** Dispatch `dw-author` with the original evidence, template, `references/technical-writing-guide.md`, and observed findings. Apply via `diffwiki article update … --status draft`. For each actual change, use `diffwiki meta new "<collection>:<exact-file.md>" --template dream-learning --json`; fill the returned record with quotations/snippets, primary source links, affected paths, and the exact action/result. Preserve newly fetched excerpts in external-source records. Reindex afterward. On partial failure, retain raw inputs and saved article/record paths for retry. In `--dry-run`, put proposed bodies and record content only in the proposal.
+2d. **Rewrite (or propose).** Dispatch `dw-author` with the original evidence, template, `references/technical-writing-guide.md`, and observed findings. Apply via `diffwiki article update … --status draft`. For each actual change, use `diffwiki meta new "<wiki>:<exact-file.md>" --template dream-learning --json`; fill the returned record with quotations/snippets, primary source links, affected paths, and the exact action/result. Preserve newly fetched excerpts in external-source records. Reindex afterward (`diffwiki meta reindex <wiki>`). On partial failure, retain raw inputs and saved article/record paths for retry. In `--dry-run`, put proposed bodies and record content only in the proposal.
 
 3. **Dedupe** — inspect near-duplicates → merge supported content → deprecate the rest with a pointer. Link the survivor's metadata to both pages' original source records; keep both histories in place.
 4. **Prune** — invalid/obsolete → `--status deprecated` + pointer. Never delete.
 5. **Report** — before/after lint counts + a change list for human review.
 
 ## Hard safety rules
-- Allowed writes: article draft/deprecation updates, metadata allocation/filling, and reindex. Preserve existing raw records. Users handle metadata pruning by editing/deleting files manually; dream adds no removal or review workflow.
-- FORBIDDEN in dream: `article remove`, `--status published`, editing another entry's references away without a replacement.
+- Allowed writes: article draft/deprecation updates on writable wikis, metadata allocation/filling, and reindex. Preserve existing raw records. Users handle metadata pruning by editing/deleting files manually; dream adds no removal or review workflow.
+- FORBIDDEN in dream: `article remove`, `--status published`, editing another entry's references away without a replacement, mutating read-only wikis.
 - Deprecations must start their body with: `> Superseded by [<survivor>](<path>).`
 - Respect the pass budget; surface skipped work rather than silently truncating.
 

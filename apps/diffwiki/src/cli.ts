@@ -1,87 +1,118 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
 import { Command, Option } from 'commander';
 import {
-  addExternalCollection,
   addTags,
-  collectionGitStatus,
+  addWiki,
+  allWikisSyncStatus,
   createArticle,
-  createCollection,
   createMetaRecord,
-  initMeta,
-  reindexMeta,
-  findCollection,
-  parseFrontmatter,
-  CollectionNotFoundError,
-  DiffwikiError,
-  SyncConflictError,
   detectHomeVersionStatus,
+  DiffwikiError,
   doctor,
+  findWiki,
   getConfigValue,
-  initRepoWiki,
+  initMeta,
+  initWiki,
   installPlugin,
-  linkHome,
-  lintCollections,
-  listCollections,
+  linkWiki,
+  lintWikis,
   listAvailablePlugins,
   listPlugins,
   listSearchModes,
-  loadSearchProvider,
-  pullHome,
-  pushHome,
-  syncHome,
-  syncStatus,
-  search,
-  registerPlugin,
-  removeArticle,
-  removeCollection,
-  removePlugin,
-  repairPlugins,
-  removeTags,
-  seedTemplates,
-  refreshTemplates,
-  resolveTargetVersion,
-  runMigrations,
   listTemplates,
-  readContextCollections,
-  setContextCollections,
+  listWikis,
+  loadSearchProvider,
+  parseFrontmatter,
+  pullAllWikis,
+  pullWiki,
+  pushAllWikis,
+  pushWiki,
+  readContext,
+  refreshTemplates,
+  refreshWiki,
+  registerPlugin,
+  reindexMeta,
+  removeArticle,
+  removePlugin,
+  removeTags,
+  removeWiki,
+  repairPlugins,
+  resolveCwdWiki,
   resolveDefaultSearchMode,
-  resolveCwdCollection,
   resolveEditorCommand,
   resolveEditTarget,
+  resolveTargetVersion,
+  runMigrations,
+  search,
+  seedTemplates,
   setConfigValue,
+  setContextWikis,
   setTags,
+  syncAllWikis,
+  SyncConflictError,
+  syncWiki,
   updateArticle,
+  wikiGitStatus,
+  WikiNotFoundError,
+  wikiSyncStatus,
   type Article,
   type Audience,
   type Diagnostic,
   type DiagnosticLevel,
+  type MetaKind,
+  type MetaResult,
   type PublishStatus,
   type QueryOptions,
   type RebasePreference,
-  type MetaKind,
-  type MetaResult,
+  type SyncStatusResult,
   type TemplateCategory,
 } from 'diffwiki-core';
-import { version } from './version';
+import { runExport } from './exporter';
+import { runPreview } from './preview';
 import { collect, splitTags, withErrors } from './runtime';
 import {
-  openBrowser,
+  childExited,
+  inspectUiServer,
   isAlive,
+  openBrowser,
+  reconcileUiServer,
   startUi,
   stopUi,
   waitForServer,
-  childExited,
-  inspectUiServer,
-  reconcileUiServer,
 } from './ui-server';
 import { detectShims, runUpdate, updateInstalledSkills, type UpdateReport } from './update';
-import { runExport } from './exporter';
-import { runPreview } from './preview';
+import { version } from './version';
 
 // types -----------------------------------------------------------------------
+
+interface AddWikiCliOpts {
+  path?: string;
+  name?: string;
+  hidden?: boolean;
+  json?: boolean;
+}
+
+interface InitWikiCliOpts {
+  path?: string;
+  name?: string;
+  title?: string;
+  json?: boolean;
+}
+
+interface RemoveWikiCliOpts {
+  deleteClone?: boolean;
+  force?: boolean;
+  json?: boolean;
+}
+
+interface MigrateCliOpts {
+  target?: string;
+  dryRun?: boolean;
+  json?: boolean;
+}
 
 interface ArticleMetaOpts {
   title?: string;
@@ -92,12 +123,14 @@ interface ArticleMetaOpts {
 }
 
 interface LinkCliOpts {
+  wiki?: string;
   user?: string;
   force?: boolean;
   json?: boolean;
 }
 
 interface PullCliOpts {
+  wiki?: string;
   prefer: RebasePreference;
   autostash: boolean;
   continue?: boolean;
@@ -106,6 +139,7 @@ interface PullCliOpts {
 }
 
 interface PushCliOpts {
+  wiki?: string;
   includeDrafts?: boolean;
   merge?: boolean;
   prefer: RebasePreference;
@@ -120,6 +154,7 @@ interface SyncCliOpts extends PushCliOpts {
 }
 
 interface StatusCliOpts {
+  wiki?: string;
   fetch?: boolean;
   json?: boolean;
 }
@@ -137,64 +172,65 @@ export function createProgram(): Command {
     .option('-v, --verbose', 'verbose logging (sets the log level to debug)')
     .option('--log <level>', 'log level: trace|debug|info|warning|error|fatal');
 
-  // NOTE: these flags are actually applied by configureCliLogging() (in bin.ts),
-  // which reads process.argv at startup so logs are configured before any action
-  // runs. They are declared here so --help lists them and Commander accepts them.
-
-  // No subcommand: show help and exit 0 (a bare invocation is not an error).
   program.action(() => {
     program.outputHelp();
   });
 
-  // ── collection ────────────────────────────────────────────────────────────
-  const collection = program.command('collection').description('Manage collections (containers)');
+  // ── top-level wiki commands ───────────────────────────────────────────────
+  program
+    .command('list')
+    .description('List all remembered wikis')
+    .option('--json', 'output remembered wikis as JSON')
+    .action(withErrors((opts: { json?: boolean }) => listWikisAction(opts)));
 
-  collection.command('list').description('List all collections').action(withErrors(listCollectionsAction));
-
-  collection
-    .command('create')
-    .description('Create a new global collection')
-    .argument('<name>', 'collection name')
-    .option('--hidden', 'create as a hidden system collection (audience: system)')
-    .action(withErrors((name: string, opts: { hidden?: boolean }) => createCollectionAction(name, opts)));
-
-  collection
-    .command('remove')
-    .description(
-      'Remove an empty global collection (or --force if articles remain), or unregister a repo/external collection',
-    )
-    .argument('<name>', 'collection name')
-    .option('-f, --force', 'delete a non-empty global collection and its articles')
-    .option('--json', 'output removed collection entry as JSON')
-    .action(
-      withErrors((name: string, opts: { force?: boolean; json?: boolean }) => removeCollectionAction(name, opts)),
-    );
-
-  collection
+  program
     .command('add')
-    .description('Add the current git repo as an external collection (docs dir, no diffwiki.yaml)')
-    .option('-d, --docs <dir>', 'content dir relative to repo root', 'docs')
-    .action(withErrors((opts: { docs: string }) => addExternalAction(opts)));
+    .description('Add a wiki from a local Git directory or remote Git URL')
+    .argument('<target>', 'local directory path or Git URL (<url> or <owner>/<repo>)')
+    .option('-p, --path <subdir>', 'subdirectory inside the Git repository')
+    .option('-n, --name <slug>', 'explicit URL-safe wiki slug (no "." characters)')
+    .option('--hidden', 'register as a hidden system wiki (audience: system)')
+    .option('--json', 'output added wiki entry as JSON')
+    .action(withErrors((target: string, opts: AddWikiCliOpts) => addWikiAction(target, opts)));
 
-  collection
+  program
     .command('init')
-    .description('Initialize an in-repo wiki and register it globally')
-    .option('-c, --collection <name>', 'collection name (default: repo name)')
-    .option('-p, --path <path>', 'wiki path within the repo (default: wiki)')
-    .action(withErrors((opts: { collection?: string; path?: string }) => initAction(opts)));
+    .description('Initialize a single-path diffwiki.yaml in the current Git repository and register it')
+    .option('-p, --path <dir>', 'wiki content directory relative to repo root', 'wiki')
+    .option('-n, --name <slug>', 'explicit URL-safe wiki slug (default: repo name)')
+    .option('--title <title>', 'optional display title written to diffwiki.yaml')
+    .option('--json', 'output initialized wiki entry as JSON')
+    .action(withErrors((opts: InitWikiCliOpts) => initWikiAction(opts)));
 
-  collection
+  program
+    .command('remove')
+    .description('Unregister a wiki (leaves disk files untouched unless --delete-clone is passed)')
+    .argument('<slug>', 'wiki slug')
+    .option('--delete-clone', 'delete the managed clone directory wikis/<slug>/repo (keeps meta/)')
+    .option('-f, --force', 'allow --delete-clone even when the managed clone has dirty or unpushed changes')
+    .option('--json', 'output removed wiki entry as JSON')
+    .action(withErrors((slug: string, opts: RemoveWikiCliOpts) => removeWikiAction(slug, opts)));
+
+  program
+    .command('refresh')
+    .description('Pull remote updates and refresh cached push permissions for one or all wikis')
+    .argument('[slug]', 'wiki slug (default: all remembered wikis)')
+    .option('--json', 'output refreshed wiki entries as JSON')
+    .action(withErrors((slug: string | undefined, opts: { json?: boolean }) => refreshWikiAction(slug, opts)));
+
+  program
     .command('edit')
-    .description('Open a collection in your editor — GUI not required')
-    .argument('[name]', 'collection (default: the current repo collection)')
+    .description('Open a wiki or article in your editor (read-only wikis are rejected)')
+    .argument('[target]', 'wiki slug or "wiki:slug" (default: cwd wiki or defaultWiki)')
     .option('--editor <cmd>', 'editor command (overrides config `editor`, $VISUAL, $EDITOR)')
-    .action(withErrors((name: string | undefined, opts: { editor?: string }) => editAction(name, opts.editor)));
+    .action(withErrors((target: string | undefined, opts: { editor?: string }) => editAction(target, opts.editor)));
 
-  // ── sync (top-level link / pull / push) ───────────────────────────────────
+  // ── sync (top-level link / pull / push / sync / status) ───────────────────
   program
     .command('link')
-    .description('Link the global wiki home (~/.diffwiki) to a remote GitHub repository')
+    .description('Link a remembered wiki to a remote GitHub repository')
     .argument('<repo>', 'GitHub repository URL or <owner>/<repo> shorthand')
+    .option('-w, --wiki <slug>', 'wiki slug (default: cwd wiki or defaultWiki)')
     .option('--user <username>', 'branch username for user/<username>')
     .option('-f, --force', 'replace an existing origin remote URL')
     .option('--json', 'output link summary as JSON')
@@ -202,7 +238,8 @@ export function createProgram(): Command {
 
   program
     .command('pull')
-    .description('Fetch origin/main and rebase local user/<username> onto it')
+    .description('Pull updates for all remembered remote wikis (or one wiki with -w)')
+    .option('-w, --wiki <slug>', 'target a single wiki instead of all remote wikis')
     .addOption(
       new Option('--prefer <side>', 'conflict preference during rebase')
         .choices(['remote', 'local', 'manual'])
@@ -217,7 +254,8 @@ export function createProgram(): Command {
 
   program
     .command('push')
-    .description('Commit non-draft updates, push origin/user/<username>, and create or join an open pull request')
+    .description('Push writable remote wikis with local changes (or one wiki with -w)')
+    .option('-w, --wiki <slug>', 'target a single wiki (rejects read-only wikis with WikiReadOnlyError)')
     .option('--include-drafts', 'stage and push status: draft articles too')
     .option('--merge', 'squash-merge the pull request into main when conflict-free')
     .addOption(
@@ -233,7 +271,8 @@ export function createProgram(): Command {
 
   program
     .command('sync')
-    .description('Pull origin/main onto user/<username>, then push non-draft updates and create or join an open PR')
+    .description('Pull all remote wikis and push writable wikis with changes (or one wiki with -w)')
+    .option('-w, --wiki <slug>', 'target a single wiki instead of all remote wikis')
     .addOption(
       new Option('--prefer <side>', 'conflict preference during rebase')
         .choices(['remote', 'local', 'manual'])
@@ -251,7 +290,8 @@ export function createProgram(): Command {
 
   program
     .command('status')
-    .description('Show global wiki sync status (remote, branch, ahead/behind, dirty/draft files, and open PR)')
+    .description('Show Git sync status for all remembered wikis (or one wiki with -w)')
+    .option('-w, --wiki <slug>', 'target a single wiki')
     .option('--fetch', 'fetch origin before computing ahead/behind counts')
     .option('--json', 'output sync status as JSON')
     .action(withErrors((opts: StatusCliOpts) => syncStatusAction(opts)));
@@ -261,8 +301,8 @@ export function createProgram(): Command {
 
   article
     .command('create')
-    .description('Add an article to a collection')
-    .argument('<target>', '"[collection:]title"')
+    .description('Add an article to a writable wiki')
+    .argument('<target>', '"[wiki[/folder]:]title"')
     .option('-b, --body <markdown>', 'article body (default: a "# <title>" heading)')
     .option('-t, --tag <tag>', 'tag (repeatable, comma-separated)', collect, [])
     .addOption(
@@ -280,7 +320,7 @@ export function createProgram(): Command {
   article
     .command('update')
     .description("Update an article's display title, body, tags, audience, and/or status")
-    .argument('<target>', '"collection:slug"')
+    .argument('<target>', '"wiki[/folder]:slug"')
     .option('--title <title>', 'set the display title without renaming the file')
     .option('-b, --body <markdown>', 'replace the article body')
     .option('-t, --tag <tag>', 'replace all tags (repeatable, comma-separated)', collect, [])
@@ -290,14 +330,14 @@ export function createProgram(): Command {
 
   article
     .command('remove')
-    .description('Delete an article')
-    .argument('<target>', '"[collection:]slug"')
+    .description('Delete an article from a writable wiki')
+    .argument('<target>', '"[wiki[/folder]:]slug"')
     .action(withErrors((target: string) => removeArticleAction(target)));
 
   article
     .command('edit')
     .description('Open an article in your editor — GUI not required')
-    .argument('<target>', '"collection:slug"')
+    .argument('<target>', '"wiki:slug"')
     .option('--editor <cmd>', 'editor command (overrides config `editor`, $VISUAL, $EDITOR)')
     .action(withErrors((target: string, opts: { editor?: string }) => editAction(target, opts.editor)));
 
@@ -312,7 +352,7 @@ export function createProgram(): Command {
     tags
       .command(name)
       .description(description)
-      .argument('<target>', '"collection:slug"')
+      .argument('<target>', '"wiki[/folder]:slug"')
       .argument('<tags>', 'comma-separated tags')
       .action(withErrors((target: string, tagList: string) => tagsAction(fn, target, tagList)));
   };
@@ -328,21 +368,28 @@ export function createProgram(): Command {
     .alias('q')
     .description('Search articles via the resolved search engine (native fallback if none)')
     .option('--engine <name>', 'search engine/plugin (default: config defaultSearch, else native)')
-    .option('-c, --collection <names>', 'limit to a collection (comma-separated for a set)')
+    .option('-w, --wiki <slugs>', 'limit to wiki slug(s) (comma-separated)')
+    .option('--prefix <folder>', 'limit to articles under a relative folder path prefix')
     .option('-t, --type <type>', 'search type (engine-defined, e.g. keyword|semantic|hybrid)')
-    // Pre-expanded query variants (repeatable). Lets an upstream LLM/agent do the
-    // query expansion and hand the engine typed sub-queries directly, e.g.
-    //   diffwiki search q "add a cli subcommand" \
-    //     --lex "commander subcommand" --vec "how to add a CLI verb" --hyde "..."
     .option('--lex <query>', 'BM25 keyword variant (repeatable)', collect, [])
     .option('--vec <query>', 'semantic variant — a natural-language question (repeatable)', collect, [])
     .option('--hyde <query>', 'hypothetical-answer passage variant (repeatable)', collect, [])
+    .option('--json', 'output search results as JSON')
     .argument('[term]', 'search term (used as ranking intent when variants are given)', '')
     .action(
       withErrors(
         (
           term: string,
-          opts: { engine?: string; collection?: string; type?: string; lex: string[]; vec: string[]; hyde: string[] },
+          opts: {
+            engine?: string;
+            wiki?: string;
+            prefix?: string;
+            type?: string;
+            lex: string[];
+            vec: string[];
+            hyde: string[];
+            json?: boolean;
+          },
         ) => queryAction(term, opts),
       ),
     );
@@ -353,7 +400,7 @@ export function createProgram(): Command {
     .option('--embed', 'also build vector embeddings (may download models on first run)')
     .action(withErrors((opts: { embed?: boolean }) => indexAction(opts)));
 
-  // ── plugin (unchanged) ──────────────────────────────────────────────────────
+  // ── plugin ────────────────────────────────────────────────────────────────
   const plugin = program.command('plugin').description('Manage search plugins');
 
   plugin
@@ -392,21 +439,31 @@ export function createProgram(): Command {
 
   site
     .command('export')
-    .description('Generate a static site (deployable to GitHub Pages)')
+    .description('Generate a static site (exports only the default wiki unless -w, --all, or --project is passed)')
     .requiredOption('-o, --out <dir>', 'output directory')
     .option('-b, --base <path>', 'base URL path (e.g. /my-repo/ for GitHub Pages)', '/')
-    .option('-f, --filter <globs>', 'only export collections matching these globs (comma-separated)')
-    .option('-e, --exclude <globs>', 'exclude collections matching these globs (comma-separated)')
+    .option('-w, --wiki <slugs>', 'export explicit wiki slug(s) (comma-separated)')
+    .option('--all', 'export all remembered wikis')
+    .option('-f, --filter <globs>', 'only export wikis matching these globs (comma-separated)')
+    .option('-e, --exclude <globs>', 'exclude wikis matching these globs (comma-separated)')
     .option('--project [dir]', 'build only the repo project from its diffwiki.yaml (default: cwd)')
     .action(
-      withErrors((opts: { out: string; base: string; filter?: string; exclude?: string; project?: string | boolean }) =>
-        exportAction(opts),
+      withErrors(
+        (opts: {
+          out: string;
+          base: string;
+          wiki?: string;
+          all?: boolean;
+          filter?: string;
+          exclude?: string;
+          project?: string | boolean;
+        }) => exportAction(opts),
       ),
     );
 
   site
     .command('preview')
-    .description('Preview the site from the repo diffwiki.yaml (ignores global collections)')
+    .description('Preview the site from the repo diffwiki.yaml (or docs/)')
     .option('-p, --port <port>', 'port to serve on', '4321')
     .action(withErrors((opts: { port: string }) => previewAction(opts)));
 
@@ -414,7 +471,7 @@ export function createProgram(): Command {
   const ui = program.command('ui').description('Run the local diffwiki app server');
 
   ui.command('up')
-    .description('Start the diffwiki UI (runs the matching published diffwiki-app)')
+    .description('Start the diffwiki UI')
     .option('-p, --port <port>', 'port to serve on', '4321')
     .action(withErrors((opts: { port: string }) => upAction(opts)));
 
@@ -435,39 +492,40 @@ export function createProgram(): Command {
   // ── context ───────────────────────────────────────────────────────────────
   const context = program
     .command('context')
-    .description('Manage recall/search context (diffwiki.yaml → context.collections)');
+    .description('Manage recall/search context (diffwiki.yaml -> context.wikis)');
   context
     .command('show')
-    .description('Print the current recall-context collections')
+    .description('Print the current recall-context wikis and optional paths')
     .action(withErrors(contextShowAction));
   context
     .command('set')
-    .description('Replace the recall-context collections')
-    .argument('<names>', 'comma-separated collection names')
-    .action(withErrors((names: string) => contextSetAction(names)));
+    .description('Replace the recall-context wikis')
+    .argument('<slugs>', 'comma-separated wiki slugs')
+    .option('--paths <prefixes>', 'optional comma-separated folder path prefixes')
+    .action(withErrors((slugs: string, opts: { paths?: string }) => contextSetAction(slugs, opts)));
   context
     .command('add')
-    .description('Add collections to the recall context')
-    .argument('<names>', 'comma-separated collection names')
-    .action(withErrors((names: string) => contextAddAction(names)));
+    .description('Add wikis to the recall context')
+    .argument('<slugs>', 'comma-separated wiki slugs')
+    .action(withErrors((slugs: string) => contextAddAction(slugs)));
   context
     .command('remove')
-    .description('Remove collections from the recall context')
-    .argument('<names>', 'comma-separated collection names')
-    .action(withErrors((names: string) => contextRemoveAction(names)));
+    .description('Remove wikis from the recall context')
+    .argument('<slugs>', 'comma-separated wiki slugs')
+    .action(withErrors((slugs: string) => contextRemoveAction(slugs)));
 
   // ── meta & templates ──────────────────────────────────────────────────────
-  const meta = program.command('meta').description('Capture raw sources beside collection and article paths');
+  const meta = program.command('meta').description('Capture raw sources beside wiki and article paths');
   meta
     .command('init')
     .description('Create missing source manifests for existing articles')
-    .argument('[collection]', 'limit to one registered collection')
+    .argument('[wiki]', 'limit to one remembered wiki')
     .option('--json', 'output paths and diagnostics as JSON')
     .action(withErrors(metaInitAction));
   meta
     .command('new')
-    .description('Create a source-record template for a collection or exact article filename')
-    .argument('<target>', 'collection or collection:relative-file.md')
+    .description('Create a source-record template for a wiki or exact article filename')
+    .argument('<target>', 'wiki or wiki:relative-file.md')
     .addOption(
       new Option('--template <kind>', 'source template')
         .choices(['history', 'external-source-extract', 'dream-learning'])
@@ -478,11 +536,11 @@ export function createProgram(): Command {
   meta
     .command('reindex')
     .description('Refresh generated source listings from current metadata files')
-    .argument('[collection]', 'limit to one metadata collection')
+    .argument('[wiki]', 'limit to one wiki')
     .option('--json', 'output paths and diagnostics as JSON')
     .action(
-      withErrors(async (name: string | undefined, opts: { json?: boolean }) =>
-        reportMeta(await reindexMeta(name), opts),
+      withErrors(async (slug: string | undefined, opts: { json?: boolean }) =>
+        reportMeta(await reindexMeta(slug), opts),
       ),
     );
 
@@ -500,7 +558,7 @@ export function createProgram(): Command {
     .action(withErrors((opts: { dryRun?: boolean; force?: boolean; json?: boolean }) => templatesRefreshAction(opts)));
   templates
     .command('list')
-    .description('List templates with their shape + purpose (read from each template’s frontmatter)')
+    .description('List templates with their shape + purpose (read from each template frontmatter)')
     .addOption(
       new Option('--category <category>', 'template category').choices(['article', 'meta', 'all']).default('article'),
     )
@@ -511,7 +569,7 @@ export function createProgram(): Command {
 
   config
     .command('set')
-    .description('Set a config value (e.g. defaultCollection, or defaultSearch <engine[:type]>)')
+    .description('Set a config value (e.g. defaultWiki, or defaultSearch <engine[:type]>)')
     .argument('<key>', 'config key')
     .argument('<value>', 'config value')
     .action(withErrors((key: string, value: string) => configSetAction(key, value)));
@@ -565,13 +623,9 @@ export function createProgram(): Command {
     .option('--target <dir>', 'optional target path override forwarded to migration scripts')
     .option('--dry-run', 'preview pending migration scripts without modifying disk')
     .option('--json', 'output migration report as JSON')
-    .action(
-      withErrors((opts: { target?: string; dryRun?: boolean; json?: boolean }) => migrateAction(opts), {
-        guardHome: false,
-      }),
-    );
+    .action(withErrors((opts: MigrateCliOpts) => migrateAction(opts), { guardHome: false }));
 
-  // ── doctor (unchanged, top-level) ───────────────────────────────────────────
+  // ── doctor ────────────────────────────────────────────────────────────────
   program
     .command('doctor')
     .description('Diagnose configuration, home version, UI server, shims, templates, skills, and plugins')
@@ -583,57 +637,100 @@ export function createProgram(): Command {
   program
     .command('lint')
     .description('Lint articles against the template shapes (frontmatter, budgets, references)')
-    .option('-c, --collections <scope>', 'current | all | comma-separated names', 'current')
-    .action(withErrors((opts: { collections: string }) => lintAction(opts)));
+    .option('-w, --wikis <scope>', 'current | all | comma-separated slugs', 'current')
+    .option('--prefix <folder>', 'optional folder path prefix within the selected wiki(s)')
+    .action(withErrors((opts: { wikis: string; prefix?: string }) => lintAction(opts)));
 
   return program;
 }
 
 // helpers ---------------------------------------------------------------------
 
+const MAX_EXCLUDED_DRAFTS_SHOWN = 5;
 const icon = (level: DiagnosticLevel): string => (level === 'ok' ? '✓' : level === 'warn' ? '!' : '✖');
 
-async function listCollectionsAction(): Promise<void> {
-  const collections = await listCollections();
-  if (collections.length === 0) {
-    console.log('No collections yet. Create one with: diffwiki collection create <name>');
+async function listWikisAction(opts: { json?: boolean }): Promise<void> {
+  const wikis = await listWikis();
+  if (opts.json) {
+    console.log(JSON.stringify(wikis, null, 2));
     return;
   }
-  for (const c of collections) {
-    const status = await collectionGitStatus(c);
+  if (wikis.length === 0) {
+    console.log('No wikis yet. Add one with: diffwiki add <url-or-path> or diffwiki init');
+    return;
+  }
+  for (const w of wikis) {
+    const status = await wikiGitStatus(w);
     const branch = status?.branch ? `\t(${status.branch})` : '';
-    console.log(`${c.name}\t[${c.type}]\t${c.path}${branch}`);
+    const access = w.writable ? 'writable' : 'read-only';
+    console.log(`${w.slug}\t[${w.source.kind}:${access}]\t${w.path}${branch}`);
   }
 }
 
-async function addExternalAction(opts: { docs: string }): Promise<void> {
-  const entry = await addExternalCollection({ cwd: process.cwd(), docsDir: opts.docs });
-  const status = await collectionGitStatus(entry);
-  const branch = status?.branch ? ` (${status.branch})` : '';
-  console.log(`Added "${entry.name}"${branch} → ${entry.path}`);
-  console.log('Registered globally — discoverable via: diffwiki collection list');
-}
-
-async function createCollectionAction(name: string, opts: { hidden?: boolean }): Promise<void> {
-  const entry = await createCollection(name, opts.hidden ? { audience: 'system' } : undefined);
-  console.log(`Created ${entry.audience === 'system' ? 'hidden ' : ''}collection "${entry.name}" at ${entry.path}`);
-}
-
-async function removeCollectionAction(name: string, opts: { force?: boolean; json?: boolean }): Promise<void> {
-  const entry = await removeCollection(name, { requireEmpty: !opts.force });
+async function addWikiAction(target: string, opts: AddWikiCliOpts): Promise<void> {
+  const entry = await addWiki({
+    target,
+    subPath: opts.path,
+    slug: opts.name,
+    audience: opts.hidden ? 'system' : undefined,
+  });
   if (opts.json) {
     console.log(JSON.stringify(entry, null, 2));
     return;
   }
-  if (entry.type === 'global') {
-    console.log(`Removed global collection "${entry.name}" (${entry.path})`);
+  const status = await wikiGitStatus(entry);
+  const branch = status?.branch ? ` (${status.branch})` : '';
+  const access = entry.writable ? 'writable' : 'read-only';
+  console.log(`Added wiki "${entry.slug}" [${entry.source.kind}, ${access}]${branch} -> ${entry.path}`);
+}
+
+async function initWikiAction(opts: InitWikiCliOpts): Promise<void> {
+  const entry = await initWiki({
+    cwd: process.cwd(),
+    wikiPath: opts.path,
+    slug: opts.name,
+    title: opts.title,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(entry, null, 2));
+    return;
+  }
+  console.log(`Initialized wiki "${entry.slug}" at ${entry.path}`);
+}
+
+async function removeWikiAction(slug: string, opts: RemoveWikiCliOpts): Promise<void> {
+  const entry = await removeWiki(slug, {
+    deleteClone: opts.deleteClone,
+    force: opts.force,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(entry, null, 2));
+    return;
+  }
+  if (opts.deleteClone && entry.managed && entry.slug !== 'personal') {
+    console.log(`Removed wiki "${entry.slug}" and deleted managed clone (meta/ kept).`);
   } else {
-    console.log(`Unregistered ${entry.type} collection "${entry.name}" (files kept at ${entry.path})`);
+    console.log(`Unregistered wiki "${entry.slug}" (files kept at ${entry.path})`);
+  }
+}
+
+async function refreshWikiAction(slug: string | undefined, opts: { json?: boolean }): Promise<void> {
+  const refreshed = await refreshWiki(slug);
+  if (opts.json) {
+    console.log(JSON.stringify(refreshed, null, 2));
+    return;
+  }
+  if (refreshed.length === 0) {
+    console.log('No wikis registered.');
+    return;
+  }
+  for (const w of refreshed) {
+    console.log(`Refreshed "${w.slug}" [${w.writable ? 'writable' : 'read-only'}] -> ${w.path}`);
   }
 }
 
 async function linkAction(repo: string, opts: LinkCliOpts): Promise<void> {
-  const result = await linkHome({
+  const result = await linkWiki(opts.wiki, {
     repo,
     user: opts.user,
     force: opts.force,
@@ -642,7 +739,7 @@ async function linkAction(repo: string, opts: LinkCliOpts): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(`Linked ${result.home} → ${result.remoteUrl} on branch ${result.branch}`);
+  console.log(`Linked wiki "${result.wiki}" -> ${result.remoteUrl} on branch ${result.branch}`);
   if (result.movedLocalWork) {
     console.log(`Preserved existing local work on ${result.branch}.`);
   }
@@ -652,141 +749,159 @@ async function pullAction(opts: PullCliOpts): Promise<void> {
   if (opts.continue && opts.abort) {
     throw new DiffwikiError('pass either --continue or --abort, not both');
   }
+  const pullOpts = {
+    prefer: opts.prefer,
+    autostash: opts.autostash,
+    continueRebase: opts.continue,
+    abortRebase: opts.abort,
+  };
   try {
-    const result = await pullHome({
-      prefer: opts.prefer,
-      autostash: opts.autostash,
-      continueRebase: opts.continue,
-      abortRebase: opts.abort,
-    });
-    if (opts.json) {
-      console.log(JSON.stringify(result, null, 2));
+    if (opts.wiki) {
+      const result = await pullWiki(opts.wiki, pullOpts);
+      printSinglePullResult(result, Boolean(opts.abort), Boolean(opts.json));
       return;
     }
-    if (opts.abort) {
-      console.log(`Aborted rebase on ${result.branch}.`);
-    } else if (result.rebased) {
-      console.log(`Pulled ${result.baseRef} and rebased ${result.branch}.`);
-    } else {
-      console.log(`${result.branch} is up to date with ${result.baseRef}.`);
-    }
+    const batch = await pullAllWikis(pullOpts);
+    printBatchSyncResult({ pulled: batch.pulled, skipped: batch.skipped, errors: batch.errors }, batch, opts.json);
   } catch (error) {
-    if (error instanceof SyncConflictError && opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            rebased: false,
-            conflicts: error.conflicts,
-            error: error.name,
-            recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
-          },
-          null,
-          2,
-        ),
-      );
-    }
+    emitSyncConflictIfJson(error, opts.json, { rebased: false });
     throw error;
   }
 }
 
 async function pushAction(opts: PushCliOpts): Promise<void> {
+  const pushOpts = {
+    includeDrafts: opts.includeDrafts,
+    merge: opts.merge,
+    prefer: opts.prefer,
+    message: opts.message,
+    title: opts.title,
+    body: opts.body,
+  };
   try {
-    const result = await pushHome({
-      includeDrafts: opts.includeDrafts,
-      merge: opts.merge,
-      prefer: opts.prefer,
-      message: opts.message,
-      title: opts.title,
-      body: opts.body,
-    });
-    if (opts.json) {
-      console.log(JSON.stringify(result, null, 2));
+    if (opts.wiki) {
+      const result = await pushWiki(opts.wiki, pushOpts);
+      printSinglePushResult(result, Boolean(opts.json));
       return;
     }
-    if (result.prUrl) {
-      const action = result.prCreated ? 'Created PR' : 'Joined open PR';
-      console.log(`${action} #${result.prNumber}: ${result.prUrl}`);
-      if (result.merged) {
-        console.log(`Merged PR #${result.prNumber} into main and synced ${result.branch}.`);
-      }
-    } else {
-      console.log(`Nothing new to push on ${result.branch} (in sync with origin/main).`);
-    }
-    if (result.excludedDrafts.length > 0) {
-      printExcludedDrafts(result.excludedDrafts);
-    }
+    const batch = await pushAllWikis(pushOpts);
+    printBatchSyncResult({ pushed: batch.pushed, skipped: batch.skipped, errors: batch.errors }, batch, opts.json);
   } catch (error) {
-    if (error instanceof SyncConflictError && opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            pushed: false,
-            merged: false,
-            conflicts: error.conflicts,
-            error: error.name,
-            recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
-          },
-          null,
-          2,
-        ),
-      );
-    }
+    emitSyncConflictIfJson(error, opts.json, { pushed: false, merged: false });
     throw error;
   }
 }
 
 async function syncAction(opts: SyncCliOpts): Promise<void> {
+  const syncOpts = {
+    prefer: opts.prefer,
+    autostash: opts.autostash,
+    includeDrafts: opts.includeDrafts,
+    merge: opts.merge,
+    message: opts.message,
+    title: opts.title,
+    body: opts.body,
+  };
   try {
-    const result = await syncHome({
-      prefer: opts.prefer,
-      autostash: opts.autostash,
-      includeDrafts: opts.includeDrafts,
-      merge: opts.merge,
-      message: opts.message,
-      title: opts.title,
-      body: opts.body,
-    });
-    if (opts.json) {
-      console.log(JSON.stringify(result, null, 2));
+    if (opts.wiki) {
+      const result = await syncWiki(opts.wiki, syncOpts);
+      printSingleSyncResult(result, Boolean(opts.json));
       return;
     }
-    if (result.pull.rebased) {
-      console.log(`Pulled ${result.pull.baseRef} and rebased ${result.pull.branch}.`);
-    }
-    if (result.push.prUrl) {
-      const action = result.push.prCreated ? 'Created PR' : 'Joined open PR';
-      console.log(`${action} #${result.push.prNumber}: ${result.push.prUrl}`);
-      if (result.push.merged) {
-        console.log(`Merged PR #${result.push.prNumber} into main and synced ${result.push.branch}.`);
-      }
-    } else {
-      console.log(`${result.push.branch} is in sync with origin/main.`);
-    }
-    if (result.push.excludedDrafts.length > 0) {
-      printExcludedDrafts(result.push.excludedDrafts);
-    }
+    const batch = await syncAllWikis(syncOpts);
+    printBatchSyncResult(batch, batch, opts.json);
   } catch (error) {
-    if (error instanceof SyncConflictError && opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            rebased: false,
-            pushed: false,
-            merged: false,
-            conflicts: error.conflicts,
-            error: error.name,
-            recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
-          },
-          null,
-          2,
-        ),
-      );
-    }
+    emitSyncConflictIfJson(error, opts.json, { rebased: false, pushed: false, merged: false });
     throw error;
   }
 }
 
-const MAX_EXCLUDED_DRAFTS_SHOWN = 5;
+function printSinglePullResult(result: Awaited<ReturnType<typeof pullWiki>>, aborted: boolean, asJson: boolean): void {
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (aborted) {
+    console.log(`Aborted rebase on ${result.wiki} (${result.branch}).`);
+  } else if (result.readOnly) {
+    console.log(`Pulled read-only wiki "${result.wiki}" (${result.updated ? 'updated' : 'up to date'}).`);
+  } else if (result.rebased) {
+    console.log(`Pulled ${result.baseRef} and rebased "${result.wiki}" (${result.branch}).`);
+  } else {
+    console.log(`"${result.wiki}" (${result.branch}) is up to date with ${result.baseRef}.`);
+  }
+}
+
+function printSinglePushResult(result: Awaited<ReturnType<typeof pushWiki>>, asJson: boolean): void {
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.prUrl) {
+    const action = result.prCreated ? 'Created PR' : 'Joined open PR';
+    console.log(`${action} #${result.prNumber} for "${result.wiki}": ${result.prUrl}`);
+    if (result.merged) console.log(`Merged PR #${result.prNumber} into main and synced ${result.branch}.`);
+  } else {
+    console.log(`Nothing new to push for "${result.wiki}" on ${result.branch}.`);
+  }
+  if (result.excludedDrafts.length > 0) printExcludedDrafts(result.excludedDrafts);
+}
+
+function printSingleSyncResult(result: Awaited<ReturnType<typeof syncWiki>>, asJson: boolean): void {
+  if (asJson) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.pull.rebased || result.pull.updated) {
+    console.log(`Pulled "${result.wiki}" (${result.pull.branch}).`);
+  }
+  if (result.skippedPushReason) {
+    console.log(`Skipped push for "${result.wiki}" (${result.skippedPushReason}).`);
+    return;
+  }
+  if (result.push) printSinglePushResult(result.push, false);
+}
+
+function printBatchSyncResult(
+  summary: {
+    pulled?: Array<{ wiki: string; branch: string; readOnly: boolean }>;
+    pushed?: Array<{ wiki: string; branch: string; prUrl?: string }>;
+    skipped: Array<{ wiki: string; reason: string }>;
+    errors: Array<{ wiki: string; error: string }>;
+  },
+  rawPayload: unknown,
+  asJson?: boolean,
+): void {
+  if (asJson) {
+    console.log(JSON.stringify(rawPayload, null, 2));
+  } else {
+    for (const r of summary.pulled ?? []) {
+      console.log(`✓ pulled "${r.wiki}" (${r.branch}${r.readOnly ? ', read-only' : ''})`);
+    }
+    for (const r of summary.pushed ?? []) {
+      console.log(`✓ pushed "${r.wiki}" (${r.branch}${r.prUrl ? ` -> ${r.prUrl}` : ''})`);
+    }
+    for (const s of summary.skipped) console.log(`- skipped "${s.wiki}" (${s.reason})`);
+    for (const e of summary.errors) console.error(`✖ "${e.wiki}": ${e.error}`);
+  }
+  if (summary.errors.length > 0) process.exitCode = 1;
+}
+
+function emitSyncConflictIfJson(error: unknown, asJson: boolean | undefined, flags: Record<string, boolean>): void {
+  if (!(error instanceof SyncConflictError) || !asJson) return;
+  console.log(
+    JSON.stringify(
+      {
+        ...flags,
+        conflicts: error.conflicts,
+        error: error.name,
+        recovery: ['diffwiki pull --continue', 'diffwiki pull --abort'],
+      },
+      null,
+      2,
+    ),
+  );
+}
 
 function printExcludedDrafts(drafts: string[]): void {
   const hint = drafts.length > MAX_EXCLUDED_DRAFTS_SHOWN ? ' (--json for full list, --include-drafts to push)' : '';
@@ -799,33 +914,51 @@ function printExcludedDrafts(drafts: string[]): void {
   }
 }
 
-async function syncStatusAction(opts: StatusCliOpts): Promise<void> {
-  const result = await syncStatus({ fetch: opts.fetch });
-  if (opts.json) {
-    console.log(JSON.stringify(result, null, 2));
-    return;
-  }
+function printSingleStatus(result: SyncStatusResult): void {
+  const perm = result.writable ? 'writable' : 'read-only';
   if (!result.linked) {
-    console.log(`Not linked (${result.home}). Run: diffwiki link <owner/repo>`);
-    if (result.draftFiles.length > 0) {
-      console.log(`Drafts: ${result.draftFiles.length}`);
-    }
+    console.log(`${result.wiki} [${perm}]: local-only (${result.repoRoot})`);
+    if (result.draftFiles.length > 0) console.log(`  Drafts: ${result.draftFiles.length}`);
     return;
   }
-  console.log(`Remote: ${result.remoteUrl}`);
-  console.log(`Branch: ${result.branch} (ahead ${result.ahead}, behind ${result.behind} vs origin/main)`);
-  console.log(`Dirty:  ${result.dirtyFiles.length} file(s)`);
-  console.log(`Drafts: ${result.draftFiles.length} file(s)`);
+  console.log(`${result.wiki} [${perm}]: ${result.remoteUrl}`);
+  console.log(
+    `  Branch: ${result.branch} (ahead ${result.ahead}, behind ${result.behind} vs origin/${result.baseBranch ?? 'main'})`,
+  );
+  console.log(`  Dirty:  ${result.dirtyFiles.length} file(s)  Drafts: ${result.draftFiles.length} file(s)`);
   if (result.openPr) {
     const state = result.openPr.conflictFree ? 'mergeable' : 'conflicting';
-    console.log(`Open PR: #${result.openPr.number} (${state}) ${result.openPr.url}`);
-  } else {
-    console.log('Open PR: none');
+    console.log(`  Open PR: #${result.openPr.number} (${state}) ${result.openPr.url}`);
   }
   if (result.rebaseInProgress) {
     console.log(
-      `Rebase in progress (${result.conflicts.length} conflict(s)) — run \`diffwiki pull --continue\` or \`diffwiki pull --abort\`.`,
+      `  Rebase in progress (${result.conflicts.length} conflict(s)) — run \`diffwiki pull -w ${result.wiki} --continue\` or \`--abort\`.`,
     );
+  }
+}
+
+async function syncStatusAction(opts: StatusCliOpts): Promise<void> {
+  if (opts.wiki) {
+    const result = await wikiSyncStatus(opts.wiki, { fetch: opts.fetch });
+    if (opts.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    printSingleStatus(result);
+    return;
+  }
+
+  const results = await allWikisSyncStatus({ fetch: opts.fetch });
+  if (opts.json) {
+    console.log(JSON.stringify(results, null, 2));
+    return;
+  }
+  if (results.length === 0) {
+    console.log('No wikis registered.');
+    return;
+  }
+  for (const r of results) {
+    printSingleStatus(r);
   }
 }
 
@@ -869,13 +1002,10 @@ async function tagsAction(
   tags: string,
 ): Promise<void> {
   const article = await fn(target, splitTags([tags]));
-  console.log(`${article.path} → tags: ${article.tags.join(', ') || '(none)'}`);
+  console.log(`${article.path} -> tags: ${article.tags.join(', ') || '(none)'}`);
 }
 
 async function indexAction(opts: { embed?: boolean }): Promise<void> {
-  // Index the engine the user actually searches with (config.defaultSearch),
-  // not just the first enabled plugin — otherwise a no-index engine registered
-  // ahead of the real one (e.g. ripgrep before qmd) would swallow the reindex.
   const { engine } = await resolveDefaultSearchMode();
   const provider = await loadSearchProvider(engine);
   if (!provider) {
@@ -887,16 +1017,25 @@ async function indexAction(opts: { embed?: boolean }): Promise<void> {
     );
     return;
   }
-  const indexed = await provider.reindex(await listCollections(), { embed: !!opts.embed });
-  console.log(`Indexed ${indexed} document(s).`);
+  const indexed = await provider.reindex(await listWikis(), { embed: !!opts.embed });
+  console.log(`Indexed ${indexed} wiki(s).`);
 }
 
 async function queryAction(
   term: string,
-  opts: { engine?: string; collection?: string; type?: string; lex?: string[]; vec?: string[]; hyde?: string[] },
+  opts: {
+    engine?: string;
+    wiki?: string;
+    prefix?: string;
+    type?: string;
+    lex?: string[];
+    vec?: string[];
+    hyde?: string[];
+    json?: boolean;
+  },
 ): Promise<void> {
-  const names = opts.collection
-    ? opts.collection
+  const slugs = opts.wiki
+    ? opts.wiki
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
@@ -908,16 +1047,21 @@ async function queryAction(
   ];
   const queryOpts: QueryOptions = {
     engine: opts.engine,
-    collection: names && names.length === 1 ? names[0] : names,
+    wiki: slugs && slugs.length === 1 ? slugs[0] : slugs,
+    prefix: opts.prefix,
     type: opts.type,
     ...(expansions.length > 0 ? { expansions } : {}),
   };
   const outcome = await search(term, queryOpts);
+  if (opts.json) {
+    console.log(JSON.stringify(outcome, null, 2));
+    return;
+  }
   const hits = outcome.hits;
   console.log(`${hits.length} result(s)`);
   for (const hit of hits) {
     const score = typeof hit.score === 'number' ? hit.score.toFixed(3) : '-';
-    const line = `${score}\t${hit.collection}\t${hit.title}\t${hit.path}`;
+    const line = `${score}\t${hit.wiki}\t${hit.title}\t${hit.path}`;
     console.log(hit.snippet ? `${line}\t${hit.snippet}` : line);
   }
   if (outcome.error) {
@@ -940,7 +1084,7 @@ async function pluginInstallAction(
   } else if (setup && !setup.ready) {
     const reason = setup.steps.find((s) => !s.ok)?.message ?? 'setup did not complete';
     console.log(`⚠ Not ready: ${reason}`);
-    console.log('  → run: diffwiki doctor');
+    console.log('  -> run: diffwiki doctor');
   }
   if (defaulted) {
     console.log(
@@ -951,7 +1095,7 @@ async function pluginInstallAction(
 
 async function pluginRegisterAction(name: string, opts: { command: string[] }): Promise<void> {
   const record = await registerPlugin(name, opts.command);
-  console.log(`Registered "${record.name}" → ${record.command.join(' ')}`);
+  console.log(`Registered "${record.name}" -> ${record.command.join(' ')}`);
 }
 
 async function pluginListAction(): Promise<void> {
@@ -984,19 +1128,11 @@ async function pluginRemoveAction(name: string): Promise<void> {
   console.log(`Removed "${name}"`);
 }
 
-async function initAction(opts: { collection?: string; path?: string }): Promise<void> {
-  const entry = await initRepoWiki({
-    cwd: process.cwd(),
-    collection: opts.collection,
-    wikiPath: opts.path,
-  });
-  console.log(`Initialized repo wiki "${entry.name}" at ${entry.path}`);
-  console.log('Registered globally — discoverable via: diffwiki collection list');
-}
-
 async function exportAction(opts: {
   out: string;
   base: string;
+  wiki?: string;
+  all?: boolean;
   filter?: string;
   exclude?: string;
   project?: string | boolean;
@@ -1004,6 +1140,8 @@ async function exportAction(opts: {
   await runExport({
     out: opts.out,
     base: opts.base,
+    wiki: opts.wiki,
+    all: opts.all,
     filter: opts.filter,
     exclude: opts.exclude,
     project: opts.project,
@@ -1166,7 +1304,7 @@ async function updateAction(opts: {
   }
 }
 
-async function migrateAction(opts: { target?: string; dryRun?: boolean; json?: boolean }): Promise<void> {
+async function migrateAction(opts: MigrateCliOpts): Promise<void> {
   const result = await runMigrations({
     dryRun: opts.dryRun,
     targetVersion: resolveTargetVersion(version),
@@ -1263,7 +1401,6 @@ async function templatesListAction(opts: { json?: boolean; category?: TemplateCa
     console.log(JSON.stringify(infos, null, 2));
     return;
   }
-  // Human table: shape, purpose, budget — read from each template's frontmatter.
   for (const t of infos) {
     const budget = t.budget ? `  [${t.budget[0]}–${t.budget[1]} tok]` : '';
     console.log(`${t.shape}\t${t.purpose}${budget}`);
@@ -1281,18 +1418,18 @@ function reportMeta(result: MetaResult, opts: { json?: boolean }): void {
   if (result.errors.length) process.exitCode = 1;
 }
 
-async function metaInitAction(name: string | undefined, opts: { json?: boolean }): Promise<void> {
-  const entries = name ? [await findCollection(name)] : await listCollections();
-  if (entries.some((entry) => !entry)) throw new CollectionNotFoundError(name!);
+async function metaInitAction(slug: string | undefined, opts: { json?: boolean }): Promise<void> {
+  const entries = slug ? [await findWiki(slug)] : await listWikis();
+  if (entries.some((entry) => !entry)) throw new WikiNotFoundError(slug!);
   reportMeta(await initMeta(entries.filter((entry) => entry !== undefined)), opts);
 }
 
 async function metaNewAction(target: string, opts: { template: MetaKind; json?: boolean }): Promise<void> {
   const colon = target.indexOf(':');
-  const name = colon < 0 ? target : target.slice(0, colon);
+  const slug = colon < 0 ? target : target.slice(0, colon);
   const articlePath = colon < 0 ? undefined : target.slice(colon + 1);
-  const entry = await findCollection(name);
-  if (!entry) throw new CollectionNotFoundError(name);
+  const entry = await findWiki(slug);
+  if (!entry) throw new WikiNotFoundError(slug);
   const template = (await listTemplates(bundledTemplatesDir(), 'meta')).find((item) => item.shape === opts.template);
   if (!template) throw new DiffwikiError(`Metadata template ${opts.template} not found. Run: diffwiki templates init`);
   try {
@@ -1311,52 +1448,58 @@ const parseNames = (csv: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-/** Warn (soft) about context names that aren't registered collections. */
-async function warnUnknownCollections(names: string[]): Promise<void> {
-  const known = new Set((await listCollections()).map((c) => c.name));
-  const unknown = names.filter((n) => !known.has(n));
+async function warnUnknownWikis(slugs: string[]): Promise<void> {
+  const known = new Set((await listWikis()).map((w) => w.slug));
+  const unknown = slugs.filter((s) => !known.has(s));
   if (unknown.length > 0) {
-    console.error(`! not in your collections: ${unknown.join(', ')} (see: diffwiki collection list)`);
+    console.error(`! not in your wikis: ${unknown.join(', ')} (see: diffwiki list)`);
   }
 }
 
-function reportContext(collections: string[], file: string): void {
-  console.log(`context.collections = [${collections.join(', ')}] → ${file}`);
+function reportContext(wikis: string[], file: string, paths?: string[]): void {
+  const pathPart = paths && paths.length > 0 ? ` (paths: [${paths.join(', ')}])` : '';
+  console.log(`context.wikis = [${wikis.join(', ')}]${pathPart} -> ${file}`);
 }
 
 async function contextShowAction(): Promise<void> {
-  const cols = await readContextCollections(process.cwd());
-  if (cols.length === 0) {
+  const ctx = await readContext(process.cwd());
+  if (!ctx || ctx.wikis.length === 0) {
     console.log('No recall context set. Set one: diffwiki context set <a,b,c>');
     return;
   }
-  for (const c of cols) console.log(c);
+  for (const w of ctx.wikis) console.log(w);
+  if (ctx.paths && ctx.paths.length > 0) {
+    console.log(`paths: ${ctx.paths.join(', ')}`);
+  }
 }
 
-async function contextSetAction(names: string): Promise<void> {
-  const cols = parseNames(names);
-  const file = await setContextCollections(process.cwd(), cols);
-  await warnUnknownCollections(cols);
-  reportContext(cols, file);
+async function contextSetAction(slugs: string, opts: { paths?: string }): Promise<void> {
+  const list = parseNames(slugs);
+  const paths = opts.paths !== undefined ? parseNames(opts.paths) : undefined;
+  const file = await setContextWikis(process.cwd(), list, paths);
+  await warnUnknownWikis(list);
+  reportContext(list, file, paths);
 }
 
-async function contextAddAction(names: string): Promise<void> {
-  const merged = await readContextCollections(process.cwd());
-  for (const n of parseNames(names)) if (!merged.includes(n)) merged.push(n);
-  const file = await setContextCollections(process.cwd(), merged);
-  await warnUnknownCollections(merged);
-  reportContext(merged, file);
+async function contextAddAction(slugs: string): Promise<void> {
+  const cur = await readContext(process.cwd());
+  const merged = [...(cur?.wikis ?? [])];
+  for (const s of parseNames(slugs)) if (!merged.includes(s)) merged.push(s);
+  const file = await setContextWikis(process.cwd(), merged, cur?.paths);
+  await warnUnknownWikis(merged);
+  reportContext(merged, file, cur?.paths);
 }
 
-async function contextRemoveAction(names: string): Promise<void> {
-  const drop = new Set(parseNames(names));
-  const kept = (await readContextCollections(process.cwd())).filter((c) => !drop.has(c));
-  const file = await setContextCollections(process.cwd(), kept);
-  reportContext(kept, file);
+async function contextRemoveAction(slugs: string): Promise<void> {
+  const cur = await readContext(process.cwd());
+  const drop = new Set(parseNames(slugs));
+  const kept = (cur?.wikis ?? []).filter((w) => !drop.has(w));
+  const file = await setContextWikis(process.cwd(), kept, cur?.paths);
+  reportContext(kept, file, cur?.paths);
 }
 
-async function lintAction(opts: { collections: string }): Promise<void> {
-  const result = await lintCollections(opts.collections);
+async function lintAction(opts: { wikis: string; prefix?: string }): Promise<void> {
+  const result = await lintWikis(opts.wikis, opts.prefix);
   for (const file of result.files) {
     if (file.findings.length === 0) {
       console.log(`✓ ${file.path}`);
@@ -1370,7 +1513,6 @@ async function lintAction(opts: { collections: string }): Promise<void> {
   if (result.errorCount > 0) process.exitCode = 1;
 }
 
-/** A human-readable description of why a spawned child exited. */
 function exitReason(child: ChildProcess): string {
   if (child.exitCode !== null) return `exit ${child.exitCode}`;
   if (child.signalCode !== null) return `signal ${child.signalCode}`;
@@ -1466,8 +1608,8 @@ async function openAction(opts: { port: string }): Promise<void> {
     state = started.state;
     await waitForServer(state.url);
   }
-  const coll = await resolveCwdCollection(process.cwd());
-  const target = coll ? `${state.url}/${encodeURIComponent(coll.name)}` : state.url;
+  const wiki = await resolveCwdWiki(process.cwd());
+  const target = wiki ? `${state.url}/${encodeURIComponent(wiki.slug)}` : state.url;
   openBrowser(target);
   console.log(`Opening ${target}`);
 }

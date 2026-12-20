@@ -5,28 +5,39 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createArticle,
-  createCollection,
   listAvailablePlugins,
   listSearchModes,
   loadSearchProvider,
   query,
-  registerCollection,
+  registerWiki,
   search,
   upsertPlugin,
+  type WikiEntry,
 } from '../src/index';
-import type { CollectionEntry } from '../src/types';
 
 let home: string;
 let scratch: string[];
 
 const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
-/**
- * Copy a plugin fixture (a real protocol plugin under `tests/fixtures/`) into a
- * fresh temp dir and return the path, spawned in tests as `node <file>`. Each
- * fixture speaks the one-shot JSON-over-stdio protocol: read one JSON request
- * from stdin, write one JSON response to stdout, then exit.
- */
+async function seedWiki(slug: string, dir?: string): Promise<WikiEntry> {
+  const wikiPath = dir ?? path.join(home, 'wikis', slug, 'repo');
+  await fs.mkdir(wikiPath, { recursive: true });
+  const entry: WikiEntry = {
+    id: `path:${wikiPath}#.`,
+    slug,
+    source: { kind: 'local' },
+    path: wikiPath,
+    repoRoot: wikiPath,
+    subPath: '.',
+    managed: dir === undefined,
+    writable: true,
+    createdAt: new Date().toISOString(),
+  };
+  await registerWiki(entry);
+  return entry;
+}
+
 async function stageFixturePlugin(fixture: string): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-plugin-'));
   scratch.push(dir);
@@ -35,17 +46,13 @@ async function stageFixturePlugin(fixture: string): Promise<string> {
   return file;
 }
 
-async function writeFakePlugin(): Promise<string> {
-  return stageFixturePlugin('stub-plugin.mjs');
-}
-
 async function registerStubPlugin(): Promise<void> {
-  const file = await writeFakePlugin();
+  const file = await stageFixturePlugin('stub-plugin.mjs');
   await upsertPlugin({
     name: 'stub-plugin',
     kind: 'search',
     command: [process.execPath, file],
-    capabilities: { searchTypes: ['stub'], collectionFilter: true, events: false },
+    capabilities: { searchTypes: ['stub'], wikiFilter: true, events: false },
     enabled: true,
     managed: false,
   });
@@ -57,7 +64,7 @@ async function registerThrowingPlugin(): Promise<void> {
     name: 'boom-plugin',
     kind: 'search',
     command: [process.execPath, file],
-    capabilities: { searchTypes: ['boom'], collectionFilter: true, events: false },
+    capabilities: { searchTypes: ['boom'], wikiFilter: true, events: false },
     enabled: true,
     managed: false,
   });
@@ -79,7 +86,7 @@ afterEach(async () => {
 
 describe('one-shot protocol client + loader', () => {
   it('describes and maps a hit to an absolute path', async () => {
-    const entry: CollectionEntry = await createCollection('notes');
+    const entry = await seedWiki('notes');
     await registerStubPlugin();
 
     const provider = await loadSearchProvider('stub-plugin');
@@ -88,7 +95,7 @@ describe('one-shot protocol client + loader', () => {
     expect(provider!.capabilities.searchTypes).toEqual(['stub']);
     const hits = await provider!.handleSearch('anything', [entry], {});
     expect(hits).toHaveLength(1);
-    expect(hits[0].collection).toBe('notes');
+    expect(hits[0].wiki).toBe('notes');
     expect(hits[0].title).toBe('Alpha');
     expect(hits[0].path).toBe(path.join(entry.path, 'a.md'));
   });
@@ -112,7 +119,7 @@ describe('one-shot protocol client + loader', () => {
 
 describe('search() surfaces engine outcome', () => {
   it('reports fellBackToNative + error when the engine throws', async () => {
-    await createCollection('notes');
+    await seedWiki('notes');
     await createArticle({ target: 'notes:Kubernetes Guide', tags: [], body: '# k8s' });
     await registerThrowingPlugin();
 
@@ -120,12 +127,11 @@ describe('search() surfaces engine outcome', () => {
     expect(outcome.engine).toBe('boom-plugin');
     expect(outcome.fellBackToNative).toBe(true);
     expect(outcome.error).toMatch(/engine exploded/);
-    // Native fallback still returned the matching article.
     expect(outcome.hits.map((h) => h.title)).toEqual(['Kubernetes Guide']);
   });
 
   it('reports fellBackToNative:false with no error on engine success', async () => {
-    const entry = await createCollection('notes');
+    const entry = await seedWiki('notes');
     await registerStubPlugin();
 
     const outcome = await search('anything', { engine: 'stub-plugin' });
@@ -153,23 +159,21 @@ describe('available plugins catalog', () => {
 
 describe('native search (no plugin)', () => {
   it('matches by tag when the title and body do not contain the term', async () => {
-    await createCollection('notes');
+    await seedWiki('notes');
     await createArticle({ target: 'notes:Grocery list', tags: ['kubernetes'], body: '# shopping' });
     const hits = await query('kubernetes');
     expect(hits.map((h) => h.title)).toEqual(['Grocery list']);
   });
 
-  it('matches by collection name when the title and body do not contain the term', async () => {
-    await createCollection('devops');
+  it('matches by wiki slug when the title and body do not contain the term', async () => {
+    await seedWiki('devops');
     await createArticle({ target: 'devops:Random note', tags: ['misc'], body: '# nothing here' });
     const hits = await query('devops');
     expect(hits.map((h) => h.title)).toEqual(['Random note']);
   });
 
   it('does not fail the whole search on one article with malformed frontmatter', async () => {
-    const entry = await createCollection('router');
-    // An unquoted colon in the title (`title: A: B`) is rejected by the strict
-    // YAML engine — this file must be skipped/degraded, not blow up the search.
+    const entry = await seedWiki('router');
     await fs.writeFile(
       path.join(entry.path, 'auth-guards.md'),
       '---\ntitle: TanStack Router: Protecting Routes with Auth Guards\n---\n\n# body\n',
@@ -177,18 +181,16 @@ describe('native search (no plugin)', () => {
     );
     await createArticle({ target: 'router:Clean note', tags: [], body: '# ok' });
 
-    // Whole-collection query must not throw, and must still return the good file.
-    const all = await query('', { collection: 'router' });
+    const all = await query('', { wiki: 'router' });
     expect(all.map((h) => h.title).sort()).toEqual([
       'Clean note',
       'TanStack Router: Protecting Routes with Auth Guards',
     ]);
-    // The malformed file is now parsed leniently (title extracted by regex).
-    const byName = await query('auth', { collection: 'router' });
+    const byName = await query('auth', { wiki: 'router' });
     expect(byName.some((h) => h.path === path.join(entry.path, 'auth-guards.md'))).toBe(true);
   });
 
-  it('searches a collection whose path lives OUTSIDE ~/.diffwiki (registry path)', async () => {
+  it('searches a wiki whose path lives OUTSIDE ~/.diffwiki', async () => {
     const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-repo-'));
     scratch.push(repo);
     const wikiDir = path.join(repo, 'docs', 'wiki');
@@ -198,12 +200,7 @@ describe('native search (no plugin)', () => {
       '---\ntitle: External Article\ntags: []\n---\n\n# body\n',
       'utf8',
     );
-    await registerCollection({
-      name: 'repo-wiki',
-      type: 'repo',
-      path: wikiDir,
-      createdAt: new Date().toISOString(),
-    });
+    await seedWiki('repo-wiki', wikiDir);
 
     const hits = await query('external');
     expect(hits).toHaveLength(1);
@@ -212,7 +209,7 @@ describe('native search (no plugin)', () => {
   });
 
   it('ranks a title match above a body-only match (BM25)', async () => {
-    await createCollection('ranking');
+    await seedWiki('ranking');
     await createArticle({
       target: 'ranking:Kubernetes Setup Guide',
       tags: [],
@@ -223,46 +220,43 @@ describe('native search (no plugin)', () => {
       tags: [],
       body: '# Shopping\n\nBuy some kubernetes stickers from the store.',
     });
-    const hits = await query('kubernetes', { collection: 'ranking' });
+    const hits = await query('kubernetes', { wiki: 'ranking' });
     expect(hits.length).toBe(2);
-    // The article with "kubernetes" in the title should rank first
     expect(hits[0].title).toBe('Kubernetes Setup Guide');
     expect(hits[1].title).toBe('Grocery List');
-    // Both should have populated scores
     expect(typeof hits[0].score).toBe('number');
     expect(typeof hits[1].score).toBe('number');
     expect(hits[0].score!).toBeGreaterThan(hits[1].score!);
   });
 
   it('ranks a tag match above a body-only match (BM25)', async () => {
-    await createCollection('tagrank');
+    await seedWiki('tagrank');
     await createArticle({ target: 'tagrank:Note A', tags: ['docker'], body: '# A\n\nSome random content.' });
     await createArticle({
       target: 'tagrank:Note B',
       tags: ['misc'],
       body: '# B\n\nThis article mentions docker in passing.',
     });
-    const hits = await query('docker', { collection: 'tagrank' });
+    const hits = await query('docker', { wiki: 'tagrank' });
     expect(hits.length).toBe(2);
     expect(hits[0].title).toBe('Note A');
     expect(hits[1].title).toBe('Note B');
   });
 
   it('empty query returns all articles without scores', async () => {
-    await createCollection('browseall');
+    await seedWiki('browseall');
     await createArticle({ target: 'browseall:First', tags: [], body: '# 1' });
     await createArticle({ target: 'browseall:Second', tags: [], body: '# 2' });
-    const hits = await query('', { collection: 'browseall' });
+    const hits = await query('', { wiki: 'browseall' });
     expect(hits.length).toBe(2);
-    // No scores on unranked results
     expect(hits[0].score).toBeUndefined();
     expect(hits[1].score).toBeUndefined();
   });
 
   it('returns no results when no document matches the query term (BM25)', async () => {
-    await createCollection('nomatch');
+    await seedWiki('nomatch');
     await createArticle({ target: 'nomatch:Hello World', tags: ['greeting'], body: '# Hi there' });
-    const hits = await query('zzzznonexistent', { collection: 'nomatch' });
+    const hits = await query('zzzznonexistent', { wiki: 'nomatch' });
     expect(hits).toHaveLength(0);
   });
 });

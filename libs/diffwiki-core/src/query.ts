@@ -3,9 +3,8 @@
  *
  * `query()` is the primary search entry point. It resolves the search engine
  * (explicit opt, config default, first enabled plugin, or native BM25), runs
- * the search, and falls back to native on plugin failure. The built-in native
- * search is a zero-dependency BM25-ranked full-text search across title, body,
- * tags, and collection name.
+ * the search, and falls back to native on plugin failure. Supports wiki slug
+ * filtering and optional path-prefix filtering inside wikis.
  *
  * @module
  */
@@ -13,85 +12,63 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Dirent } from 'node:fs';
-import { listCollections } from './collections';
-import { parseArticle } from './frontmatter';
+import { rankDocs, tokenize, type RankableFields } from './bm25';
 import { readConfig, showSystemEnabled } from './config';
-import { CollectionNotFoundError } from './errors';
+import { WikiNotFoundError } from './errors';
+import { parseArticle } from './frontmatter';
 import { getLogger } from './logger';
 import { loadSearchProvider } from './plugins/host';
 import { listEnabledPlugins } from './plugins/registry';
-import { NATIVE_ENGINE } from './types';
-import { tokenize, rankDocs, type RankableFields } from './bm25';
-import type { CollectionEntry, QueryHit, QueryOptions } from './types';
+import { NATIVE_ENGINE, type QueryHit, type QueryOptions, type WikiEntry } from './types';
+import { listWikis } from './wikis';
 
-/** Logger for search routing diagnostics. Silent until an app configures LogTape. */
-const log = getLogger('query');
+// types -----------------------------------------------------------------------
 
-async function collectMarkdownFiles(dir: string): Promise<string[]> {
-  let entries: Dirent[];
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await collectMarkdownFiles(full)));
-    } else if (entry.isFile() && /\.mdx?$/.test(entry.name)) {
-      files.push(full);
-    }
-  }
-  return files;
+export interface SearchOutcome {
+  /** The hits to display (from the engine, or from native on fallback). */
+  hits: QueryHit[];
+  /** The engine that was resolved and attempted (may differ from what produced `hits`). */
+  engine: string;
+  /** True when native BM25 produced `hits` because the engine failed/was unavailable. */
+  fellBackToNative: boolean;
+  /** The captured failure message from the engine, when it errored. */
+  error?: string;
 }
 
-// -- Native doc collection (BM25 scoring lives in ./bm25, shared with the browser
-// static search so the ranking never diverges) -------------------------------
-
 interface DocEntry {
-  collectionName: string;
+  wikiSlug: string;
   filePath: string;
   title: string;
   tags: string[];
   fields: RankableFields;
 }
 
-/**
- * Built-in JS-native search: BM25-ranked full-text search over an article's
- * title, body, tags, and collection name -- across every registered collection's
- * ABSOLUTE registry path (so in-repo wikis outside ~/.diffwiki are searched too).
- * No `find`/OS shelling -- cross-platform and dependency-free.
- *
- * When `term` is empty, returns all articles unranked (no score) to preserve
- * the "browse all" behavior.
- */
-/** Normalise a collection option (string | string[] | undefined) to a trimmed name list. */
-function normalizeCollections(collection?: string | string[]): string[] {
-  if (collection === undefined) return [];
-  const names = Array.isArray(collection) ? collection : [collection];
-  return names.map((n) => n.trim()).filter(Boolean);
-}
+// api -------------------------------------------------------------------------
+
+const log = getLogger('query');
 
 export async function nativeSearch(
   term: string,
-  collections: CollectionEntry[],
-  collection?: string | string[],
+  wikis: WikiEntry[],
+  wiki?: string | string[],
   hideSystem = false,
+  prefix?: string,
 ): Promise<QueryHit[]> {
-  let targets = collections;
-  const names = normalizeCollections(collection);
-  if (names.length > 0) {
-    for (const n of names) {
-      if (!collections.some((c) => c.name === n)) throw new CollectionNotFoundError(n);
+  let targets = wikis;
+  const slugs = normalizeWikis(wiki);
+  if (slugs.length > 0) {
+    for (const s of slugs) {
+      if (!wikis.some((w) => w.slug === s)) throw new WikiNotFoundError(s);
     }
-    const wanted = new Set(names);
-    targets = collections.filter((c) => wanted.has(c.name));
+    const wanted = new Set(slugs);
+    targets = wikis.filter((w) => wanted.has(w.slug));
   }
 
+  const normPrefix = normalizePrefix(prefix);
   const docs: DocEntry[] = [];
   for (const entry of targets) {
     for (const full of await collectMarkdownFiles(entry.path)) {
+      if (normPrefix && !matchesPrefix(entry.path, full, normPrefix)) continue;
       const fallbackTitle = path.basename(full).replace(/\.mdx?$/, '');
       let title = fallbackTitle;
       let tags: string[] = [];
@@ -106,14 +83,14 @@ export async function nativeSearch(
         /* keep the filename fallback */
       }
       docs.push({
-        collectionName: entry.name,
+        wikiSlug: entry.slug,
         filePath: full,
         title,
         tags,
         fields: {
           title: tokenize(title),
           tags: tokenize(tags.join(' ')),
-          collection: tokenize(entry.name),
+          wiki: tokenize(entry.slug),
           body: tokenize(body),
         },
       });
@@ -121,7 +98,7 @@ export async function nativeSearch(
   }
 
   return rankDocs(term, docs).map((d) => ({
-    collection: d.collectionName,
+    wiki: d.wikiSlug,
     path: d.filePath,
     title: d.title,
     tags: d.tags,
@@ -129,25 +106,6 @@ export async function nativeSearch(
   }));
 }
 
-/**
- * Resolve the engine name to use when the caller did not pass `opts.engine`:
- * `config.defaultSearch` (a "<plugin>[:<type>]" string; the `:type` suffix is
- * stripped) when it names an enabled search plugin, else the first enabled search
- * plugin, else the built-in native engine.
- */
-async function resolveDefaultEngine(): Promise<string> {
-  const config = await readConfig();
-  const enabled = await listEnabledPlugins('search');
-  const configured = config.defaultSearch?.split(':')[0];
-  if (configured && enabled.some((p) => p.name === configured)) return configured;
-  if (enabled.length > 0) return enabled[0].name;
-  return NATIVE_ENGINE;
-}
-
-/**
- * Resolve the engine + type that `query()` would use when the caller passes no
- * explicit engine/type. Reads cached capabilities from the registry -- no spawn.
- */
 export async function resolveDefaultSearchMode(): Promise<{ engine: string; type: string }> {
   const config = await readConfig();
   const enabled = await listEnabledPlugins('search');
@@ -160,7 +118,6 @@ export async function resolveDefaultSearchMode(): Promise<{ engine: string; type
 
   if (engine === NATIVE_ENGINE) return { engine, type: 'basic' };
 
-  // Read capabilities from the registry instead of spawning.
   const record = enabled.find((p) => p.name === engine);
   const searchTypes = record?.capabilities?.searchTypes ?? [];
   if (searchTypes.length === 0) return { engine: NATIVE_ENGINE, type: 'basic' };
@@ -171,44 +128,114 @@ export async function resolveDefaultSearchMode(): Promise<{ engine: string; type
   return { engine, type: searchTypes[0] };
 }
 
-/**
- * The result of a {@link search} call: the hits plus the metadata a host UI
- * needs to tell the user WHICH engine ran and whether it silently degraded.
- *
- * `fellBackToNative` is true whenever the resolved engine could not serve the
- * search (no provider, or `handleSearch` threw) and native BM25 produced these
- * hits instead. `error`, when set, is the captured message from the failing
- * engine — a failing engine is thus distinguishable from an engine that
- * legitimately found zero results.
- */
-export interface SearchOutcome {
-  /** The hits to display (from the engine, or from native on fallback). */
-  hits: QueryHit[];
-  /** The engine that was resolved and attempted (may differ from what produced `hits`). */
-  engine: string;
-  /** True when native BM25 produced `hits` because the engine failed/was unavailable. */
-  fellBackToNative: boolean;
-  /** The captured failure message from the engine, when it errored. */
-  error?: string;
+export async function search(term: string, opts?: QueryOptions): Promise<SearchOutcome> {
+  const wikis = await listWikis();
+  const wanted = normalizeWikis(opts?.wiki);
+  for (const s of wanted) {
+    if (!wikis.some((w) => w.slug === s)) throw new WikiNotFoundError(s);
+  }
+  const showSystem = opts?.showSystem ?? (await showSystemEnabled());
+  const hideSystem = !showSystem && wanted.length === 0;
+  const searchable = hideSystem ? wikis.filter((w) => w.audience !== 'system') : wikis;
+  const systemWikis = new Set(wikis.filter((w) => w.audience === 'system').map((w) => w.slug));
+  const wikiBySlug = new Map(wikis.map((w) => [w.slug, w]));
+  const normPrefix = normalizePrefix(opts?.prefix);
+
+  const filterHits = (hits: QueryHit[]): QueryHit[] =>
+    hits.filter((h) => {
+      if (wanted.length > 0 && !wanted.includes(h.wiki)) return false;
+      if (normPrefix) {
+        const entry = wikiBySlug.get(h.wiki);
+        if (!entry || !matchesPrefix(entry.path, h.path, normPrefix)) return false;
+      }
+      return true;
+    });
+
+  const engine = opts?.engine ?? (await resolveDefaultEngine());
+  log.debug(`resolved search engine "${engine}"`);
+  if (engine === NATIVE_ENGINE) {
+    const hits = await nativeSearch(term, searchable, opts?.wiki, hideSystem, opts?.prefix);
+    return { hits, engine, fellBackToNative: false };
+  }
+  const provider = await loadSearchProvider(engine);
+  if (!provider) {
+    const error = `no provider found for engine "${engine}"`;
+    log.warn(`engine "${engine}" unavailable, falling back to native: ${error}`);
+    const hits = await nativeSearch(term, searchable, opts?.wiki, hideSystem, opts?.prefix);
+    return { hits, engine, fellBackToNative: true, error };
+  }
+  try {
+    const providerOpts: QueryOptions = {
+      ...opts,
+      wiki: wanted.length === 1 ? wanted[0] : undefined,
+      prefix: normPrefix || undefined,
+    };
+    const raw = filterHits(await provider.handleSearch(term, searchable, providerOpts));
+    const hits = hideSystem ? await dropSystemHits(raw.filter((h) => !systemWikis.has(h.wiki))) : raw;
+    return { hits, engine, fellBackToNative: false };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn(`engine "${engine}" failed, falling back to native: ${message}`);
+    const hits = await nativeSearch(term, searchable, opts?.wiki, hideSystem, opts?.prefix);
+    return { hits, engine, fellBackToNative: true, error: message };
+  }
 }
 
-/**
- * Search articles via the resolved search engine, surfacing engine failures.
- *
- * Routing precedence: explicit `opts.engine` -> `config.defaultSearch` ->
- * first enabled plugin -> native BM25.
- *
- * On ANY engine failure (no provider, or `handleSearch` throws) the error
- * message is CAPTURED, native BM25 is run as a fallback, and the outcome
- * reports `{ fellBackToNative: true, error }`. On success it reports
- * `{ fellBackToNative: false }` with the engine's hits. This lets callers
- * distinguish "the engine broke" from "the engine found nothing".
- */
-/**
- * Drop hits whose article is system-audience. Plugins don't carry `audience` on
- * the wire, and `searchable` only excludes system *collections* — a system-audience
- * article inside a normal collection would otherwise leak through a plugin engine.
- */
+export async function query(term: string, opts?: QueryOptions): Promise<QueryHit[]> {
+  return (await search(term, opts)).hits;
+}
+
+// helpers ---------------------------------------------------------------------
+
+async function collectMarkdownFiles(dir: string): Promise<string[]> {
+  let entries: Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const files: string[] = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await collectMarkdownFiles(full)));
+    } else if (entry.isFile() && /\.mdx?$/.test(entry.name)) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+function normalizeWikis(wiki?: string | string[]): string[] {
+  if (wiki === undefined) return [];
+  const slugs = Array.isArray(wiki) ? wiki : [wiki];
+  return slugs.map((s) => s.trim()).filter(Boolean);
+}
+
+function normalizePrefix(prefix?: string): string {
+  if (!prefix) return '';
+  return prefix
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+function matchesPrefix(wikiRoot: string, filePath: string, normPrefix: string): boolean {
+  const rel = path.relative(path.resolve(wikiRoot), path.resolve(filePath)).split(path.sep).join('/');
+  if (rel.startsWith('..')) return false;
+  return rel === normPrefix || rel.startsWith(`${normPrefix}/`);
+}
+
+async function resolveDefaultEngine(): Promise<string> {
+  const config = await readConfig();
+  const enabled = await listEnabledPlugins('search');
+  const configured = config.defaultSearch?.split(':')[0];
+  if (configured && enabled.some((p) => p.name === configured)) return configured;
+  if (enabled.length > 0) return enabled[0].name;
+  return NATIVE_ENGINE;
+}
+
 async function dropSystemHits(hits: QueryHit[]): Promise<QueryHit[]> {
   const kept: QueryHit[] = [];
   for (const hit of hits) {
@@ -220,59 +247,4 @@ async function dropSystemHits(hits: QueryHit[]): Promise<QueryHit[]> {
     kept.push(hit);
   }
   return kept;
-}
-
-export async function search(term: string, opts?: QueryOptions): Promise<SearchOutcome> {
-  const collections = await listCollections();
-  const wanted = normalizeCollections(opts?.collection);
-  for (const n of wanted) {
-    if (!collections.some((c) => c.name === n)) throw new CollectionNotFoundError(n);
-  }
-  const showSystem = opts?.showSystem ?? (await showSystemEnabled());
-  // Explicitly naming collections is an override; otherwise hide system content.
-  const hideSystem = !showSystem && wanted.length === 0;
-  const searchable = hideSystem ? collections.filter((c) => c.audience !== 'system') : collections;
-  const systemCollections = new Set(collections.filter((c) => c.audience === 'system').map((c) => c.name));
-  const filterHits = (hits: QueryHit[]): QueryHit[] =>
-    wanted.length > 0 ? hits.filter((h) => wanted.includes(h.collection)) : hits;
-  const engine = opts?.engine ?? (await resolveDefaultEngine());
-  log.debug(`resolved search engine "${engine}"`);
-  if (engine === NATIVE_ENGINE) {
-    const hits = await nativeSearch(term, searchable, opts?.collection, hideSystem);
-    return { hits, engine, fellBackToNative: false };
-  }
-  const provider = await loadSearchProvider(engine);
-  if (!provider) {
-    const error = `no provider found for engine "${engine}"`;
-    log.warn(`engine "${engine}" unavailable, falling back to native: ${error}`);
-    const hits = await nativeSearch(term, searchable, opts?.collection, hideSystem);
-    return { hits, engine, fellBackToNative: true, error };
-  }
-  try {
-    const providerOpts: QueryOptions = { ...opts, collection: wanted.length === 1 ? wanted[0] : undefined };
-    const raw = filterHits(await provider.handleSearch(term, searchable, providerOpts));
-    // A plugin searches its whole index and may ignore `searchable`, so drop hits
-    // from system-audience collections by name first (authoritative, no file
-    // read). Then drop system-audience articles that live inside normal
-    // collections. Skipped entirely when the caller opted into system content.
-    const hits = hideSystem ? await dropSystemHits(raw.filter((h) => !systemCollections.has(h.collection))) : raw;
-    return { hits, engine, fellBackToNative: false };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.warn(`engine "${engine}" failed, falling back to native: ${message}`);
-    const hits = await nativeSearch(term, searchable, opts?.collection, hideSystem);
-    return { hits, engine, fellBackToNative: true, error: message };
-  }
-}
-
-/**
- * Search articles via the resolved search engine (native fallback on plugin
- * failure). A thin wrapper over {@link search} that returns just the hits;
- * engine errors are swallowed. Use {@link search} to surface those errors.
- *
- * Routing precedence: explicit `opts.engine` -> `config.defaultSearch` ->
- * first enabled plugin -> native BM25.
- */
-export async function query(term: string, opts?: QueryOptions): Promise<QueryHit[]> {
-  return (await search(term, opts)).hits;
 }

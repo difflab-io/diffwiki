@@ -72,7 +72,7 @@ describe('definePlugin', () => {
       name: 'test-plugin',
       kind: 'search',
       version: '1.0.0',
-      capabilities: { searchTypes: ['text'], collectionFilter: true, events: false },
+      capabilities: { searchTypes: ['text'], wikiFilter: true, events: false },
       handlers: {
         search: async () => ({ hits: [] }),
       },

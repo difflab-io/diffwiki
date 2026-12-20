@@ -1,11 +1,11 @@
 # Static Site Generation
 
 <!-- Component type: library -->
-<!-- Path: apps/wiki (export harness + data-source seam) + packages/diffwiki-core/src/site.ts -->
+<!-- Path: apps/wiki (export harness + data-source seam) + libs/diffwiki-core/src/site.ts -->
 
 ## Overview
 
-Static site generation exports every collection as a self-contained bundle — pre-rendered pages, hashed assets, JSON data, and a client-side search index — that runs on a dumb file host such as GitHub Pages with no process at runtime. It lives across the wiki app (the export harness and the build-time data seam) and the core package (the shared page/navigation builders). Without it the knowledge base can only be browsed through a running local server, so it could never be published for others to read.
+Static site generation exports one or more wikis (the default wiki by default) as a self-contained bundle — pre-rendered SvelteKit pages, hashed assets, JSON data, and a client-side BM25 search index — that runs on any static file host such as GitHub Pages with no process at runtime.
 
 ## Requirements
 
@@ -63,9 +63,9 @@ The static path is assembled from three seams:
 
 The harness is reached through `apps/wiki/bin/wiki-server.mjs` when its first argument is `export`, mirroring how the app is spawned to serve; the command-line interface's `diffwiki site export` spawns it the same way `diffwiki ui up` spawns the live server. Production builds (`mise run build`) also produce `apps/wiki/dist-static/`, shipped in the published package so `diffwiki site export` works from an installed copy without a development environment.
 
-### Selecting collections
+### Selecting wikis
 
-`diffwiki site export` exports every registered collection by default. `--filter <globs>` (allowlist) and `--exclude <globs>` (denylist) narrow that set — each is a comma-separated list of name globs (`*`, `?`), applied as filter-then-exclude. The selection is resolved by the pure `resolveCollectionSelection` (core), and it is **validated upfront**: a pattern that matches no collection, or a selection that ends up empty, aborts the command **before anything is generated** (the CLI checks before even spawning the app). The chosen set filters the nav tree (sidebar), `collections.json` (home pills), `search-index.json` (search), and the emitted routes/`_data/doc` — so excluded collections are absent everywhere, including search.
+`diffwiki site export` exports only the **default wiki** by default (`--project [dir]` → `-w/--wiki <slugs>` → `--all` → cwd wiki → `config.defaultWiki`), aborting cleanly with `NoDefaultWikiError` if none is resolved. `--filter <globs>` and `--exclude <globs>` narrow the selected set via `resolveWikiSelection` (`libs/diffwiki-core/src/select.ts`). The chosen set filters `_data/nav-tree.json`, `_data/wikis.json`, `_data/graph.json`, `search-index.json`, and emitted `_data/doc/<wiki>/*` pages. Live-only Git URL routes (`/open`, `/[host=githost]/[owner]/[repo]`, `/api/wikis/open`, and the homepage Git URL form) are disabled when `IS_STATIC` is enabled.
 
 ### Environment Variables / Configuration
 
@@ -96,5 +96,5 @@ The layout itself (three responsive layouts, gutters, TOC placement) is identica
 - `packages/diffwiki-core/src/site.ts` — shared navigation and page builders.
 - `mise-tasks/export` — one-step task: static Vite build then harness run.
 - [`docs/architecture/search.md`](search.md) — the static search index consumed by the exported site.
-- [`docs/architecture/collections.md`](collections.md) — the collection model the exporter enumerates.
-- [TanStack Start](https://tanstack.com/start) — the underlying SSR framework whose `fetch` handler the harness drives.
+- [`docs/architecture/wikis.md`](wikis.md) — the wiki model the exporter enumerates.
+- [SvelteKit](https://svelte.dev/docs/kit) — the SSR framework whose adapter-node handler the harness prerenders through.

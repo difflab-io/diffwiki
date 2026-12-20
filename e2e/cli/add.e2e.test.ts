@@ -1,7 +1,7 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { run } from './helpers';
@@ -21,7 +21,10 @@ beforeEach(async () => {
   await g(repo, ['init']);
   await g(repo, ['config', 'user.email', 't@t.dev']);
   await g(repo, ['config', 'user.name', 'T']);
-  await g(repo, ['commit', '--allow-empty', '-m', 'init']);
+  await fs.mkdir(path.join(repo, 'docs'), { recursive: true });
+  await fs.writeFile(path.join(repo, 'docs', 'intro.md'), '---\ntitle: Intro\n---\n# Intro\n', 'utf8');
+  await g(repo, ['add', '.']);
+  await g(repo, ['commit', '-m', 'init']);
   process.chdir(repo);
 });
 
@@ -32,20 +35,20 @@ afterEach(async () => {
   await fs.rm(repo, { recursive: true, force: true });
 });
 
-describe('diffwiki collection add (external collection)', () => {
-  it('adds the current repo and lists it as [external]', async () => {
-    const res = await run(['collection', 'add']);
-    expect(res.ok).toBe(true);
-    expect(res.out).toContain('Added');
-    const list = await run(['collection', 'list']);
-    expect(list.out).toContain('[external]');
+describe('diffwiki add (local repo with docs/)', () => {
+  it('adds the current repo and lists it as [local:writable]', async () => {
+    const res = await run(['add', '.']);
+    expect(res.ok, res.err).toBe(true);
+    expect(res.out).toContain('Added wiki');
+    const list = await run(['list']);
+    expect(list.out).toContain('[local:writable]');
   });
 
   it('refuses to add the same repo twice', async () => {
-    expect((await run(['collection', 'add'])).ok).toBe(true);
-    const again = await run(['collection', 'add']);
+    expect((await run(['add', '.'])).ok).toBe(true);
+    const again = await run(['add', '.']);
     expect(again.ok).toBe(false);
-    expect(again.err).toContain('already added');
+    expect(again.err).toContain('WikiAlreadyAddedError');
   });
 
   it('refuses a linked worktree', async () => {
@@ -53,7 +56,7 @@ describe('diffwiki collection add (external collection)', () => {
     await g(repo, ['worktree', 'add', wt]);
     process.chdir(wt);
     try {
-      const res = await run(['collection', 'add']);
+      const res = await run(['add', '.']);
       expect(res.ok).toBe(false);
       expect(res.err).toContain('worktree');
     } finally {

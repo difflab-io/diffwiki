@@ -6,35 +6,28 @@
 [![Docs](https://img.shields.io/badge/docs-difflab--io.github.io-blue)](https://difflab-io.github.io/diffwiki/)
 [![License: MIT](https://img.shields.io/npm/l/diffwiki)](https://github.com/difflab-io/diffwiki)
 
-diffwiki is a git-based personal knowledge base: manage topic-specific markdown wikis
-("collections") from your terminal — globally or attached to any repository — with real
-full-text search and a local web UI.
+diffwiki is a git-native knowledge base: each wiki maps directly to one Git repository (or a subdirectory inside one), with zero-config URL loading, push-permission-aware editability, full-text search, and a local SvelteKit web UI.
 
-> **Live showcase:** https://difflab-io.github.io/diffwiki/ — a diffwiki that documents itself, built from `wiki/` and deployed by diffwiki's own static exporter.
+> **Live showcase:** https://difflab-io.github.io/diffwiki/ — a diffwiki that documents itself, built from `wiki/` via `diffwiki.yaml` and deployed by diffwiki's own static exporter.
 
 ## Features
 
-- **Git-based collections** — markdown/mdx notes organized into named collections under
-  `~/.diffwiki`, tracked in a single registry so the CLI can find them all.
-- **In-repo wikis** — `diffwiki collection init` attaches a wiki to any repository so its notes travel
-  with the code, while still appearing alongside your global collections.
-- **External collections** — `diffwiki collection add` registers the current git repo (its `docs/` dir)
-  as a collection with no config file; unique by git repo id, worktree-aware.
-- **Plugin-based search** — a built-in zero-dependency BM25 engine, plus optional subprocess
-  search plugins: `diffwiki-ripgrep` (fast keyword) and `diffwiki-qmd` (semantic/hybrid). Pick
-  a default with `config set defaultSearch`; `search query` falls back to native automatically.
-- **Static export** — `diffwiki site export -o ./dist` builds a fully static site (HTML + assets +
-  client-side search) deployable to GitHub Pages or any file host.
-- **Local web UI** — a TanStack Start app (`apps/wiki`) for browsing collections, reading
-  rendered articles, and searching, launched with `diffwiki ui up`/`open`.
-- **Agent skills** — `/dw-remember`, `/dw-recall`, `/dw-lint`, `/dw-learn`, `/dw-dream` plus a `diffwiki lint` command and a hidden `transcripts` collection. Install via agentskills; see [docs/agent-skills.md](docs/agent-skills.md).
+- **One wiki = one Git source** — every remembered wiki in `~/.diffwiki/wikis.json` maps to one local or remote Git repository (or monorepo subdirectory). Topics live as plain nested folders inside a wiki.
+- **Visit any Git URL to load a wiki** — visit `/github.com/<owner>/<repo>` (or paste a Git URL on the home page) in the local web UI, or run `diffwiki add <url>`. Any repo with `diffwiki.yaml` or a `docs/` folder loads automatically.
+- **Permission-aware editability** — local-only repos are writable; remote GitHub repos probe `ForgeAdapter.canPush()` (`gh api`) so wikis you cannot push to open read-only instead of failing mid-edit.
+- **Safe copy-only migration** — `diffwiki migrate` copies legacy v1 `collections/` and `meta/` into a consolidated `~/.diffwiki/wikis/personal/repo` and per-wiki `wikis/<slug>/meta/` with SHA-256 verification while leaving legacy files intact.
+- **Per-wiki and batch Git sync** — `diffwiki pull`, `push`, `sync`, and `status` operate across all remembered remote wikis by default (or one wiki via `-w <slug>`), skipping read-only wikis cleanly on push.
+- **Plugin-based search** — built-in zero-dependency BM25 engine plus optional subprocess search plugins (`diffwiki-ripgrep` for fast keyword search, `diffwiki-qmd` for semantic/hybrid search) with wiki (`-w`) and folder (`--prefix`) filtering.
+- **Single-wiki static export** — `diffwiki site export -o ./dist` exports the default wiki by default (or `--project`, `-w <slugs>`, `--all`) as a fully static site deployable to GitHub Pages.
+- **Local web UI** — a SvelteKit 2 + Svelte 5 app (`apps/wiki`) for browsing remembered wikis, opening Git URLs, reading rendered articles, exploring the knowledge graph, and searching.
+- **Agent skills** — `/dw-remember`, `/dw-recall`, `/dw-lint`, `/dw-learn`, `/dw-dream`, `/dw-sync`, `/dw-forget`, `/dw-init`, `/dw-install`, `/dw-help`. See [docs/agent-skills.md](docs/agent-skills.md).
 
 ## Requirements
 
-- Node.js (LTS)
-- [mise](https://mise.jdx.dev/getting-started.html)
+- Bun 1.4+ and Node.js 24 (managed by [mise](https://mise.jdx.dev/getting-started.html))
+- Git (and `gh` CLI for GitHub push-permission probing and PR sync)
 
-Run `mise install` to install all tools, then `mise run install` for any additional dependencies.
+Run `mise install` to install all tools, then `mise run install` for workspace dependencies.
 
 ## Quick Start
 
@@ -42,49 +35,26 @@ Run `mise install` to install all tools, then `mise run install` for any additio
 git clone https://github.com/difflab-io/diffwiki.git
 cd diffwiki
 mise install
+mise run install
 ```
 
-Type `mise tasks` to see all available tasks:
+List workspace tasks with `mise tasks`, then build and test:
 
 ```bash
-❯ mise tasks
-build        Build the project
-clean        Clean build artifacts
-install      Install dependencies
-publish      Publish package to registry
-run          Run project locally
-test         Run tests
-...
-```
-
-Build, run, and test with `mise run`:
-
-```bash
-mise run run
+mise run build
 mise run test
+mise run e2e
 ```
-
-Task dependencies run automatically — `mise run test` runs `build` first!
-
-Commit using conventional commits (`feat:`, `fix:`, `docs:`). Merge/push to main and CI/CD will run automatically bumping your project version and publishing a package.
 
 ## Documentation
 
-- [User Guide](docs/user-guide.md) - Complete setup and usage guide
-- [Architecture](docs/architecture.md) - Design and implementation details
-- [Infrastructure](docs/infrastructure.md) - Infrastructure and CI/CD details
-- Published site source lives in `wiki/`; see [User Guide → Publishing](docs/user-guide.md#publishing) to build and deploy it.
+- [User Guide](docs/user-guide.md) — CLI commands, migration, Git URL loading, search, and static export
+- [Architecture](docs/architecture.md) — Premise/Bun monorepo, first-class wiki model, permissions, sync, and SvelteKit UI
+- [Agent Skills](docs/agent-skills.md) — `dw-*` skill workflow and authoring templates
+- [Infrastructure](docs/infrastructure.md) — CI/CD and publishing details
 
 ## References
 
 - [mise - dev tool manager](https://mise.jdx.dev/)
-- [semantic-release](https://semantic-release.gitbook.io/)
-- [bats-core bash testing](https://bats-core.readthedocs.io/)
-- [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html)
 - [Conventional Commits](https://www.conventionalcommits.org/)
 - [GitHub Actions](https://docs.github.com/en/actions)
-- [GCP Artifact Registry](https://cloud.google.com/artifact-registry/docs)
-
----
-
-**Template**: mise-lib-template v2.15.0

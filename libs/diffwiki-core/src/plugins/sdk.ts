@@ -294,7 +294,7 @@ export function definePlugin(def: PluginDefinition): DefinedPlugin {
     version,
     capabilities: {
       searchTypes: capabilities.searchTypes,
-      collectionFilter: capabilities.collectionFilter,
+      wikiFilter: capabilities.wikiFilter,
       events: capabilities.events,
     },
     dependencies: (dependencies ?? []).map((d) => ({ command: d.command, npm: d.npm, hint: d.hint })),

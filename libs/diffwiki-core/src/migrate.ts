@@ -38,7 +38,8 @@ import { compareSemver, maxSemver, parseSemver, type ParsedSemver } from '@diffw
 import { readConfig, writeConfig } from './config';
 import { HomeVersionTooNewError, LegacyMigrationRequiredError } from './errors';
 import { getLogger } from './logger';
-import { resolveHome } from './paths';
+import { firstClassWikisMigration } from './migrations/first-class-wikis';
+import { resolveHome, wikisRegistryPath } from './paths';
 import type { AppliedMigration } from './types';
 
 // types -----------------------------------------------------------------------
@@ -122,8 +123,8 @@ export function defineMigration(step: Migration): Migration {
   return tsDefineMigration(diffwikiMigrationContext, step);
 }
 
-/** Registered built-in client migration scripts (DIFF-406 appends its script here). */
-export const MIGRATIONS: Migration[] = [];
+/** Registered built-in client migration scripts. */
+export const MIGRATIONS: Migration[] = [defineMigration(firstClassWikisMigration)];
 
 /** Default package version of diffwiki-core, read from package.json. */
 export const CORE_VERSION: string = readPackageVersion();
@@ -336,6 +337,9 @@ function readPackageVersion(): string {
 }
 
 async function detectLegacySignals(home: string): Promise<string[]> {
+  if (await pathExists(wikisRegistryPath(home))) {
+    return [];
+  }
   const signals: string[] = [];
   if (await pathExists(path.join(home, 'registry.json'))) {
     signals.push('registry.json');

@@ -31,8 +31,8 @@ export interface RunRgOptions {
 // Plugin data types (from bin.ts)
 // ---------------------------------------------------------------------------
 
-export interface Collection {
-  name: string;
+export interface Wiki {
+  slug: string;
   path: string;
 }
 
@@ -44,15 +44,10 @@ export interface RgLine {
 }
 
 export interface Hit {
-  collection: string;
+  wiki: string;
   relPath: string;
   title: string;
   snippet?: string;
-  /**
-   * A rank-derived relevance score in (0, 1], assigned only when fzf ranked the
-   * results (best hit = 1, descending). Omitted on the plain-ripgrep fallback,
-   * where result order is file-discovery order, not relevance.
-   */
   score?: number;
 }
 

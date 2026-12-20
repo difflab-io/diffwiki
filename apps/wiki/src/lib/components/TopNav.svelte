@@ -3,9 +3,9 @@
   import { Button, useSidebar } from '@cloudvoyant/helical-svelte';
   import Breadcrumbs from './Breadcrumbs.svelte';
   import PageStatusIndicator from './PageStatusIndicator.svelte';
-  import type { CollectionTree } from '$lib/types';
+  import type { WikiTree } from '$lib/types';
 
-  let { tree }: { tree: CollectionTree[] } = $props();
+  let { tree }: { tree: WikiTree[] } = $props();
 
   const sidebar = useSidebar();
   const isOpen = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.state === 'expanded');

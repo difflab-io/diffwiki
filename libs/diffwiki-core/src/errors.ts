@@ -8,27 +8,51 @@ export class DiffwikiError extends Error {
   }
 }
 
-export class CollectionExistsError extends DiffwikiError {
-  constructor(name: string) {
-    super(`collection "${name}" already exists`);
+export class WikiExistsError extends DiffwikiError {
+  constructor(slug: string) {
+    super(`wiki "${slug}" already exists`);
   }
 }
 
-export class CollectionNotFoundError extends DiffwikiError {
-  constructor(name: string) {
-    super(`collection "${name}" not found`);
+export class WikiNotFoundError extends DiffwikiError {
+  constructor(slug: string) {
+    super(`wiki "${slug}" not found`);
   }
 }
 
-export class CollectionNotEmptyError extends DiffwikiError {
-  constructor(name: string, count: number) {
-    super(`collection "${name}" contains ${count} article(s) — pass --force to delete it`);
+export class WikiAlreadyAddedError extends DiffwikiError {
+  constructor(slug: string) {
+    super(`this git source is already registered as wiki "${slug}"`);
   }
 }
 
-export class NoDefaultCollectionError extends DiffwikiError {
+export class WikiSourceNotFoundError extends DiffwikiError {
+  constructor(source: string) {
+    super(`repository "${source}" has neither a diffwiki.yaml file nor a docs/ directory`);
+  }
+}
+
+export class WikiReadOnlyError extends DiffwikiError {
+  readonly slug: string;
+
+  constructor(slug: string, action = 'edit') {
+    super(`wiki "${slug}" is read-only (push permission on its remote repository is required to ${action})`);
+    this.slug = slug;
+  }
+}
+
+export class NoDefaultWikiError extends DiffwikiError {
   constructor() {
-    super('no default collection set (use: diffwiki config-set defaultCollection <name>)');
+    super('no default wiki set (pass -w <slug> or run: diffwiki config set defaultWiki <slug>)');
+  }
+}
+
+export class DirtyWikiCloneError extends DiffwikiError {
+  readonly slug: string;
+
+  constructor(slug: string, reason: string) {
+    super(`refusing to delete managed clone for wiki "${slug}" (${reason}) — pass --force with --delete-clone`);
+    this.slug = slug;
   }
 }
 
@@ -52,12 +76,6 @@ export class WorktreeNotAllowedError extends DiffwikiError {
   }
 }
 
-export class CollectionAlreadyAddedError extends DiffwikiError {
-  constructor(name: string) {
-    super(`this repository is already added as collection "${name}"`);
-  }
-}
-
 export class InvalidExportSelectionError extends DiffwikiError {
   constructor(problems: string[]) {
     super(`export aborted — ${problems.length} selection problem(s):\n${problems.map((p) => `  - ${p}`).join('\n')}`);
@@ -65,14 +83,18 @@ export class InvalidExportSelectionError extends DiffwikiError {
 }
 
 export class SyncNotLinkedError extends DiffwikiError {
-  constructor() {
-    super('global wiki home is not linked to a remote repository (run: diffwiki link <owner/repo>)');
+  constructor(slug?: string) {
+    super(
+      slug
+        ? `wiki "${slug}" has no remote repository configured (run: diffwiki link <owner/repo> -w ${slug})`
+        : 'wiki has no remote repository configured (run: diffwiki link <owner/repo>)',
+    );
   }
 }
 
 export class SyncRemoteExistsError extends DiffwikiError {
   constructor(existingUrl: string, requestedUrl: string) {
-    super(`global wiki home is already linked to "${existingUrl}" — pass --force to relink to "${requestedUrl}"`);
+    super(`wiki is already linked to "${existingUrl}" — pass --force to relink to "${requestedUrl}"`);
   }
 }
 

@@ -1,0 +1,501 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { stringify as stringifyYaml } from 'yaml';
+import { clearConfigValue, readConfig } from './config';
+import {
+  DirtyWikiCloneError,
+  InvalidTargetError,
+  NoDefaultWikiError,
+  WikiAlreadyAddedError,
+  WikiExistsError,
+  WikiNotFoundError,
+  WikiReadOnlyError,
+  WorktreeNotAllowedError,
+} from './errors';
+import {
+  defaultCommandRunner,
+  normalizeGitRemoteUrl,
+  parseGitUrl,
+  tryResolveForge,
+  type CommandRunner,
+  type ForgeAdapter,
+} from './forge';
+import {
+  cloneRepo,
+  defaultRemoteBranch,
+  ensureGitRepo,
+  isLinkedWorktree,
+  isRepoDirtyOrUnpushed,
+  pullFastForward,
+  remoteOriginUrl,
+  repoRemoteName,
+} from './git';
+import { getLogger } from './logger';
+import { wikiDir, wikiRepoDir } from './paths';
+import { PROJECT_CONFIG_FILE } from './project';
+import { readRegistry, registerWiki, unregisterWiki } from './registry';
+import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
+import { slugify } from './slugify';
+import type { Audience, PluginEvent, WikiEntry, WikiSource } from './types';
+
+// types -----------------------------------------------------------------------
+
+export interface AddWikiOptions {
+  /** Local filesystem path ('.' or directory) OR remote Git URL / owner/repo shorthand. */
+  target: string;
+  /** Optional subdirectory inside the Git repository. */
+  subPath?: string;
+  /** Explicit URL-safe wiki slug (cannot contain '.'). */
+  slug?: string;
+  /** Optional audience (for example 'system' for hidden internal wikis). */
+  audience?: Audience;
+  /** Allow file:// URLs (for offline test suites). */
+  allowFileProtocol?: boolean;
+  forge?: ForgeAdapter;
+  runner?: CommandRunner;
+}
+
+export interface InitWikiOptions {
+  cwd: string;
+  wikiPath?: string;
+  slug?: string;
+  title?: string;
+  forge?: ForgeAdapter;
+  runner?: CommandRunner;
+}
+
+export interface RemoveWikiOptions {
+  /** Delete the managed clone directory `wikis/<slug>/repo` (keeps `meta/`). Default: false. */
+  deleteClone?: boolean;
+  /** Force deletion of a dirty or unpushed managed clone when `deleteClone` is true. */
+  force?: boolean;
+  runner?: CommandRunner;
+}
+
+export interface RefreshWikiOptions {
+  forge?: ForgeAdapter;
+  runner?: CommandRunner;
+}
+
+export interface CheckWritableOptions {
+  forge?: ForgeAdapter;
+  runner?: CommandRunner;
+}
+
+export interface OpenWikiUrlOptions {
+  url: string;
+  subPath?: string;
+  slug?: string;
+  allowFileProtocol?: boolean;
+  forge?: ForgeAdapter;
+  runner?: CommandRunner;
+}
+
+export interface OpenWikiUrlResult {
+  wiki: WikiEntry;
+  created: boolean;
+}
+
+// api -------------------------------------------------------------------------
+
+const log = getLogger('wikis');
+
+export async function listWikis(): Promise<WikiEntry[]> {
+  return (await readRegistry()).wikis;
+}
+
+export async function findWiki(slug: string): Promise<WikiEntry | undefined> {
+  return (await readRegistry()).wikis.find((w) => w.slug === slug);
+}
+
+export async function findWikiById(id: string): Promise<WikiEntry | undefined> {
+  return (await readRegistry()).wikis.find((w) => w.id === id);
+}
+
+export async function findWikiByRemote(remoteUrl: string, subPath?: string): Promise<WikiEntry | undefined> {
+  const normUrl = normalizeGitRemoteUrl(remoteUrl);
+  const normSub = subPath ? normalizeSubPath(subPath) : undefined;
+  const matching = (await listWikis()).filter(
+    (w) => w.source.remoteUrl && normalizeGitRemoteUrl(w.source.remoteUrl) === normUrl,
+  );
+  if (normSub !== undefined) {
+    return matching.find((w) => normalizeSubPath(w.subPath) === normSub);
+  }
+  const rootDefaults = new Set(['.', 'wiki', 'docs']);
+  return (
+    matching.find((w) => rootDefaults.has(normalizeSubPath(w.subPath))) ??
+    matching.find((w) => !normalizeSubPath(w.subPath).includes('/'))
+  );
+}
+
+/** Throw `WikiReadOnlyError` when `entry.writable` is false. */
+export function assertWikiWritable(entry: Pick<WikiEntry, 'slug' | 'writable'>, action = 'edit'): void {
+  if (!entry.writable) {
+    log.debug(`blocking read-only action "${action}" on wiki "${entry.slug}"`);
+    throw new WikiReadOnlyError(entry.slug, action);
+  }
+}
+
+/**
+ * Determine whether the current user can push branches to a wiki's Git source:
+ * - Local-only repository (no remoteUrl): writable = true
+ * - Remote repository with supported ForgeAdapter: forge.canPush()
+ * - Remote repository without a forge adapter: writable = false
+ */
+export async function checkWikiWritable(source: WikiSource, opts?: CheckWritableOptions): Promise<boolean> {
+  if (!source.remoteUrl) {
+    log.debug('wiki source has no remote URL; marking writable=true');
+    return true;
+  }
+  if (/^file:\/\//i.test(source.remoteUrl) && !opts?.forge) {
+    log.debug(`file:// remote ${source.remoteUrl} has no forge adapter; marking writable=false`);
+    return false;
+  }
+  const forge = opts?.forge ?? tryResolveForge(source.remoteUrl, opts?.runner ?? defaultCommandRunner);
+  if (!forge) {
+    log.debug(`no forge adapter for remote ${source.remoteUrl}; marking writable=false`);
+    return false;
+  }
+  try {
+    const canPush = await forge.canPush();
+    log.debug(`forge permission check for ${source.remoteUrl}: writable=${canPush}`);
+    return canPush;
+  } catch (err) {
+    log.debug(`forge permission check failed for ${source.remoteUrl}: ${String(err)}; marking writable=false`);
+    return false;
+  }
+}
+
+/**
+ * Register a wiki from either a local Git repository path or a remote Git URL.
+ * Throws `WikiAlreadyAddedError` if the same repo + subpath is already remembered.
+ */
+export async function addWiki(opts: AddWikiOptions): Promise<WikiEntry> {
+  const target = opts.target.trim();
+  if (!target) throw new InvalidTargetError(opts.target, 'expected a local path or Git URL');
+
+  if (await isExistingLocalDir(target)) {
+    return addLocalWiki(target, opts);
+  }
+  return addRemoteWiki(target, opts);
+}
+
+/**
+ * Idempotently open a Git URL: if a remembered wiki already matches the URL +
+ * optional subpath, return it immediately without recloning; otherwise clone,
+ * discover (`diffwiki.yaml` or `docs/`), check push permission, and remember it.
+ */
+export async function openWikiByUrl(opts: OpenWikiUrlOptions): Promise<OpenWikiUrlResult> {
+  const parsed = parseGitUrl(opts.url, { allowFileProtocol: opts.allowFileProtocol });
+  const subPath = opts.subPath ?? parsed.subPath;
+  const existing = await findWikiByRemote(parsed.remoteUrl, subPath);
+  if (existing) {
+    log.debug(`reusing remembered wiki "${existing.slug}" for ${parsed.remoteUrl}`);
+    return { wiki: existing, created: false };
+  }
+  const wiki = await addRemoteWiki(opts.url, {
+    target: opts.url,
+    subPath,
+    slug: opts.slug,
+    allowFileProtocol: opts.allowFileProtocol,
+    forge: opts.forge,
+    runner: opts.runner,
+  });
+  return { wiki, created: true };
+}
+
+/**
+ * Initialize a new single-path `diffwiki.yaml` in `opts.cwd`, ensure a Git repo,
+ * create the content directory, and register it in `wikis.json`.
+ */
+export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
+  const cwd = await fs.realpath(path.resolve(opts.cwd)).catch(() => path.resolve(opts.cwd));
+  const root = await ensureGitRepo(cwd);
+  if (await isLinkedWorktree(cwd)) throw new WorktreeNotAllowedError(root);
+
+  const wikiRel = normalizeSubPath(opts.wikiPath ?? 'wiki');
+  const absContent = path.resolve(cwd, wikiRel);
+  await fs.mkdir(absContent, { recursive: true });
+
+  const configData: Record<string, unknown> = {
+    ...(opts.title ? { title: opts.title } : {}),
+    path: wikiRel,
+  };
+  await fs.writeFile(path.join(cwd, PROJECT_CONFIG_FILE), stringifyYaml(configData), 'utf8');
+
+  const relFromRepo = normalizeSubPath(path.relative(root, absContent));
+  const id = await computeWikiId(root, relFromRepo);
+  const existingById = await findWikiById(id);
+  if (existingById) return existingById;
+
+  const remoteUrl = await remoteOriginUrl(root);
+  const forgeAdapter = opts.forge ?? (remoteUrl ? tryResolveForge(remoteUrl, opts.runner) : null);
+  const source: WikiSource = {
+    kind: remoteUrl ? 'remote' : 'local',
+    ...(remoteUrl ? { remoteUrl } : {}),
+    ...(forgeAdapter ? { forge: forgeAdapter.kind } : {}),
+    ...(remoteUrl ? { defaultBranch: await defaultRemoteBranch(root) } : {}),
+  };
+  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner });
+
+  const baseName = opts.slug ?? (await repoRemoteName(root)) ?? path.basename(cwd);
+  const slug = await allocateSlug(baseName, opts.slug !== undefined);
+
+  const entry: WikiEntry = {
+    id,
+    slug,
+    ...(opts.title ? { title: opts.title } : {}),
+    source,
+    path: absContent,
+    repoRoot: root,
+    subPath: relFromRepo,
+    managed: false,
+    writable,
+    writableCheckedAt: new Date().toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  await registerWiki(entry);
+  log.debug(`initialized local wiki "${entry.slug}" at ${entry.path} (writable=${entry.writable})`);
+  void fireHook('wiki-added', entry.slug);
+  return entry;
+}
+
+/**
+ * Pull remote updates (when a remote exists) and recompute cached `writable`
+ * permission for one wiki or all remembered wikis.
+ */
+export async function refreshWiki(slug?: string, opts?: RefreshWikiOptions): Promise<WikiEntry[]> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const targets = slug ? [await requireWiki(slug)] : await listWikis();
+  const updated: WikiEntry[] = [];
+  for (const entry of targets) {
+    let defaultBranch = entry.source.defaultBranch;
+    if (entry.source.remoteUrl) {
+      try {
+        const pulled = await pullFastForward(entry.repoRoot, runner);
+        defaultBranch = pulled.branch;
+        log.debug(`refreshed repo for wiki "${entry.slug}" (updated=${pulled.updated})`);
+      } catch (err) {
+        log.debug(`refresh pull skipped/failed for wiki "${entry.slug}": ${String(err)}`);
+      }
+    }
+    const writable = await checkWikiWritable(entry.source, { forge: opts?.forge, runner });
+    const next: WikiEntry = {
+      ...entry,
+      source: { ...entry.source, ...(defaultBranch ? { defaultBranch } : {}) },
+      writable,
+      writableCheckedAt: new Date().toISOString(),
+    };
+    await registerWiki(next);
+    updated.push(next);
+  }
+  return updated;
+}
+
+/**
+ * Unregister a wiki from `wikis.json`. Leaves files on disk untouched by default.
+ * Deleting a managed clone requires `deleteClone: true`, deletes ONLY `wikis/<slug>/repo`
+ * (keeping `wikis/<slug>/meta` intact), refuses dirty/unpushed clones unless `force: true`,
+ * and never deletes user-owned checkouts or the migrated `personal` wiki.
+ */
+export async function removeWiki(slug: string, opts?: RemoveWikiOptions): Promise<WikiEntry> {
+  const entry = await findWiki(slug);
+  if (!entry) throw new WikiNotFoundError(slug);
+
+  const shouldDeleteClone = opts?.deleteClone === true && entry.managed && entry.slug !== 'personal';
+  if (shouldDeleteClone) {
+    const repoPath = wikiRepoDir(entry.slug);
+    const status = await isRepoDirtyOrUnpushed(repoPath, opts?.runner ?? defaultCommandRunner);
+    if ((status.dirty || status.unpushed) && !opts?.force) {
+      throw new DirtyWikiCloneError(entry.slug, status.reason ?? 'local changes present');
+    }
+  }
+
+  await unregisterWiki(entry.slug);
+  if (shouldDeleteClone) {
+    await fs.rm(wikiRepoDir(entry.slug), { recursive: true, force: true });
+    log.debug(`deleted managed clone for wiki "${entry.slug}" (preserved meta/)`);
+  } else {
+    log.debug(`unregistered wiki "${entry.slug}" (left disk files untouched)`);
+  }
+
+  const config = await readConfig();
+  if (config.defaultWiki === entry.slug) {
+    await clearConfigValue('defaultWiki');
+  }
+  void fireHook('wiki-removed', entry.slug);
+  return entry;
+}
+
+/** Resolve a target wiki slug: explicit slug -> cwd wiki -> config.defaultWiki. */
+export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cwd()): Promise<WikiEntry> {
+  if (explicitSlug) return requireWiki(explicitSlug);
+  const cwdWiki = await resolveCwdWiki(cwd);
+  if (cwdWiki) return cwdWiki;
+  const defaultSlug = (await readConfig()).defaultWiki;
+  if (!defaultSlug) throw new NoDefaultWikiError();
+  return requireWiki(defaultSlug);
+}
+
+// helpers ---------------------------------------------------------------------
+
+async function requireWiki(slug: string): Promise<WikiEntry> {
+  const entry = await findWiki(slug);
+  if (!entry) throw new WikiNotFoundError(slug);
+  return entry;
+}
+
+async function isExistingLocalDir(target: string): Promise<boolean> {
+  if (/^(https?:|ssh:|file:|git@)/i.test(target)) return false;
+  try {
+    return (await fs.stat(path.resolve(target))).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<WikiEntry> {
+  const absTarget = await fs.realpath(path.resolve(targetDir)).catch(() => path.resolve(targetDir));
+  const root = await ensureGitRepo(absTarget);
+  if (await isLinkedWorktree(absTarget)) throw new WorktreeNotAllowedError(root);
+
+  const relFromTarget = path.relative(root, absTarget).split(path.sep).join('/');
+  const requestedSub = opts.subPath ?? (relFromTarget && relFromTarget !== '.' ? relFromTarget : undefined);
+  const discovered = await discoverWikiInRepo(root, requestedSub, absTarget);
+  const id = await computeWikiId(root, discovered.subPath);
+
+  const already = await findWikiById(id);
+  if (already) throw new WikiAlreadyAddedError(already.slug);
+
+  const remoteUrl = await remoteOriginUrl(root);
+  const forgeAdapter = opts.forge ?? (remoteUrl ? tryResolveForge(remoteUrl, opts.runner) : null);
+  const source: WikiSource = {
+    kind: remoteUrl ? 'remote' : 'local',
+    ...(remoteUrl ? { remoteUrl } : {}),
+    ...(forgeAdapter ? { forge: forgeAdapter.kind } : {}),
+    ...(remoteUrl ? { defaultBranch: await defaultRemoteBranch(root) } : {}),
+  };
+  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner });
+
+  const defaultBase =
+    opts.slug ??
+    ((await repoRemoteName(root)) ?? path.basename(root)) +
+      (discovered.subPath !== '.' && discovered.subPath !== 'docs' && discovered.subPath !== 'wiki'
+        ? `-${discovered.subPath.replace(/\//g, '-')}`
+        : '');
+  const slug = await allocateSlug(defaultBase, opts.slug !== undefined);
+
+  const entry: WikiEntry = {
+    id,
+    slug,
+    ...(discovered.title ? { title: discovered.title } : {}),
+    source,
+    path: discovered.contentPath,
+    repoRoot: root,
+    subPath: discovered.subPath,
+    managed: false,
+    writable,
+    writableCheckedAt: new Date().toISOString(),
+    ...(opts.audience ? { audience: opts.audience } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  await registerWiki(entry);
+  log.debug(
+    `added local wiki "${entry.slug}" via ${discovered.detectedVia} (${entry.path}, writable=${entry.writable})`,
+  );
+  void fireHook('wiki-added', entry.slug);
+  return entry;
+}
+
+async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<WikiEntry> {
+  const parsed = parseGitUrl(rawUrl, { allowFileProtocol: opts.allowFileProtocol });
+  const subPath = opts.subPath ?? parsed.subPath;
+
+  const existingByRemote = await findWikiByRemote(parsed.remoteUrl, subPath);
+  if (existingByRemote) throw new WikiAlreadyAddedError(existingByRemote.slug);
+
+  const baseSlug =
+    opts.slug ??
+    (subPath && subPath !== '.' && subPath !== 'docs' && subPath !== 'wiki'
+      ? `${parsed.repo}-${subPath.replace(/\//g, '-')}`
+      : parsed.repo);
+  const slug = await allocateSlug(baseSlug, opts.slug !== undefined);
+  const destRepo = wikiRepoDir(slug);
+  const runner = opts.runner ?? defaultCommandRunner;
+
+  let cloned = false;
+  try {
+    await cloneRepo(parsed.remoteUrl, destRepo, runner);
+    cloned = true;
+    const discovered = await discoverWikiInRepo(destRepo, subPath, parsed.remoteUrl);
+    const id = await computeWikiId(destRepo, discovered.subPath);
+
+    const dupById = await findWikiById(id);
+    if (dupById) {
+      await fs.rm(wikiDir(slug), { recursive: true, force: true });
+      throw new WikiAlreadyAddedError(dupById.slug);
+    }
+
+    const defaultBranch = await defaultRemoteBranch(destRepo);
+    const source: WikiSource = {
+      kind: 'remote',
+      remoteUrl: parsed.remoteUrl,
+      ...(parsed.forge ? { forge: parsed.forge } : {}),
+      defaultBranch,
+    };
+    const writable = await checkWikiWritable(source, { forge: opts.forge, runner });
+
+    const entry: WikiEntry = {
+      id,
+      slug,
+      ...(discovered.title ? { title: discovered.title } : {}),
+      source,
+      path: discovered.contentPath,
+      repoRoot: destRepo,
+      subPath: discovered.subPath,
+      managed: true,
+      writable,
+      writableCheckedAt: new Date().toISOString(),
+      ...(opts.audience ? { audience: opts.audience } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    await registerWiki(entry);
+    log.debug(
+      `added remote wiki "${entry.slug}" from ${parsed.remoteUrl} via ${discovered.detectedVia} (writable=${entry.writable})`,
+    );
+    void fireHook('wiki-added', entry.slug);
+    return entry;
+  } catch (err) {
+    if (cloned) {
+      await fs.rm(wikiDir(slug), { recursive: true, force: true }).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+async function allocateSlug(raw: string, strict: boolean): Promise<string> {
+  if (strict && raw.includes('.')) {
+    throw new InvalidTargetError(raw, 'wiki slug cannot contain "."');
+  }
+  const base = slugify(raw.replace(/\./g, '-')) || 'wiki';
+  if (strict) {
+    if (await findWiki(base)) throw new WikiExistsError(base);
+    return base;
+  }
+  let candidate = base;
+  let n = 2;
+  while (await findWiki(candidate)) {
+    candidate = `${base}-${n}`;
+    n += 1;
+  }
+  return candidate;
+}
+
+async function fireHook(event: PluginEvent, wiki: string): Promise<void> {
+  try {
+    const { emitPluginEvent } = await import('./plugins/events');
+    await emitPluginEvent(event, wiki);
+  } catch {
+    /* never let a hook failure surface into a mutation */
+  }
+}

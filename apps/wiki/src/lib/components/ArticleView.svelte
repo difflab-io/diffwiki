@@ -52,7 +52,7 @@
       </div>
     {/if}
 
-    {#key `${pageData.coll}/${pageData.slug}`}
+    {#key `${pageData.wiki}/${pageData.slug}`}
       <ArticleBody html={pageData.html} />
     {/key}
   </PageLayout>

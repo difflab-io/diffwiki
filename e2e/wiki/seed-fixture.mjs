@@ -1,40 +1,177 @@
-// apps/wiki/tests/e2e/seed-fixture.mjs
+// e2e/wiki/seed-fixture.mjs
 //
-// Shared, idempotent seeder for the e2e fixture home. Both Playwright's
-// globalSetup AND the static-export webServer (`serve:static-e2e`) call this so
-// the exported bundle never depends on globalSetup having run first — Playwright
-// starts webServer processes BEFORE globalSetup, so the static export must seed
-// its own registry or it exports an empty wiki.
-//
-// Idempotent by design: it (re)writes the same files in place and never `rm`s the
-// home, so it is safe to call even while another process is reading the directory.
+// Shared, idempotent seeder for the e2e fixture home and offline bare Git
+// remotes. Both Playwright's globalSetup AND the static-export webServer call
+// this so the exported bundle never depends on globalSetup having run first.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const E2E_REMOTES_DIR = '/tmp/diffwiki-e2e-remotes';
+export const E2E_GITCONFIG = path.join(E2E_REMOTES_DIR, 'gitconfig');
+export const E2E_SHIM_BIN = path.join(E2E_REMOTES_DIR, 'bin');
+
+function runGit(args, cwd) {
+  execFileSync('git', args, {
+    cwd,
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'diffwiki-e2e',
+      GIT_AUTHOR_EMAIL: 'e2e@diffwiki.local',
+      GIT_COMMITTER_NAME: 'diffwiki-e2e',
+      GIT_COMMITTER_EMAIL: 'e2e@diffwiki.local',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    },
+  });
+}
+
+function initLocalRepo(dir) {
+  if (!fs.existsSync(path.join(dir, '.git'))) {
+    runGit(['init', '-b', 'main'], dir);
+    runGit(['config', 'user.name', 'diffwiki-e2e'], dir);
+    runGit(['config', 'user.email', 'e2e@diffwiki.local'], dir);
+  }
+  runGit(['add', '-A'], dir);
+  const status = execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' }).trim();
+  if (status) {
+    runGit(['commit', '-m', 'seed fixture'], dir);
+  }
+}
+
+function createBareRemote(name, files) {
+  const bareDir = path.join(E2E_REMOTES_DIR, `${name}.git`);
+  const workDir = path.join(E2E_REMOTES_DIR, `_work-${name}`);
+  fs.rmSync(bareDir, { recursive: true, force: true });
+  fs.rmSync(workDir, { recursive: true, force: true });
+  fs.mkdirSync(workDir, { recursive: true });
+  runGit(['init', '-b', 'main'], workDir);
+  runGit(['config', 'user.name', 'diffwiki-e2e'], workDir);
+  runGit(['config', 'user.email', 'e2e@diffwiki.local'], workDir);
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = path.join(workDir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf8');
+  }
+  runGit(['add', '-A'], workDir);
+  runGit(['commit', '-m', `seed ${name}`], workDir);
+  runGit(['clone', '--bare', workDir, bareDir], E2E_REMOTES_DIR);
+  fs.rmSync(workDir, { recursive: true, force: true });
+  return bareDir;
+}
+
 /**
- * Seed the fixture DIFFWIKI_HOME with a registry + two collections (notes, devlog).
- * Keep this content identical to what the browser specs assert against (navigate to
- * /notes/intro, search the shared term "diffwiki", verify cross-collection filtering
- * against devlog).
- *
- * @param {string} [home] Target home dir; defaults to process.env.DIFFWIKI_HOME.
- * @returns {string} The home directory that was seeded.
+ * Seed offline bare Git remotes + gitconfig rewrite + `gh` CLI shim so Git URL
+ * navigation tests run 100% offline with real git clones.
+ */
+export function seedOfflineRemotes() {
+  fs.mkdirSync(E2E_REMOTES_DIR, { recursive: true });
+  fs.mkdirSync(E2E_SHIM_BIN, { recursive: true });
+
+  const validYamlBare = createBareRemote('valid-yaml', {
+    'diffwiki.yaml': `title: Valid YAML Wiki\npath: wiki\n`,
+    'wiki/index.md': `---
+title: Valid YAML Wiki
+tags:
+  - remote
+---
+
+# Valid YAML Wiki
+
+Loaded directly from a remote repository via \`diffwiki.yaml\`.
+`,
+    'wiki/guide.md': `---
+title: Remote Guide
+tags:
+  - remote
+  - guide
+---
+
+# Remote Guide
+
+A page inside the remote wiki loaded from a Git URL.
+`,
+  });
+
+  const docsOnlyBare = createBareRemote('docs-only', {
+    'docs/index.md': `---
+title: Docs Fallback Wiki
+---
+
+# Docs Fallback Wiki
+
+Loaded automatically from the repository's \`docs/\` directory.
+`,
+    'docs/getting-started.md': `---
+title: Getting Started
+---
+
+# Getting Started
+
+Docs directory fallback works without \`diffwiki.yaml\`.
+`,
+  });
+
+  const invalidEmptyBare = createBareRemote('invalid-empty', {
+    'README.md': `# Plain Repo\n\nNo diffwiki.yaml and no docs directory.\n`,
+  });
+
+  const gitconfig = [
+    `[url "file://${validYamlBare}"]`,
+    `\tinsteadOf = https://github.com/e2e/valid-yaml.git`,
+    `\tinsteadOf = https://github.com/e2e/valid-yaml`,
+    `[url "file://${docsOnlyBare}"]`,
+    `\tinsteadOf = https://github.com/e2e/docs-only.git`,
+    `\tinsteadOf = https://github.com/e2e/docs-only`,
+    `[url "file://${invalidEmptyBare}"]`,
+    `\tinsteadOf = https://github.com/e2e/invalid-empty.git`,
+    `\tinsteadOf = https://github.com/e2e/invalid-empty`,
+    '',
+  ].join('\n');
+  fs.writeFileSync(E2E_GITCONFIG, gitconfig, 'utf8');
+
+  const ghShim = path.join(E2E_SHIM_BIN, 'gh');
+  fs.writeFileSync(
+    ghShim,
+    `#!/bin/sh
+# Offline gh shim for Playwright E2E: report read-only for e2e/* remotes.
+if [ "$1" = "api" ]; then
+  echo "false"
+  exit 0
+fi
+exit 0
+`,
+    { encoding: 'utf8', mode: 0o755 },
+  );
+}
+
+/**
+ * Seed the fixture DIFFWIKI_HOME with a v2 registry (`wikis.json`) and versioned `config.json`
+ * and two wikis:
+ * - `notes`: local writable wiki with nested guide/, svelte/, draft, private, archive/
+ * - `devlog`: remote read-only wiki sharing the term "diffwiki"
  */
 export function seedFixtureHome(home = process.env.DIFFWIKI_HOME) {
   if (!home) {
     throw new Error('seedFixtureHome: no home directory given and DIFFWIKI_HOME is unset');
   }
 
-  const collectionsDir = path.join(home, 'collections');
-  const notesDir = path.join(collectionsDir, 'notes');
+  seedOfflineRemotes();
+
+  const notesDir = path.join(home, 'wikis', 'notes', 'repo');
   const guideDir = path.join(notesDir, 'guide');
-  const devlogDir = path.join(collectionsDir, 'devlog');
+  const svelteDir = path.join(notesDir, 'svelte');
+  const archiveDir = path.join(notesDir, 'archive');
+  const devlogDir = path.join(home, 'wikis', 'devlog', 'repo');
 
   fs.mkdirSync(guideDir, { recursive: true });
+  fs.mkdirSync(svelteDir, { recursive: true });
+  fs.mkdirSync(archiveDir, { recursive: true });
   fs.mkdirSync(devlogDir, { recursive: true });
+  fs.mkdirSync(path.join(home, 'wikis', 'notes', 'meta'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'wikis', 'devlog', 'meta'), { recursive: true });
 
-  // ── intro.md ─────────────────────────────────────────────────────────────────
-  // Contains: frontmatter title + tags, a TypeScript code fence, a mermaid fence.
   fs.writeFileSync(
     path.join(notesDir, 'intro.md'),
     `---
@@ -48,13 +185,13 @@ tags:
 
 Welcome to diffwiki — your local, git-friendly knowledge base.
 
-Start by [setting up](/notes/guide/setup) your first collection.
+Start by [setting up](/notes/guide/setup) your first wiki.
 
 \`\`\`ts
-import { listCollections } from 'diffwiki-core';
+import { listWikis } from 'diffwiki-core';
 
-const cols = await listCollections();
-console.log(cols.map((c) => c.name));
+const wikis = await listWikis();
+console.log(wikis.map((w) => w.slug));
 \`\`\`
 
 \`\`\`mermaid
@@ -66,10 +203,6 @@ flowchart LR
     'utf8',
   );
 
-  // ── guide/index.md ───────────────────────────────────────────────────────────
-  // A FOLDER INDEX page (served at /notes/guide). Its relative link to `setup`
-  // must resolve inside the guide/ folder, so the knowledge graph shows the link
-  // rather than an empty "no links on this page" neighbourhood.
   fs.writeFileSync(
     path.join(guideDir, 'index.md'),
     `---
@@ -83,10 +216,6 @@ Start with the [setup steps](./setup).
     'utf8',
   );
 
-  // ── guide/setup.mdx ──────────────────────────────────────────────────────────
-  // A nested file to verify the splat route handles subdirectories. Shares the
-  // `getting-started` tag with intro (which also links here), so the knowledge
-  // graph's "shared tags" mode shows a heavier intro↔setup edge (link + tag).
   fs.writeFileSync(
     path.join(guideDir, 'setup.mdx'),
     `---
@@ -105,9 +234,22 @@ This nested page renders from plain **markdown**.
     'utf8',
   );
 
-  // ── scratchpad.md (status: draft) ────────────────────────────────────────────
-  // Draft article: visible with a badge in local serve, SKIPPED in static export.
-  // Body avoids every term the search specs query, so dev-search counts are stable.
+  // Nested topic folder inside `notes` for folder-prefix search filtering.
+  fs.writeFileSync(
+    path.join(svelteDir, 'runes.md'),
+    `---
+title: Svelte Runes in diffwiki
+tags:
+  - svelte
+---
+
+# Svelte Runes in diffwiki
+
+Notes on Svelte 5 runes inside the diffwiki web app.
+`,
+    'utf8',
+  );
+
   fs.writeFileSync(
     path.join(notesDir, 'scratchpad.md'),
     `---
@@ -122,8 +264,6 @@ A work-in-progress scratch page.
     'utf8',
   );
 
-  // ── confidential.md (status: private) ────────────────────────────────────────
-  // Private article: visible with a badge in local serve, SKIPPED in static export.
   fs.writeFileSync(
     path.join(notesDir, 'confidential.md'),
     `---
@@ -138,12 +278,6 @@ An internal-only memo.
     'utf8',
   );
 
-  // ── archive/ (folder marked private via its index page) ──────────────────────
-  // A private FOLDER: its index.md sets status:private. In local serve the folder
-  // row shows the muted indicator; in static export the WHOLE subtree is skipped —
-  // even the public child below — because the folder itself is unpublished.
-  const archiveDir = path.join(notesDir, 'archive');
-  fs.mkdirSync(archiveDir, { recursive: true });
   fs.writeFileSync(
     path.join(archiveDir, 'index.md'),
     `---
@@ -157,6 +291,7 @@ Retired notes, hidden from the published site.
 `,
     'utf8',
   );
+
   fs.writeFileSync(
     path.join(archiveDir, 'old-note.md'),
     `---
@@ -170,11 +305,6 @@ A public leaf that must still be skipped because its folder is private.
     'utf8',
   );
 
-  // ── devlog/release.md ─────────────────────────────────────────────────────────
-  // A SECOND collection sharing the searchable term "diffwiki" with notes, so a
-  // collection filter can be proven to EXCLUDE the other collection's hits (the
-  // regression that leaked cross-collection results when the qmd warm path sent
-  // the wrong filter key).
   fs.writeFileSync(
     path.join(devlogDir, 'release.md'),
     `---
@@ -191,36 +321,56 @@ The diffwiki devlog tracks each release of the knowledge base.
     'utf8',
   );
 
-  // ── registry.json ─────────────────────────────────────────────────────────────
-  // diffwiki-core's registryPath() resolves to DIFFWIKI_HOME/registry.json.
+  initLocalRepo(notesDir);
+  initLocalRepo(devlogDir);
+
+  const now = new Date().toISOString();
   const registry = {
-    version: '1',
-    collections: [
+    version: 2,
+    wikis: [
       {
-        name: 'notes',
-        type: 'global',
+        id: `local:${notesDir}:.`,
+        slug: 'notes',
+        title: 'notes',
+        source: { kind: 'local' },
         path: notesDir,
-        createdAt: new Date().toISOString(),
+        repoRoot: notesDir,
+        subPath: '.',
+        managed: true,
+        writable: true,
+        createdAt: now,
       },
       {
-        name: 'devlog',
-        type: 'global',
+        id: 'github.com/e2e/devlog:.',
+        slug: 'devlog',
+        title: 'devlog',
+        source: {
+          kind: 'remote',
+          remoteUrl: 'https://github.com/e2e/devlog.git',
+          forge: 'github',
+          defaultBranch: 'main',
+        },
         path: devlogDir,
-        createdAt: new Date().toISOString(),
+        repoRoot: devlogDir,
+        subPath: '.',
+        managed: true,
+        writable: false,
+        writableCheckedAt: now,
+        createdAt: now,
       },
     ],
   };
 
-  fs.writeFileSync(path.join(home, 'registry.json'), JSON.stringify(registry, null, 2), 'utf8');
-
-  // ── config.json ───────────────────────────────────────────────────────────────
-  // Optional; needed if any code path reads defaultCollection.
-  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ defaultCollection: 'notes' }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(home, 'wikis.json'), JSON.stringify(registry, null, 2), 'utf8');
+  fs.writeFileSync(
+    path.join(home, 'config.json'),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }, null, 2),
+    'utf8',
+  );
 
   return home;
 }
 
-// When invoked directly (`node tests/e2e/seed-fixture.mjs`), seed DIFFWIKI_HOME.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const home = process.env.DIFFWIKI_HOME;
   if (!home) {

@@ -120,31 +120,34 @@ describe('resolveAppLaunch (pinned app spec)', () => {
 });
 
 describe.skipIf(!built)('first-command home init (packaged bin, npx parity)', () => {
-  it('collection add on a fresh machine initializes ~/.diffwiki (registry, config, dirs)', async () => {
+  it('diffwiki add on a fresh machine initializes ~/.diffwiki (wikis.json, config, dirs)', async () => {
     const home = await freshHome();
     const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'dw-npx-add-'));
     createdParents.push(repo);
+    await fs.mkdir(path.join(repo, 'docs'), { recursive: true });
+    await fs.writeFile(path.join(repo, 'docs', 'intro.md'), '# Intro\n', 'utf8');
     await g(repo, ['init']);
     await g(repo, ['config', 'user.email', 't@t.dev']);
     await g(repo, ['config', 'user.name', 'T']);
-    await g(repo, ['commit', '--allow-empty', '-m', 'init']);
+    await g(repo, ['add', '.']);
+    await g(repo, ['commit', '-m', 'init']);
 
-    const res = await runCli(repo, home, ['collection', 'add']);
+    const res = await runCli(repo, home, ['add', '.']);
     expect(res.ok, res.err).toBe(true);
-    expect(res.out).toContain('Added');
+    expect(res.out).toContain('Added wiki');
 
-    expect(existsSync(path.join(home, 'registry.json')), 'registry.json seeded').toBe(true);
+    expect(existsSync(path.join(home, 'wikis.json')), 'wikis.json seeded').toBe(true);
     expect(existsSync(path.join(home, 'config.json')), 'config.json seeded').toBe(true);
-    expect(existsSync(path.join(home, 'collections')), 'collections/ created').toBe(true);
+    expect(existsSync(path.join(home, 'wikis')), 'wikis/ created').toBe(true);
     expect(existsSync(path.join(home, 'plugins')), 'plugins/ created').toBe(true);
     expect(existsSync(path.join(home, 'templates')), 'templates/ created').toBe(true);
 
-    const registry = JSON.parse(await fs.readFile(path.join(home, 'registry.json'), 'utf8'));
-    expect(registry.collections).toHaveLength(1);
+    const registry = JSON.parse(await fs.readFile(path.join(home, 'wikis.json'), 'utf8'));
+    expect(registry.wikis).toHaveLength(1);
 
-    const list = await runCli(repo, home, ['collection', 'list']);
+    const list = await runCli(repo, home, ['list']);
     expect(list.ok, list.err).toBe(true);
-    expect(list.out).toContain('[external]');
+    expect(list.out).toContain('[local:writable]');
   }, 30_000);
 });
 
@@ -193,11 +196,7 @@ describe.skipIf(!built)('npx serve parity (packaged bin → real npx → pinned 
       createdParents.push(repo);
       await fs.mkdir(path.join(repo, 'wiki', 'guide'), { recursive: true });
       await fs.writeFile(path.join(repo, 'wiki', 'guide', 'index.md'), '# Guide\n\nBody.\n', 'utf8');
-      await fs.writeFile(
-        path.join(repo, 'diffwiki.yaml'),
-        ['collections:', '  - name: guide', '    path: wiki/guide'].join('\n'),
-        'utf8',
-      );
+      await fs.writeFile(path.join(repo, 'diffwiki.yaml'), 'title: Guide\npath: wiki\n', 'utf8');
 
       const port = await findFreePort(4601);
       const child = spawn('node', [cliBin, 'site', 'preview', '--port', String(port)], {

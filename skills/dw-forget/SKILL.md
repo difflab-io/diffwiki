@@ -1,57 +1,59 @@
 ---
 name: dw-forget
-description: "Remove diffwiki articles or collections through the diffwiki CLI. Triggers on \"dw forget\", \"forget this\", \"remove from the wiki\", \"delete article\", \"remove wiki entry\", \"remove collection\", and \"delete collection\". Searches before deleting articles, confirms before mutating, and asks before passing --force on non-empty global collections."
+description: "Remove diffwiki articles or unregister wikis through the diffwiki CLI. Triggers on \"dw forget\", \"forget this\", \"remove from the wiki\", \"delete article\", \"remove wiki entry\", \"remove wiki\", and \"unregister wiki\". Searches before deleting articles, confirms before mutating, and asks before passing --delete-clone or --force."
 ---
 
 # dw-forget
 
-Remove obsolete articles with `diffwiki article remove`, or remove a collection with `diffwiki collection remove` when the user asks to delete a collection.
+Remove obsolete articles with `diffwiki article remove`, or unregister a wiki with `diffwiki remove` when the user asks to remove a wiki.
 
 ## Inputs
 
-- Article target: `<slug>`, `<collection>:<slug>`, `<collection>/<subpath>:<slug>`, or a topic/title search query.
-- Collection target: an explicit request to remove collection `<name>`.
-- Optional `-c, --collection <name>`: scope article search and removal to a named collection.
-- Optional `--yes`: skip confirmation when an article request matches one exact slug, or when removing an empty collection.
+- Article target: `<slug>`, `<wiki>:<slug>`, `<wiki>/<subpath>:<slug>`, or a topic/title search query.
+- Wiki target: an explicit request to remove/unregister wiki `<slug>`.
+- Optional `-w, --wiki <slug>`: scope article search and removal to a named wiki.
+- Optional `--yes`: skip confirmation when an article request matches one exact slug, or when unregistering a wiki without deleting files.
 
 ## Article Removal Steps
 
-1. Resolve the target collection:
-   - If the user passed `<collection>:<slug>`, `<collection>/<subpath>:<slug>`, or `-c <collection>`, use that collection.
-   - Otherwise read `diffwiki config get defaultCollection`. If unset and the current directory has `diffwiki.yaml`, use that repo collection.
+1. Resolve the target wiki:
+   - If the user passed `<wiki>:<slug>`, `<wiki>/<subpath>:<slug>`, or `-w <wiki>`, use that wiki.
+   - Otherwise read `diffwiki config get defaultWiki`. If unset and the current directory has `diffwiki.yaml`, use that repo wiki.
+   - If the target wiki is read-only (`writable: false`), stop and explain that read-only wikis cannot be modified.
 
 2. Locate matching articles:
    - If the user gave a topic or partial title, search first:
      ```bash
-     diffwiki search query "<query>" -c <collection>
+     diffwiki search query "<query>" -w <wiki>
      ```
-   - Show matching `collection:slug` entries, titles, and paths. If nothing matches, report that and stop.
+   - Show matching `wiki:slug` entries, titles, and paths. If nothing matches, report that and stop.
 
 3. Confirm and remove:
-   - Unless `--yes` was passed for a single exact match, ask the user to confirm the target `collection:slug`.
+   - Unless `--yes` was passed for a single exact match, ask the user to confirm the target `wiki:slug`.
    - Run the CLI:
      ```bash
-     diffwiki article remove "<collection>:<slug>"
+     diffwiki article remove "<wiki>:<slug>"
      diffwiki article remove "<slug>"
      ```
-   - Report the removed path. Note that `~/.diffwiki/meta/<collection>/` stays intact.
+   - Report the removed path. Note that `~/.diffwiki/wikis/<wiki>/meta/` stays intact.
 
-## Collection Removal Steps
+## Wiki Removal Steps
 
-1. Inspect the collection with `diffwiki collection list` and confirm with the user unless `--yes` was passed for an empty collection.
-2. Run collection removal without `--force` first:
+1. Inspect the wiki with `diffwiki list` and confirm with the user unless `--yes` was passed for an unregister-only removal.
+2. Run unregister-only removal by default (never deletes any files on disk):
    ```bash
-   diffwiki collection remove "<name>" --json
+   diffwiki remove "<slug>" --json
    ```
-3. If `CollectionNotEmptyError` reports remaining articles in a global collection, tell the user how many articles remain and ask for explicit confirmation before running:
+3. Only if the user explicitly asks to delete the managed clone directory `wikis/<slug>/repo`, pass `--delete-clone`. If `DirtyWikiCloneError` reports uncommitted or unpushed changes, report the dirty/unpushed status and ask for explicit confirmation before passing `--force`:
    ```bash
-   diffwiki collection remove "<name>" --force --json
+   diffwiki remove "<slug>" --delete-clone --json
+   diffwiki remove "<slug>" --delete-clone --force --json
    ```
-4. Report the result. `global` collections delete `~/.diffwiki/collections/<name>` and clear matching `defaultCollection`. `repo` and `external` collections unregister from `~/.diffwiki/registry.json` and keep repository files intact. `~/.diffwiki/meta/<name>/` stays intact.
+4. Report the result. `diffwiki remove` never deletes user-managed local checkouts, never deletes `personal`, and always preserves `~/.diffwiki/wikis/<slug>/meta/`.
 
 ## Rules
 
-- Mutate only through `diffwiki article remove` and `diffwiki collection remove`. Never run `rm` on collection files directly.
-- Never remove a collection when the user asked to forget an article.
-- Never pass `--force` to `diffwiki collection remove` without asking the user after `CollectionNotEmptyError`.
-- Never delete `system`-audience transcripts unless the user names `transcripts:<slug>` or collection `transcripts`.
+- Mutate only through `diffwiki article remove` and `diffwiki remove`. Never run `rm` on wiki files directly.
+- Never remove a wiki when the user asked to forget an article.
+- Never pass `--delete-clone` or `--force` without explicit user confirmation.
+- Never delete `system`-audience transcripts unless the user names `transcripts:<slug>` or wiki `transcripts`.

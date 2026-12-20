@@ -6,9 +6,9 @@ function hrefs(html: string): string[] {
   return [...html.matchAll(/<a[^>]*\shref="([^"]*)"/g)].map((m) => m[1]);
 }
 
-const ctx = (slug: string) => ({ coll: 'docs', slug });
+const ctx = (slug: string) => ({ wiki: 'docs', slug });
 /** Context for a folder-index source page (`<slug>/index.md`, route slug `<slug>`). */
-const indexCtx = (slug: string) => ({ coll: 'docs', slug, isIndex: true });
+const indexCtx = (slug: string) => ({ wiki: 'docs', slug, isIndex: true });
 
 describe('renderArticle link rewriting', () => {
   it('rewrites a sibling .md link to a route path', async () => {

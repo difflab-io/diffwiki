@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { SidebarInset, SidebarProvider } from '@cloudvoyant/helical-svelte';
-  import type { CollectionTree, SiteConfig } from '$lib/types';
+  import type { SiteConfig, WikiTree } from '$lib/types';
   import AppSidebar from './AppSidebar.svelte';
   import SiteFooter from './SiteFooter.svelte';
   import TopNav from './TopNav.svelte';
 
-  let { tree, site, children }: { tree: CollectionTree[]; site?: SiteConfig; children: Snippet } = $props();
+  let { tree, site, children }: { tree: WikiTree[]; site?: SiteConfig; children: Snippet } = $props();
 </script>
 
 <SidebarProvider defaultOpen>

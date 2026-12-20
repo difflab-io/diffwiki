@@ -10,7 +10,7 @@
   <h1 class="mb-6 text-3xl font-bold tracking-tight">{title}</h1>
 
   {#if entries.length === 0}
-    <p class="text-sm text-muted-foreground">This collection is empty.</p>
+    <p class="text-sm text-muted-foreground">This wiki is empty.</p>
   {:else}
     <ul class="grid gap-2 sm:grid-cols-2">
       {#each entries as entry (entry.path)}

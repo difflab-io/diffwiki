@@ -1,10 +1,9 @@
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { atomicWriteFile } from '@diffwiki/tsutils/fsx';
-import { resolveHome } from './paths';
-import { findCollection } from './collections';
-import { CollectionNotFoundError, DiffwikiError } from './errors';
+import { DiffwikiError, WikiNotFoundError } from './errors';
+import { configPath, resolveHome } from './paths';
 import { listEnabledPlugins } from './plugins/registry';
+import { readRegistry } from './registry';
 import { NATIVE_ENGINE } from './types';
 import type { Config } from './types';
 
@@ -14,7 +13,7 @@ export { atomicWriteFile };
 
 export async function readConfig(home = resolveHome()): Promise<Config> {
   try {
-    return JSON.parse(await fs.readFile(path.join(home, 'config.json'), 'utf8')) as Config;
+    return JSON.parse(await fs.readFile(configPath(home), 'utf8')) as Config;
   } catch (err) {
     if (isMissing(err)) return {};
     throw err;
@@ -22,21 +21,19 @@ export async function readConfig(home = resolveHome()): Promise<Config> {
 }
 
 export async function writeConfig(config: Config, home = resolveHome()): Promise<void> {
-  await atomicWriteFile(path.join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+  await atomicWriteFile(configPath(home), `${JSON.stringify(config, null, 2)}\n`);
 }
 
 export async function setConfigValue(key: string, value: string): Promise<void> {
   if (RESERVED_CONFIG_KEYS.has(key)) {
     throw new DiffwikiError(`config key "${key}" is managed internally by diffwiki`);
   }
-  // Fail fast: a defaultCollection must point at a registered collection, otherwise the
-  // mistake only surfaces later at `add` time (or via `doctor`).
-  if (key === 'defaultCollection' && !(await findCollection(value))) {
-    throw new CollectionNotFoundError(value);
+  if (key === 'defaultWiki') {
+    const registry = await readRegistry();
+    if (!registry.wikis.some((w) => w.slug === value)) {
+      throw new WikiNotFoundError(value);
+    }
   }
-  // defaultSearch is stored unconditionally (a user may set the default before installing
-  // the plugin, and `native` is always a safe runtime fallback), but we warn when it names
-  // an engine that is neither `native` nor a currently-enabled plugin.
   if (key === 'defaultSearch') {
     const engine = value.split(':')[0];
     if (engine !== NATIVE_ENGINE) {
