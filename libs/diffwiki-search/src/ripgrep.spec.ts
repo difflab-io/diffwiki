@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { WikiEntry } from 'diffwiki-core';
-import { checkRipgrepHealth, searchRipgrep } from './ripgrep';
+import { checkRipgrepHealth, fuzzyRank, resolveRgBinary, searchRipgrep } from './ripgrep';
 
 const SAMPLE_WIKI: WikiEntry = {
   id: 'path:/tmp/w#.',
@@ -15,36 +16,61 @@ const SAMPLE_WIKI: WikiEntry = {
 };
 
 describe('given the ripgrep search backend', () => {
-  it('when fzf is available, then fuzzy-ranks ripgrep candidates and filters by prefix', async () => {
+  it('when fuzzyRank runs in-process, then ranks multi-word and fuzzy matches best-first without spawning fzf', () => {
     // Arrange
-    const spawnFn = async () =>
-      ['/tmp/w/guide/setup.md:3:Quick brown fox setup', '/tmp/w/intro.md:2:Quick intro'].join('\n');
-    const fzfFn = async () => '/tmp/w/guide/setup.md:3:Quick brown fox setup\n';
-    const readFn = async () => ['---', 'title: Setup Guide', '---', '# Setup'];
+    const candidates = [
+      '/tmp/w/intro.md:2:Quick intro only',
+      '/tmp/w/other.md:7:A fox that is quick to jump',
+      '/tmp/w/guide/setup.md:3:Quick brown fox setup',
+    ].join('\n');
 
     // Act
-    const hits = await searchRipgrep('quick fox', [SAMPLE_WIKI], { prefix: 'guide' }, { spawnFn, fzfFn, readFn });
+    const ranked = fuzzyRank(candidates, 'quick fox');
+    const lines = ranked.trim().split('\n');
 
     // Assert
-    expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatchObject({
-      wiki: 'notes',
-      title: 'Setup Guide',
-      snippet: 'Quick brown fox setup',
-      score: 1,
-    });
+    expect(lines).toHaveLength(2);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        '/tmp/w/guide/setup.md:3:Quick brown fox setup',
+        '/tmp/w/other.md:7:A fox that is quick to jump',
+      ]),
+    );
+    expect(ranked).not.toContain('/tmp/w/intro.md');
   });
 
-  it('when fzf fails, then falls back to plain ripgrep ordering', async () => {
+  it('when searching with built-in fzf ranking and a prefix, then fuzzy-ranks ripgrep candidates and filters by prefix', async () => {
+    // Arrange
+    const spawnFn = async () =>
+      [
+        '/tmp/w/intro.md:2:Quick intro',
+        '/tmp/w/guide/other.md:4:A fox that jumps quickly',
+        '/tmp/w/guide/setup.md:3:Quick brown fox setup',
+      ].join('\n');
+    const readFn = async (absPath: string) =>
+      absPath.endsWith('setup.md') ? ['---', 'title: Setup Guide', '---', '# Setup'] : ['# Other Guide'];
+
+    // Act
+    const hits = await searchRipgrep('quick fox', [SAMPLE_WIKI], { prefix: 'guide' }, { spawnFn, readFn });
+
+    // Assert
+    expect(hits).toHaveLength(2);
+    expect(hits[0]?.wiki).toBe('notes');
+    expect(hits[0]?.score).toBe(1);
+    expect(hits[1]?.score).toBe(0.5);
+    expect(hits.map((h) => h.title)).toEqual(expect.arrayContaining(['Setup Guide', 'Other Guide']));
+  });
+
+  it('when the fuzzy ranker fails, then falls back to plain ripgrep ordering without scores', async () => {
     // Arrange
     const spawnFn = async () => '/tmp/w/intro.md:2:Hello diffwiki\n';
-    const fzfFn = async () => {
-      throw new Error('ENOENT');
+    const rankFn = () => {
+      throw new Error('ranker failure');
     };
     const readFn = async () => ['# Intro Page'];
 
     // Act
-    const hits = await searchRipgrep('diffwiki', [SAMPLE_WIKI], {}, { spawnFn, fzfFn, readFn });
+    const hits = await searchRipgrep('diffwiki', [SAMPLE_WIKI], {}, { spawnFn, rankFn, readFn });
 
     // Assert
     expect(hits).toHaveLength(1);
@@ -52,17 +78,50 @@ describe('given the ripgrep search backend', () => {
     expect(hits[0]?.score).toBeUndefined();
   });
 
-  it('when checking health without rg, then returns an optional warning diagnostic', async () => {
-    // Arrange
-    const spawnFn = async () => {
-      throw new Error('rg missing');
-    };
+  describe('when resolving the bundled ripgrep binary', () => {
+    it('then resolves the bundled @vscode/ripgrep executable on disk without relying on PATH', async () => {
+      // Arrange & Act
+      const binary = await resolveRgBinary();
 
-    // Act
-    const diagnostics = await checkRipgrepHealth({ spawnFn });
+      // Assert
+      expect(binary).toBeTruthy();
+      expect(existsSync(binary!)).toBe(true);
+    });
 
-    // Assert
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]?.level).toBe('warn');
+    it('then returns null when the bundled binary is unavailable', async () => {
+      // Arrange
+      const deps = { loadBundledRg: async () => null };
+
+      // Act
+      const binary = await resolveRgBinary(deps);
+
+      // Assert
+      expect(binary).toBeNull();
+    });
+  });
+
+  describe('when checking ripgrep health', () => {
+    it('then reports bundled @vscode/ripgrep and built-in fzf fuzzy ranking', async () => {
+      // Arrange & Act
+      const diagnostics = await checkRipgrepHealth();
+
+      // Assert
+      expect(diagnostics).toEqual([
+        { level: 'ok', message: 'search engine "ripgrep": rg ready (bundled @vscode/ripgrep)' },
+        { level: 'ok', message: 'search engine "ripgrep": built-in fzf fuzzy ranking enabled' },
+      ]);
+    });
+
+    it('then returns a warning diagnostic when the bundled rg binary is unavailable', async () => {
+      // Arrange
+      const resolveRg = { loadBundledRg: async () => null };
+
+      // Act
+      const diagnostics = await checkRipgrepHealth({ resolveRg });
+
+      // Assert
+      expect(diagnostics).toHaveLength(1);
+      expect(diagnostics[0]?.level).toBe('warn');
+    });
   });
 });

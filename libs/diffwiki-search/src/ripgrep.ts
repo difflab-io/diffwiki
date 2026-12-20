@@ -1,27 +1,31 @@
 /**
- * Direct ripgrep (`rg`) + `fzf` fuzzy search engine.
+ * Direct ripgrep (`@vscode/ripgrep`) + in-process `fzf` fuzzy search engine.
  *
- * Scans Markdown files for candidate lines matching any query token via `rg`,
- * then fuzzy-ranks candidates via `fzf --filter` (falling back to plain `rg`
- * order when `fzf` is absent).
+ * Scans Markdown files for candidate lines matching any query token via the
+ * bundled `@vscode/ripgrep` binary (no host `PATH` dependency), then
+ * fuzzy-ranks candidates in-process via pure-TS `fzf` extended matching.
  *
  * @module
  */
 
 import { spawn } from 'node:child_process';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { hasCommand } from '@diffwiki/tsutils/server/processx';
-import type { Diagnostic, QueryHit, QueryOptions, WikiEntry } from 'diffwiki-core';
+import { getLogger, type Diagnostic, type QueryHit, type QueryOptions, type WikiEntry } from 'diffwiki-core';
+import { extendedMatch, Fzf } from 'fzf';
 import { defineSearchProvider } from './provider';
 import type { WikiTarget } from './types';
 
 // types -----------------------------------------------------------------------
 
 export type SpawnRgFn = (args: string[]) => Promise<string>;
-export type SpawnFzfFn = (args: string[], input: string) => Promise<string>;
+export type FuzzyRankFn = (candidates: string, query: string) => string | Promise<string>;
 export type ReadFileFn = (absPath: string) => Promise<string[]>;
+
+export interface ResolveRgDeps {
+  loadBundledRg?: () => Promise<string | null>;
+}
 
 export interface RgLine {
   path: string;
@@ -31,39 +35,24 @@ export interface RgLine {
 
 export interface RipgrepDeps {
   spawnFn?: SpawnRgFn;
-  fzfFn?: SpawnFzfFn;
+  rankFn?: FuzzyRankFn;
   readFn?: ReadFileFn;
+  resolveRg?: ResolveRgDeps;
 }
 
 // api -------------------------------------------------------------------------
 
-export const spawnRg: SpawnRgFn = (args) =>
-  new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const proc = spawn('rg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (code === 0 || code === 1) resolve(Buffer.concat(chunks).toString('utf8'));
-      else reject(new Error(`rg exited with code ${code}`));
-    });
-  });
+const log = getLogger(['search', 'ripgrep']);
 
-export const spawnFzf: SpawnFzfFn = (args, input) =>
-  new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    const proc = spawn('fzf', args, { stdio: ['pipe', 'pipe', 'ignore'] });
-    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (code === 0 || code === 1) resolve(Buffer.concat(chunks).toString('utf8'));
-      else reject(new Error(`fzf exited with code ${code}`));
-    });
-    proc.stdin.on('error', () => {
-      /* ignore EPIPE if fzf closes stdin early */
-    });
-    proc.stdin.end(input);
-  });
+/**
+ * Resolve the bundled `@vscode/ripgrep` executable path when present on disk.
+ * Does not depend on a system `rg` binary on `PATH`.
+ */
+export async function resolveRgBinary(deps: ResolveRgDeps = {}): Promise<string | null> {
+  return deps.loadBundledRg ? deps.loadBundledRg() : resolveBundledRgPath();
+}
+
+export const spawnRg: SpawnRgFn = createRgSpawner();
 
 export const readFileLines: ReadFileFn = (absPath) =>
   new Promise<string[]>((resolve, reject) => {
@@ -82,12 +71,10 @@ export const readFileLines: ReadFileFn = (absPath) =>
     stream.on('error', reject);
   });
 
-export async function rgOnPath(spawnFn: SpawnRgFn = spawnRg): Promise<boolean> {
-  return toolOnPath('rg', spawnFn === spawnRg ? null : () => spawnFn(['--version']));
-}
-
-export async function fzfOnPath(fzfFn: SpawnFzfFn = spawnFzf): Promise<boolean> {
-  return toolOnPath('fzf', fzfFn === spawnFzf ? null : () => fzfFn(['--version'], ''));
+/** Return true when the bundled `@vscode/ripgrep` binary is available. */
+export async function rgOnPath(spawnFn: SpawnRgFn = spawnRg, resolveDeps?: ResolveRgDeps): Promise<boolean> {
+  if (spawnFn !== spawnRg) return probeCustomRg(spawnFn);
+  return (await resolveRgBinary(resolveDeps)) !== null;
 }
 
 export function tokenizeRgQuery(query: string): string[] {
@@ -118,9 +105,18 @@ export async function runRg(spawnFn: SpawnRgFn, query: string, roots: string[], 
   return spawnFn(args);
 }
 
-export async function fuzzyRank(fzfFn: SpawnFzfFn, candidates: string, query: string): Promise<string> {
-  if (candidates.trim().length === 0) return '';
-  return fzfFn(['--filter', query], candidates);
+/** Fuzzy-rank newline-delimited ripgrep candidate lines in-process using `fzf`. */
+export function fuzzyRank(candidates: string, query: string): string {
+  const lines = candidates
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0 || query.trim().length === 0) return '';
+
+  const fzf = new Fzf(lines, { match: extendedMatch });
+  const results = fzf.find(query);
+  if (results.length === 0) return '';
+  return `${results.map((r) => r.item).join('\n')}\n`;
 }
 
 export function parseRgLine(line: string): RgLine | null {
@@ -161,15 +157,15 @@ export async function cheapTitle(absPath: string, readFn: ReadFileFn = readFileL
   return path.basename(absPath, path.extname(absPath));
 }
 
-/** Run ripgrep + optional fzf fuzzy search across `wikis`. */
+/** Run bundled ripgrep candidate scan + in-process fzf fuzzy ranking across `wikis`. */
 export async function searchRipgrep(
   term: string,
   wikis: WikiEntry[],
   opts: QueryOptions = {},
   deps: RipgrepDeps = {},
 ): Promise<QueryHit[]> {
-  const spawnFn = deps.spawnFn ?? spawnRg;
-  const fzfFn = deps.fzfFn ?? spawnFzf;
+  const spawnFn = deps.spawnFn ?? (deps.resolveRg ? createRgSpawner(deps.resolveRg) : spawnRg);
+  const rankFn = deps.rankFn ?? fuzzyRank;
   const readFn = deps.readFn ?? readFileLines;
   const limit = opts.limit && opts.limit > 0 ? opts.limit : 20;
   const targets: WikiTarget[] = wikis.map((w) => ({ slug: w.slug, path: w.path }));
@@ -180,28 +176,37 @@ export async function searchRipgrep(
   const candidates = await runRg(spawnFn, term, roots, limit);
   if (candidates.trim().length === 0) return [];
 
-  const { ranked, fuzzyRanked } = await rankCandidates(fzfFn, candidates, term);
+  const { ranked, fuzzyRanked } = await rankCandidates(rankFn, candidates, term);
   const hits = await collectHits(ranked, activeWikis, normPrefix, limit, readFn);
   if (fuzzyRanked && hits.length > 0) assignScores(hits);
   return hits;
 }
 
-/** Report ripgrep and fzf availability diagnostics. */
+/** Report bundled `@vscode/ripgrep` binary and built-in fuzzy ranking readiness. */
 export async function checkRipgrepHealth(deps: RipgrepDeps = {}): Promise<Diagnostic[]> {
-  const rgPresent = await rgOnPath(deps.spawnFn ?? spawnRg);
-  if (!rgPresent) {
-    return [{ level: 'warn', message: 'search engine "ripgrep": rg not found on PATH (optional)' }];
+  if (deps.spawnFn && deps.spawnFn !== spawnRg) {
+    const ok = await probeCustomRg(deps.spawnFn);
+    if (!ok) {
+      return [{ level: 'warn', message: 'search engine "ripgrep": bundled @vscode/ripgrep binary unavailable' }];
+    }
+    return [
+      { level: 'ok', message: 'search engine "ripgrep": rg ready (custom)' },
+      { level: 'ok', message: 'search engine "ripgrep": built-in fzf fuzzy ranking enabled' },
+    ];
   }
-  const fzfPresent = await fzfOnPath(deps.fzfFn ?? spawnFzf);
+
+  const binary = await resolveRgBinary(deps.resolveRg);
+  if (!binary) {
+    return [{ level: 'warn', message: 'search engine "ripgrep": bundled @vscode/ripgrep binary unavailable' }];
+  }
+
   return [
-    { level: 'ok', message: 'search engine "ripgrep": rg ready' },
-    fzfPresent
-      ? { level: 'ok', message: 'search engine "ripgrep": fzf ready (fuzzy ranking enabled)' }
-      : { level: 'warn', message: 'search engine "ripgrep": fzf not found (using plain ripgrep order)' },
+    { level: 'ok', message: 'search engine "ripgrep": rg ready (bundled @vscode/ripgrep)' },
+    { level: 'ok', message: 'search engine "ripgrep": built-in fzf fuzzy ranking enabled' },
   ];
 }
 
-/** Direct ripgrep + optional fzf fuzzy search provider. */
+/** Bundled ripgrep + in-process fzf fuzzy search provider (server/CLI only). */
 export const ripgrepSearchProvider = defineSearchProvider({
   name: 'ripgrep',
   types: ['fuzzy'],
@@ -213,16 +218,48 @@ export const ripgrepSearchProvider = defineSearchProvider({
 
 // helpers ---------------------------------------------------------------------
 
-async function toolOnPath(name: string, probe: (() => Promise<unknown>) | null): Promise<boolean> {
-  if (probe) {
-    try {
-      await probe();
-      return true;
-    } catch {
-      return false;
+function createRgSpawner(resolveDeps?: ResolveRgDeps): SpawnRgFn {
+  return async (args) => {
+    const binary = await resolveRgBinary(resolveDeps);
+    if (!binary) {
+      throw new Error('bundled @vscode/ripgrep binary is unavailable on this platform');
     }
+    log.debug('resolved bundled ripgrep binary', { binary });
+    return spawnBinary(binary, args);
+  };
+}
+
+async function resolveBundledRgPath(): Promise<string | null> {
+  try {
+    const pkg = ['@vscode', 'ripgrep'].join('/');
+    const mod = (await import(/* @vite-ignore */ pkg)) as { rgPath?: unknown };
+    const rgPath = mod.rgPath;
+    return typeof rgPath === 'string' && rgPath.length > 0 && existsSync(rgPath) ? rgPath : null;
+  } catch {
+    return null;
   }
-  return hasCommand(name);
+}
+
+function spawnBinary(binary: string, args: string[]): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const proc = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    proc.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code === 0 || code === 1) resolve(Buffer.concat(chunks).toString('utf8'));
+      else reject(new Error(`rg exited with code ${code}`));
+    });
+  });
+}
+
+async function probeCustomRg(spawnFn: SpawnRgFn): Promise<boolean> {
+  try {
+    await spawnFn(['--version']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function escapeRegex(token: string): string {
@@ -249,15 +286,15 @@ function resolveScope(
 }
 
 async function rankCandidates(
-  fzfFn: SpawnFzfFn,
+  rankFn: FuzzyRankFn,
   candidates: string,
   term: string,
 ): Promise<{ ranked: string; fuzzyRanked: boolean }> {
   try {
-    const out = await fuzzyRank(fzfFn, candidates, term);
+    const out = await rankFn(candidates, term);
     if (out.trim().length > 0) return { ranked: out, fuzzyRanked: true };
   } catch {
-    /* fzf unavailable; fall back to ripgrep order */
+    /* fuzzy ranker failed; fall back to ripgrep order */
   }
   return { ranked: candidates, fuzzyRanked: false };
 }

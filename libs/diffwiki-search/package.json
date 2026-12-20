@@ -38,7 +38,11 @@
     "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
   },
   "dependencies": {
-    "diffwiki-core": "workspace:*"
+    "diffwiki-core": "workspace:*",
+    "fzf": "^0.5.2"
+  },
+  "optionalDependencies": {
+    "@vscode/ripgrep": "^1.18.0"
   },
   "devDependencies": {
     "@diffwiki/tsutils": "workspace:*",

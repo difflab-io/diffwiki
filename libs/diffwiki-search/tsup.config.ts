@@ -6,5 +6,6 @@ export default defineConfig({
   dts: true,
   clean: true,
   target: 'es2022',
-  noExternal: [/^@diffwiki\/tsutils/],
+  external: ['@vscode/ripgrep'],
+  noExternal: [/^@diffwiki\/tsutils/, 'fzf'],
 });
