@@ -9,17 +9,17 @@ run = 'echo "Workspace dependencies installed"'
 
 [tasks.build]
 description = "Typecheck e2e/cli specs"
-depends = ["install"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = "bunx tsc --noEmit"
 
 [tasks.test]
 description = "Run CLI E2E specs"
-depends = ["install", "//apps/diffwiki:build", "//libs/diffwiki-ripgrep:build", "//libs/diffwiki-qmd:build"]
+depends = ["install", "//apps/diffwiki:build", "//libs/diffwiki-search:build"]
 run = "bun run test"
 
 [tasks.lint]
 description = "Lint and typecheck e2e/cli specs"
-depends = ["install"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = "bun run lint"
 
 [tasks."lint:fix"]

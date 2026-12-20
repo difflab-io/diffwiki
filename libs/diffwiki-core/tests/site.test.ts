@@ -2,15 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  buildNavTree,
-  buildSearchIndex,
-  buildWikis,
-  rankDocs,
-  registerWiki,
-  resolvePage,
-  type WikiEntry,
-} from '../src/index';
+import { buildNavTree, buildWikis, registerWiki, resolvePage, type WikiEntry } from '../src/index';
 
 let home: string;
 let demoPath: string;
@@ -132,31 +124,6 @@ describe('site builders (exporter data)', () => {
     if (root?.kind === 'listing') {
       expect(root.entries).toEqual([]);
     }
-  });
-
-  it('buildSearchIndex includes the article with real tags', async () => {
-    const idx = await buildSearchIndex();
-    const entry = idx.find((d) => d.wiki === 'demo' && d.slug === 'intro');
-    expect(entry).toBeDefined();
-    expect(entry!.title).toBe('Intro');
-    expect(entry!.tags).toEqual(['overview', 'getting-started']);
-  });
-
-  it('buildSearchIndex populates tags for nested articles', async () => {
-    const idx = await buildSearchIndex();
-    const deep = idx.find((d) => d.slug === 'a/b/deep');
-    expect(deep).toBeDefined();
-    expect(deep!.tags).toEqual(['nested']);
-  });
-
-  it('carries tokenized fields so static BM25 ranks the index offline', async () => {
-    const idx = await buildSearchIndex();
-    const intro = idx.find((d) => d.slug === 'intro');
-    expect(intro!.fields.body).toContain('hello');
-    const ranked = rankDocs('hello', idx);
-    expect(ranked[0]?.slug).toBe('intro');
-    expect(ranked[0]?.score ?? 0).toBeGreaterThan(0);
-    expect(rankDocs('deep content', idx)[0]?.slug).toBe('a/b/deep');
   });
 
   it('omits git branch info under DIFFWIKI_STATIC', async () => {

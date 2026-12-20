@@ -17,16 +17,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
-    },
-    "./plugin": {
-      "types": "./dist/plugin.d.ts",
-      "import": "./dist/plugin.js",
-      "require": "./dist/plugin.cjs"
-    },
-    "./bm25": {
-      "types": "./dist/bm25.d.ts",
-      "import": "./dist/bm25.js",
-      "require": "./dist/bm25.cjs"
     }
   },
   "files": [

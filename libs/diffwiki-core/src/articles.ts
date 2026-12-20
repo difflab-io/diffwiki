@@ -5,7 +5,7 @@ import { ArticleNotFoundError, InvalidTargetError, NoDefaultWikiError, WikiNotFo
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { mirrorSavedArticle, validateMetaArticlePath } from './meta';
 import { slugifyPath } from './slugify';
-import type { Article, Audience, PluginEvent, PublishStatus, WikiEntry } from './types';
+import type { Article, Audience, PublishStatus, WikiEntry } from './types';
 import { assertWikiWritable, findWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
@@ -63,7 +63,6 @@ export async function createArticle(opts: {
     serializeArticle({ title, tags: opts.tags, body, audience: opts.audience, status: opts.status }),
     'utf8',
   );
-  void fireHook('article-created', entry.slug, path.relative(entry.path, filePath));
   await mirrorSavedArticle(entry, filePath);
   return { title, tags: opts.tags, path: filePath, wiki: entry.slug };
 }
@@ -81,7 +80,6 @@ export async function updateArticle(target: string, updates: ArticleUpdates): Pr
   const next = patchArticle(raw, fields, updates.body);
   await fs.writeFile(filePath, next, 'utf8');
   const parsed = parseArticle(next);
-  void fireHook('article-updated', entry.slug, path.relative(entry.path, filePath));
   await mirrorSavedArticle(entry, filePath);
   return { title: parsed.title, tags: parsed.tags, path: filePath, wiki: entry.slug };
 }
@@ -116,9 +114,8 @@ export async function setArticleMeta(
 }
 
 export async function removeArticle(target: string): Promise<string> {
-  const { filePath, entry } = await loadArticle(target, true, 'remove');
+  const { filePath } = await loadArticle(target, true, 'remove');
   await fs.rm(filePath);
-  void fireHook('article-removed', entry.slug, path.relative(entry.path, filePath));
   return filePath;
 }
 
@@ -140,15 +137,6 @@ function leafTitle(rawTitle: string): string {
     .map((p) => p.trim())
     .filter(Boolean);
   return parts[parts.length - 1] ?? rawTitle;
-}
-
-async function fireHook(event: PluginEvent, wiki: string, relPath?: string): Promise<void> {
-  try {
-    const { emitPluginEvent } = await import('./plugins/events');
-    await emitPluginEvent(event, wiki, relPath);
-  } catch {
-    /* never let a hook failure surface into a mutation */
-  }
 }
 
 async function resolveWritableWiki(slug: string | undefined, action: string): Promise<WikiEntry> {

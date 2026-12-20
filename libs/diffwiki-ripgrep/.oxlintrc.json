@@ -1,5 +1,0 @@
-{
-  "rules": {
-    "complexity": ["warn", { "max": 22 }]
-  }
-}

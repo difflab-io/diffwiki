@@ -26,7 +26,7 @@ describe('ensureHome', () => {
 
     // Assert
     expect(resolveHome()).toBe(home);
-    for (const dir of ['wikis', 'plugins', 'templates', 'logs']) {
+    for (const dir of ['wikis', 'templates', 'logs']) {
       await expect(fs.access(path.join(home, dir))).resolves.toBeUndefined();
     }
     const registry = JSON.parse(await fs.readFile(path.join(home, 'wikis.json'), 'utf8'));

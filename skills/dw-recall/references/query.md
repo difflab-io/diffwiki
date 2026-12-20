@@ -6,7 +6,7 @@
 - Slugs must match `diffwiki list`; an unknown slug errors — drop it and retry.
 
 ## Engine
-- The engine is whatever `diffwiki` resolves (config `defaultSearch`, else first plugin, else native BM25). Pass `-t hybrid|semantic|keyword` only if the caller asks and the engine supports it.
+- The engine is whatever `diffwiki` resolves (config `defaultSearch`, else built-in native BM25; supported engines: `native`, `ripgrep`, `qmd`). Pass `-t hybrid|semantic|keyword|fuzzy` only if the caller asks and the engine supports it.
 - If the engine errors, `diffwiki` falls back to native and prints a `⚠` line; report the fallback but still return hits.
 
 ## Output contract (agent-callable)

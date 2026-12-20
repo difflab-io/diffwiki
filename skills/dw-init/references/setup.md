@@ -25,8 +25,8 @@ diffwiki context show      # verify
 ```
 Use only wiki slugs that appear in `diffwiki list` (the command warns on unknown slugs). `context add <slugs>` / `context remove <slugs>` adjust the list incrementally.
 
-## Indexing (if a plugin is installed)
+## Indexing (optional, when qmd is installed)
 ```bash
-diffwiki plugin list          # is a search plugin enabled?
-diffwiki search index         # rebuild the index
+diffwiki doctor                     # check search engine readiness
+diffwiki search index --engine qmd  # rebuild the qmd index
 ```

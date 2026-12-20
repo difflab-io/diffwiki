@@ -21,7 +21,7 @@ Guided setup. Run the diffwiki CLI for every mutation — never edit registry/st
 
 4. **Set recall context** (in-repo). Show the current `diffwiki list` and ask (multi-select) which wikis `dw-recall` should search from within this repo — typically this repo's wiki plus `personal` (or any shared wiki). Apply it with `diffwiki context set <a,b,c>` (see `references/setup.md`) — never hand-edit `diffwiki.yaml`.
 
-5. **Offer indexing.** If a search plugin is installed (`diffwiki plugin list`), offer to run `diffwiki search index`.
+5. **Offer indexing.** If `qmd` is installed (`diffwiki doctor`), offer to run `diffwiki search index --engine qmd`.
 
 6. **Confirm.** Print the wiki path, editability (`writable` vs read-only), `context.wikis`, and next steps: `/dw-remember` to add knowledge, `/dw-recall` to search.
 

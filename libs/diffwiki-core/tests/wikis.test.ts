@@ -6,11 +6,11 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   addWiki,
-  buildSearchIndex,
   defaultCommandRunner,
   DirtyWikiCloneError,
   findWikiById,
   isLinkedWorktree,
+  listArticleTree,
   openWikiByUrl,
   removeWiki,
   repoId,
@@ -77,15 +77,16 @@ describe('wikis integration', () => {
         // Act
         const wikiA = await addWiki({ target: pathA });
         const wikiB = await addWiki({ target: pathB });
-        const index = await buildSearchIndex();
+        const treeA = await listArticleTree(wikiA.slug);
+        const treeB = await listArticleTree(wikiB.slug);
 
         // Assert
         expect(wikiA.id).not.toBe(wikiB.id);
         expect(wikiA.slug).not.toBe(wikiB.slug);
         expect(await findWikiById(wikiA.id)).toMatchObject({ slug: wikiA.slug, subPath: 'apps/a/docs' });
         expect(await findWikiById(wikiB.id)).toMatchObject({ slug: wikiB.slug, subPath: 'apps/b/docs' });
-        expect(index.some((d) => d.wiki === wikiA.slug && d.title === 'Intro A')).toBe(true);
-        expect(index.some((d) => d.wiki === wikiB.slug && d.title === 'Intro B')).toBe(true);
+        expect(treeA.some((n) => n.title === 'Intro A')).toBe(true);
+        expect(treeB.some((n) => n.title === 'Intro B')).toBe(true);
       });
     });
   });

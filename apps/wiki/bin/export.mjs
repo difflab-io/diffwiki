@@ -13,7 +13,6 @@ import { promisify } from 'node:util';
 import {
   buildLinkGraph,
   buildNavTree,
-  buildSearchIndex,
   buildSiteConfig,
   buildWikis,
   listWikis,
@@ -23,6 +22,7 @@ import {
   resolveWikiSelection,
   seedProjectHome,
 } from 'diffwiki-core';
+import { buildSearchIndex } from 'diffwiki-search';
 
 const execFileAsync = promisify(execFile);
 

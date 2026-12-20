@@ -1,9 +1,9 @@
 /**
  * diffwiki-core -- public API.
  *
- * This barrel exports the complete host-side API for diffwiki. Plugin internals
- * (invoke, wire protocol) are NOT exported from this entry point. The plugin
- * authoring SDK is available via the `diffwiki-core/plugin` subpath export.
+ * Exports state, Git discovery, sync, copy-only migration, article CRUD,
+ * rendering, link graphs, static site builders, linting, metadata, and logging.
+ * Search engines and BM25 ranking live in `diffwiki-search`.
  *
  * @module
  */
@@ -45,13 +45,6 @@ export * from './sync';
 export * from './site';
 export * from './select';
 
-// Search
-export { search, query, nativeSearch, resolveDefaultSearchMode } from './query';
-export type { SearchOutcome } from './query';
-export { tokenize, rankDocs } from './bm25';
-export type { RankableFields, SearchDoc } from './bm25';
-export * from './search';
-
 // Diagnostics
 export { doctor, type DoctorOptions } from './doctor';
 
@@ -68,25 +61,3 @@ export * from './browse';
 export * from './render';
 export * from './graph';
 export * from './edit';
-
-// Plugin management (curated -- no internal helpers)
-export {
-  loadSearchProvider,
-  listSearchModes,
-  installPlugin,
-  registerPlugin,
-  removePlugin,
-  repairPlugins,
-  listPlugins,
-  ensurePluginRoot,
-  emitPluginEvent,
-  listAvailablePlugins,
-  readPluginRegistry,
-  writePluginRegistry,
-  upsertPlugin,
-  deregisterPlugin,
-  listEnabledPlugins,
-  findEnabledPlugin,
-  findPluginRecord,
-} from './plugins/index';
-export type { KnownPlugin, InstallOutcome, SetupOutcome, SetupStep } from './plugins/index';

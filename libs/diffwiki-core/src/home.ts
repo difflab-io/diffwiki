@@ -5,7 +5,6 @@ import {
   legacyCollectionsDir,
   legacyRegistryPath,
   logsDir,
-  pluginsDir,
   resolveHome,
   templatesDir,
   wikisDir,
@@ -44,7 +43,6 @@ export async function ensureHome(opts?: EnsureHomeOptions): Promise<void> {
   await fs.mkdir(home, { recursive: true });
   await Promise.all([
     fs.mkdir(wikisDir(home), { recursive: true }),
-    fs.mkdir(pluginsDir(home), { recursive: true }),
     fs.mkdir(templatesDir(home), { recursive: true }),
     fs.mkdir(logsDir(home), { recursive: true }),
   ]);

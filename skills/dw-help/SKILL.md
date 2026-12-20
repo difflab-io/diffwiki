@@ -34,7 +34,7 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki status` | Show sync status for all wikis or one wiki (`-w <slug>`) |
    | `diffwiki article` | Create, update, edit, and remove wiki entries (`[wiki[/subpath]:]slug`) |
    | `diffwiki search query` | Search across wikis (`-w <slugs>`, `--prefix <folder>`) |
-   | `diffwiki search index` | Rebuild the search plugin index |
+   | `diffwiki search index` | Rebuild the search index for index-backed engines (such as `qmd`) |
    | `diffwiki templates list` | List available authoring and metadata shapes |
    | `diffwiki templates init` | Seed templates to `~/.diffwiki/templates/` |
    | `diffwiki templates refresh` | Refresh unmodified bundled templates while keeping user overrides |
@@ -43,7 +43,7 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki context` | Manage recall context (`context.wikis` in `diffwiki.yaml`) |
    | `diffwiki lint` | Check entries against template rules (`-w current\|all\|<slugs>`) |
    | `diffwiki config` | Read and write global configuration (`defaultWiki`, `defaultSearch`, `editor`, `showSystem`) |
-   | `diffwiki doctor` | Check configuration, home version, UI server, shims, templates, skills, and plugin health (`--fix`, `--json`) |
+   | `diffwiki doctor` | Check configuration, home version, search engines, UI server, shims, templates, and skills (`--fix`, `--json`) |
    | `diffwiki site preview` | Preview the repo wiki site |
    | `diffwiki site export` | Export the default wiki (or `-w <slugs>` / `--all`) as a static site |
 

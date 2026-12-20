@@ -16,15 +16,10 @@ import {
   getConfigValue,
   initMeta,
   initWiki,
-  installPlugin,
   linkWiki,
   lintWikis,
-  listAvailablePlugins,
-  listPlugins,
-  listSearchModes,
   listTemplates,
   listWikis,
-  loadSearchProvider,
   parseFrontmatter,
   pullAllWikis,
   pullWiki,
@@ -33,20 +28,15 @@ import {
   readContext,
   refreshTemplates,
   refreshWiki,
-  registerPlugin,
   reindexMeta,
   removeArticle,
-  removePlugin,
   removeTags,
   removeWiki,
-  repairPlugins,
   resolveCwdWiki,
-  resolveDefaultSearchMode,
   resolveEditorCommand,
   resolveEditTarget,
   resolveTargetVersion,
   runMigrations,
-  search,
   seedTemplates,
   setConfigValue,
   setContextWikis,
@@ -70,6 +60,7 @@ import {
   type SyncStatusResult,
   type TemplateCategory,
 } from 'diffwiki-core';
+import { checkSearchHealth, indexWikis, normalizeEngineName, search, type SearchEngineName } from 'diffwiki-search';
 import { runExport } from './exporter';
 import { runPreview } from './preview';
 import { collect, splitTags, withErrors } from './runtime';
@@ -366,11 +357,11 @@ export function createProgram(): Command {
   searchCmd
     .command('query')
     .alias('q')
-    .description('Search articles via the resolved search engine (native fallback if none)')
-    .option('--engine <name>', 'search engine/plugin (default: config defaultSearch, else native)')
+    .description('Search articles via the resolved search engine (native fallback if unavailable)')
+    .option('--engine <name>', 'search engine (native, ripgrep, qmd; default: config defaultSearch, else native)')
     .option('-w, --wiki <slugs>', 'limit to wiki slug(s) (comma-separated)')
     .option('--prefix <folder>', 'limit to articles under a relative folder path prefix')
-    .option('-t, --type <type>', 'search type (engine-defined, e.g. keyword|semantic|hybrid)')
+    .option('-t, --type <type>', 'search type (engine-defined, e.g. keyword|semantic|hybrid|fuzzy)')
     .option('--lex <query>', 'BM25 keyword variant (repeatable)', collect, [])
     .option('--vec <query>', 'semantic variant — a natural-language question (repeatable)', collect, [])
     .option('--hyde <query>', 'hypothetical-answer passage variant (repeatable)', collect, [])
@@ -396,43 +387,10 @@ export function createProgram(): Command {
 
   searchCmd
     .command('index')
-    .description('Rebuild the search index via the active plugin')
+    .description('Rebuild the search index for index-backed engines (such as qmd)')
+    .option('--engine <name>', 'search engine to index (default: config defaultSearch)')
     .option('--embed', 'also build vector embeddings (may download models on first run)')
-    .action(withErrors((opts: { embed?: boolean }) => indexAction(opts)));
-
-  // ── plugin ────────────────────────────────────────────────────────────────
-  const plugin = program.command('plugin').description('Manage search plugins');
-
-  plugin
-    .command('install')
-    .description('Install a search plugin from an npm spec and provision it (setup)')
-    .argument('<spec>', 'npm package spec (name, name@version, or path)')
-    .option('--no-setup', 'skip the end-to-end setup after install')
-    .option('--no-default', 'do not make this the default search engine')
-    .option('--prefetch-models', 'pre-download models during setup (heavy)')
-    .action(
-      withErrors((spec: string, opts: { setup: boolean; default: boolean; prefetchModels?: boolean }) =>
-        pluginInstallAction(spec, opts),
-      ),
-    );
-
-  plugin
-    .command('register')
-    .description('Register an existing executable as a search plugin')
-    .argument('<name>', 'plugin name')
-    .requiredOption('--command <cmd...>', 'command argv to spawn the plugin (e.g. node /abs/adapter.js)')
-    .action(withErrors((name: string, opts: { command: string[] }) => pluginRegisterAction(name, opts)));
-
-  plugin
-    .command('list')
-    .description('List installed and available search plugins')
-    .action(withErrors(pluginListAction));
-
-  plugin
-    .command('remove')
-    .description('Remove a search plugin')
-    .argument('<name>', 'plugin name')
-    .action(withErrors((name: string) => pluginRemoveAction(name)));
+    .action(withErrors((opts: { embed?: boolean; engine?: string }) => indexAction(opts)));
 
   // ── site ──────────────────────────────────────────────────────────────────
   const site = program.command('site').description('Build and preview the published site');
@@ -628,8 +586,8 @@ export function createProgram(): Command {
   // ── doctor ────────────────────────────────────────────────────────────────
   program
     .command('doctor')
-    .description('Diagnose configuration, home version, UI server, shims, templates, skills, and plugins')
-    .option('--fix', 'repair plugins, restart stale UI servers, and refresh unmodified templates and skills')
+    .description('Diagnose configuration, home version, search engines, UI server, shims, templates, and skills')
+    .option('--fix', 'restart stale UI servers and refresh unmodified templates and skills')
     .option('--json', 'output diagnostics as JSON')
     .action(withErrors((opts: { fix?: boolean; json?: boolean }) => doctorAction(opts), { guardHome: false }));
 
@@ -1005,20 +963,14 @@ async function tagsAction(
   console.log(`${article.path} -> tags: ${article.tags.join(', ') || '(none)'}`);
 }
 
-async function indexAction(opts: { embed?: boolean }): Promise<void> {
-  const { engine } = await resolveDefaultSearchMode();
-  const provider = await loadSearchProvider(engine);
-  if (!provider) {
-    const installable = (await listSearchModes()).filter((m) => m.plugin !== 'native');
-    console.log(
-      installable.length > 0
-        ? `No index-backed plugin active. Available modes: ${installable.map((m) => `${m.plugin}·${m.type}`).join(', ')}`
-        : 'No search plugin installed — using native search (nothing to index). Install one with: diffwiki plugin install <spec>',
-    );
+async function indexAction(opts: { embed?: boolean; engine?: string }): Promise<void> {
+  const engine: SearchEngineName | undefined = opts.engine ? normalizeEngineName(opts.engine) : undefined;
+  const result = await indexWikis({ embed: !!opts.embed, engine });
+  if (result.skippedReason) {
+    console.log(result.skippedReason);
     return;
   }
-  const indexed = await provider.reindex(await listWikis(), { embed: !!opts.embed });
-  console.log(`Indexed ${indexed} wiki(s).`);
+  console.log(`Indexed ${result.indexed} wiki(s) with ${result.engine}.`);
 }
 
 async function queryAction(
@@ -1067,65 +1019,6 @@ async function queryAction(
   if (outcome.error) {
     console.error(`⚠ engine "${outcome.engine}" failed: ${outcome.error} — used native (${hits.length} results)`);
   }
-}
-
-async function pluginInstallAction(
-  spec: string,
-  opts: { setup: boolean; default: boolean; prefetchModels?: boolean },
-): Promise<void> {
-  const { record, setup, defaulted } = await installPlugin(spec, {
-    setup: opts.setup,
-    setDefault: opts.default,
-    prefetchModels: opts.prefetchModels,
-  });
-  console.log(`Installed "${record.name}"${record.version ? ` v${record.version}` : ''}`);
-  if (!opts.setup) {
-    console.log('Skipped setup (--no-setup) — run: diffwiki search index');
-  } else if (setup && !setup.ready) {
-    const reason = setup.steps.find((s) => !s.ok)?.message ?? 'setup did not complete';
-    console.log(`⚠ Not ready: ${reason}`);
-    console.log('  -> run: diffwiki doctor');
-  }
-  if (defaulted) {
-    console.log(
-      `Set "${record.name}" as the default search engine (change: diffwiki config set defaultSearch <engine[:type]>)`,
-    );
-  }
-}
-
-async function pluginRegisterAction(name: string, opts: { command: string[] }): Promise<void> {
-  const record = await registerPlugin(name, opts.command);
-  console.log(`Registered "${record.name}" -> ${record.command.join(' ')}`);
-}
-
-async function pluginListAction(): Promise<void> {
-  const installed = await listPlugins();
-  const installedNames = new Set(installed.map((p) => p.name));
-
-  console.log('Installed:');
-  if (installed.length === 0) {
-    console.log('  (none)');
-  } else {
-    for (const p of installed) {
-      console.log(
-        `  ${p.name}\t${p.kind}\t${p.version ?? '-'}\tenabled=${p.enabled}\tmanaged=${!!p.managed}\tspawnable=${p.spawnable}`,
-      );
-    }
-  }
-
-  const available = listAvailablePlugins().filter((k) => !installedNames.has(k.name));
-  if (available.length > 0) {
-    console.log('\nAvailable (install with: diffwiki plugin install <name>):');
-    for (const k of available) {
-      console.log(`  ${k.name}\t[${k.kind}]\t${k.description}`);
-      console.log(`    requires ${k.requires ?? 'nothing'}`);
-    }
-  }
-}
-
-async function pluginRemoveAction(name: string): Promise<void> {
-  await removePlugin(name);
-  console.log(`Removed "${name}"`);
 }
 
 async function exportAction(opts: {
@@ -1204,9 +1097,7 @@ async function applyDoctorFixes(quiet: boolean): Promise<void> {
     return;
   }
 
-  if (!quiet) console.log('Repairing plugins, UI server, and bundled assets…');
-  const repairs = await repairPlugins();
-  if (!quiet) printPluginRepairs(repairs);
+  if (!quiet) console.log('Repairing UI server and bundled assets…');
   const uiFix = await reconcileUiServer({ restart: true });
   if (!quiet) printUiFixResult(uiFix);
   await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
@@ -1215,16 +1106,6 @@ async function applyDoctorFixes(quiet: boolean): Promise<void> {
     console.log(`! skills · ${skillsFix.error}`);
   }
   if (!quiet) console.log('');
-}
-
-function printPluginRepairs(repairs: Awaited<ReturnType<typeof repairPlugins>>): void {
-  for (const r of repairs) {
-    for (const step of r.setup.steps) {
-      console.log(
-        `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
-      );
-    }
-  }
 }
 
 function printUiFixResult(uiFix: Awaited<ReturnType<typeof reconcileUiServer>>): void {
@@ -1240,7 +1121,7 @@ async function collectRuntimeDiagnostics(): Promise<{
   shims: Awaited<ReturnType<typeof detectShims>>;
   extraDiagnostics: Diagnostic[];
 }> {
-  const extraDiagnostics: Diagnostic[] = [];
+  const extraDiagnostics: Diagnostic[] = [...(await checkSearchHealth())];
   const uiInspection = await inspectUiServer();
   if (uiInspection.status === 'current' && uiInspection.state) {
     extraDiagnostics.push({
