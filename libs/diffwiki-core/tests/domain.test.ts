@@ -22,7 +22,6 @@ import {
   removeWiki,
   setConfigValue,
   setTags,
-  slugify,
   updateArticleBody,
   WikiNotFoundError,
   WikiReadOnlyError,
@@ -59,13 +58,6 @@ async function seedWiki(slug: string, opts?: { writable?: boolean; managed?: boo
   await registerWiki(entry);
   return entry;
 }
-
-describe('slugify', () => {
-  it('slugs headings and titles', () => {
-    expect(slugify('# Hello, World!')).toBe('hello-world');
-    expect(slugify('   ')).toBe('untitled');
-  });
-});
 
 describe('target parsing', () => {
   it('parses add targets with optional wiki', () => {

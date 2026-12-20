@@ -32,7 +32,6 @@ export * from './meta';
 
 // Registry, wikis, and migration
 export * from './registry';
-export * from './slugify';
 export * from './frontmatter';
 export * from './wikis';
 export * from './migrations/first-class-wikis';
