@@ -1,4 +1,11 @@
-import { DiffwikiError, ensureHome, SyncConflictError } from 'diffwiki-core';
+import {
+  ChecksumVerificationError,
+  DiffwikiError,
+  MigrationDefinitionError,
+  TargetConflictError,
+  ensureHome,
+  SyncConflictError,
+} from 'diffwiki-core';
 import { detectUiDriftLocal } from './ui-server';
 import { version as cliVersion } from './version';
 
@@ -40,7 +47,12 @@ export function withErrors<A extends unknown[]>(
         process.exitCode = 1;
         return;
       }
-      if (error instanceof DiffwikiError) {
+      if (
+        error instanceof DiffwikiError ||
+        error instanceof ChecksumVerificationError ||
+        error instanceof TargetConflictError ||
+        error instanceof MigrationDefinitionError
+      ) {
         const prefix = error.name === 'DiffwikiError' ? '' : `${error.name}: `;
         console.error(`✖ ${prefix}${error.message}`);
         process.exitCode = 1;

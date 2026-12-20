@@ -43,10 +43,6 @@ export interface AppliedMigration {
   fromVersion: string;
   toVersion: string;
   appliedAt: string;
-  summary?: string;
-  copiedFiles?: number;
-  verifiedChecksums?: number;
-  legacyPathsRetained?: string[];
 }
 
 export interface AssetRefreshResult {

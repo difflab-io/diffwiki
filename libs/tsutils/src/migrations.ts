@@ -1,6 +1,7 @@
 /**
  * Generic SemVer-keyed migration pipeline primitives.
  *
+ * A migration step's `apply(ctx)` resolves on success or throws on failure.
  * Keeps version selection, context construction, sequential execution, and
  * optional rollback hooks decoupled from domain-specific storage details.
  *
@@ -23,44 +24,39 @@ export interface MigrationContextFactory<TState, TExtra extends object = Record<
   build(base: MigrationContextBase<TState>): MigrationContextBase<TState> & TExtra;
 }
 
-export interface MigrationStep<TCtx, TOutcome = void> {
+export interface MigrationStep<TCtx> {
   id: string;
   fromVersion: string;
   toVersion: string;
   description?: string;
-  apply(ctx: TCtx): Promise<TOutcome | void>;
-  rollback?(ctx: TCtx, error: unknown): Promise<void>;
+  apply(ctx: TCtx): Promise<void> | void;
+  rollback?(ctx: TCtx, error: unknown): Promise<void> | void;
 }
 
-export interface RunMigrationPipelineOptions<TState, TExtra extends object, TOutcome> {
-  currentVersion: string;
-  targetVersion: string;
-  appliedIds: ReadonlySet<string>;
-  migrations: readonly MigrationStep<MigrationContextBase<TState> & TExtra, TOutcome>[];
-  state: TState;
-  dryRun?: boolean;
-  options?: Record<string, unknown>;
-  contextFactory: MigrationContextFactory<TState, TExtra>;
-  onStepStart?: (step: MigrationStep<MigrationContextBase<TState> & TExtra, TOutcome>, dryRun: boolean) => void;
-  onStepApplied?: (
-    step: MigrationStep<MigrationContextBase<TState> & TExtra, TOutcome>,
-    outcome: TOutcome | undefined,
-    nextVersion: string,
-  ) => Promise<void> | void;
-}
-
-export interface PipelineStepExecution<TOutcome> {
+export interface AppliedMigrationStep {
   id: string;
   fromVersion: string;
   toVersion: string;
   appliedAt: string;
-  outcome?: TOutcome;
 }
 
-export interface MigrationPipelineResult<TOutcome> {
+export interface RunMigrationPipelineOptions<TState, TExtra extends object> {
+  currentVersion: string;
+  targetVersion: string;
+  appliedIds: ReadonlySet<string>;
+  migrations: readonly MigrationStep<MigrationContextBase<TState> & TExtra>[];
+  state: TState;
+  dryRun?: boolean;
+  options?: Record<string, unknown>;
+  contextFactory: MigrationContextFactory<TState, TExtra>;
+  onStepStart?: (step: MigrationStep<MigrationContextBase<TState> & TExtra>, dryRun: boolean) => void;
+  onStepApplied?: (step: AppliedMigrationStep, nextVersion: string) => Promise<void> | void;
+}
+
+export interface MigrationPipelineResult {
   fromVersion: string;
   finalVersion: string;
-  steps: PipelineStepExecution<TOutcome>[];
+  steps: AppliedMigrationStep[];
 }
 
 export class MigrationDefinitionError extends Error {
@@ -87,9 +83,7 @@ export function defineMigrationContext<TState, TExtra extends object = Record<st
 }
 
 /** Define and validate a SemVer-keyed migration step (with optional rollback). */
-export function defineMigration<TCtx, TOutcome = void>(
-  migration: MigrationStep<TCtx, TOutcome>,
-): MigrationStep<TCtx, TOutcome> {
+export function defineMigration<TCtx>(migration: MigrationStep<TCtx>): MigrationStep<TCtx> {
   if (!migration.id || !migration.id.trim()) {
     throw new MigrationDefinitionError('migration id must be a non-empty string');
   }
@@ -113,12 +107,12 @@ export function defineMigration<TCtx, TOutcome = void>(
  * Select unapplied migrations where `fromVersion <= currentVersion < toVersion <= targetVersion`,
  * ordered by ascending `toVersion` (preserving declaration order on ties).
  */
-export function selectPendingMigrations<TCtx, TOutcome>(
+export function selectPendingMigrations<TCtx>(
   currentVersion: string,
   targetVersion: string,
   appliedIds: ReadonlySet<string>,
-  migrations: readonly MigrationStep<TCtx, TOutcome>[],
-): MigrationStep<TCtx, TOutcome>[] {
+  migrations: readonly MigrationStep<TCtx>[],
+): MigrationStep<TCtx>[] {
   return migrations
     .map((m, index) => ({ m, index }))
     .filter(({ m }) => {
@@ -136,18 +130,19 @@ export function selectPendingMigrations<TCtx, TOutcome>(
 /**
  * Execute all pending migrations in ascending SemVer order.
  * If a step throws during a non-dry-run execution, invokes `rollback` on the
- * failing step and any previously applied steps in this batch (reverse order).
+ * failing step and any previously applied steps in this batch (reverse order),
+ * then rethrows the original error.
  */
-export async function runMigrationPipeline<TState, TExtra extends object, TOutcome>(
-  opts: RunMigrationPipelineOptions<TState, TExtra, TOutcome>,
-): Promise<MigrationPipelineResult<TOutcome>> {
+export async function runMigrationPipeline<TState, TExtra extends object>(
+  opts: RunMigrationPipelineOptions<TState, TExtra>,
+): Promise<MigrationPipelineResult> {
   const dryRun = Boolean(opts.dryRun);
   for (const m of opts.migrations) defineMigration(m);
 
   const pending = selectPendingMigrations(opts.currentVersion, opts.targetVersion, opts.appliedIds, opts.migrations);
-  const steps: PipelineStepExecution<TOutcome>[] = [];
+  const steps: AppliedMigrationStep[] = [];
   const rollbackStack: Array<{
-    step: MigrationStep<MigrationContextBase<TState> & TExtra, TOutcome>;
+    step: MigrationStep<MigrationContextBase<TState> & TExtra>;
     ctx: MigrationContextBase<TState> & TExtra;
   }> = [];
   let currentVersion = opts.currentVersion;
@@ -163,20 +158,20 @@ export async function runMigrationPipeline<TState, TExtra extends object, TOutco
     });
 
     try {
-      const outcome = (await step.apply(ctx)) ?? undefined;
+      await step.apply(ctx);
       rollbackStack.push({ step, ctx });
       const nextVersion = maxSemver(currentVersion, step.toVersion);
-      if (!dryRun) {
-        await opts.onStepApplied?.(step, outcome, nextVersion);
-      }
-      currentVersion = nextVersion;
-      steps.push({
+      const record: AppliedMigrationStep = {
         id: step.id,
         fromVersion: step.fromVersion,
         toVersion: step.toVersion,
         appliedAt: new Date().toISOString(),
-        outcome,
-      });
+      };
+      if (!dryRun) {
+        await opts.onStepApplied?.(record, nextVersion);
+      }
+      currentVersion = nextVersion;
+      steps.push(record);
     } catch (err) {
       if (!dryRun) {
         await rollbackBatch([{ step, ctx }, ...rollbackStack.reverse()], err);
@@ -194,8 +189,8 @@ export async function runMigrationPipeline<TState, TExtra extends object, TOutco
 
 // helpers ---------------------------------------------------------------------
 
-async function rollbackBatch<TCtx, TOutcome>(
-  entries: ReadonlyArray<{ step: MigrationStep<TCtx, TOutcome>; ctx: TCtx }>,
+async function rollbackBatch<TCtx>(
+  entries: ReadonlyArray<{ step: MigrationStep<TCtx>; ctx: TCtx }>,
   error: unknown,
 ): Promise<void> {
   const seen = new Set<string>();

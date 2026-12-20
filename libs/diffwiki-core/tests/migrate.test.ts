@@ -5,12 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  ChecksumVerificationError,
   defineMigration,
   ensureHome,
-  MigrationVerificationError,
   readConfig,
   runMigrations,
   sha256File,
+  type MigrationContext,
   type MigrationRunResult,
 } from '../src';
 
@@ -100,6 +101,7 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
   let beforeTree: Record<string, { bytes: number; sha256: string }>;
   let afterTree: Record<string, { bytes: number; sha256: string }>;
   let runResult: MigrationRunResult;
+  let verifiedCounts = { copiedFiles: 0, verifiedChecksums: 0 };
   const executionOrder: string[] = [];
 
   beforeAll(async () => {
@@ -123,20 +125,19 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
     );
     beforeTree = await listFilesWithHashes(home);
 
-    const housekeeping = defineMigration({
+    const housekeeping = defineMigration<MigrationContext>({
       id: 'cache-housekeeping',
       fromVersion: '0.22.0',
       toVersion: '0.24.0',
       description: 'Write housekeeping marker without changing schema',
       async apply(ctx) {
         executionOrder.push('cache-housekeeping');
-        if (ctx.dryRun) return { summary: 'would write housekeeping marker' };
+        if (ctx.dryRun) return;
         await ctx.atomicWriteFile(path.join(ctx.home, 'housekeeping.txt'), 'cleaned-v0.24.0\n');
-        return { summary: 'wrote housekeeping marker' };
       },
     });
 
-    const layoutCopy = defineMigration({
+    const layoutCopy = defineMigration<MigrationContext>({
       id: 'collections-to-wikis',
       fromVersion: '0.0.0',
       toVersion: '0.23.0',
@@ -145,15 +146,9 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
         executionOrder.push('collections-to-wikis');
         const targetDir = path.join(ctx.home, 'wikis', 'personal');
         await ctx.assertTargetFree(targetDir);
-        if (ctx.dryRun) return { summary: 'would copy collections into wikis/personal' };
+        if (ctx.dryRun) return;
         const copied = await ctx.copyTreeVerified(path.join(ctx.home, 'collections'), targetDir);
-        const verified = await ctx.verifyCopies(copied);
-        return {
-          summary: 'copied legacy collections into wikis/personal',
-          copiedFiles: verified.copiedFiles,
-          verifiedChecksums: verified.verifiedChecksums,
-          legacyPathsRetained: [path.join(ctx.home, 'collections'), path.join(ctx.home, 'registry.json')],
-        };
+        verifiedCounts = await ctx.verifyCopies(copied);
       },
     });
 
@@ -171,6 +166,7 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
         beforeTree,
         afterTree,
         runResult,
+        verifiedCounts,
         configAfter: await readConfig(home),
       },
       [
@@ -178,8 +174,7 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
         `Home: ${home}`,
         `Status: ${runResult.status}`,
         `Execution order: ${executionOrder.join(' -> ')}`,
-        `Copied / verified files: ${runResult.copiedFiles} / ${runResult.verifiedChecksums}`,
-        `Legacy paths retained: ${runResult.legacyPathsRetained.join(', ')}`,
+        `Copied / verified files: ${verifiedCounts.copiedFiles} / ${verifiedCounts.verifiedChecksums}`,
         `Before files: ${Object.keys(beforeTree).join(', ')}`,
         `After files:  ${Object.keys(afterTree).join(', ')}`,
       ],
@@ -227,7 +222,7 @@ describe('given a failing copy verification mid-pipeline', () => {
     await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.22.0' }, null, 2), 'utf8');
     beforeSource = await sha256File(srcFile);
 
-    const tamperedStep = defineMigration({
+    const tamperedStep = defineMigration<MigrationContext>({
       id: 'tampered-copy',
       fromVersion: '0.0.0',
       toVersion: '0.23.0',
@@ -251,9 +246,9 @@ describe('given a failing copy verification mid-pipeline', () => {
     await fs.rm(home, { recursive: true, force: true });
   });
 
-  it('then runMigrations rejects with MigrationVerificationError', () => {
+  it('then runMigrations rejects with ChecksumVerificationError', () => {
     // Assert
-    expect(caughtError).toBeInstanceOf(MigrationVerificationError);
+    expect(caughtError).toBeInstanceOf(ChecksumVerificationError);
   });
 
   it('then config.json stays at the prior version', async () => {
@@ -287,13 +282,12 @@ describe('given isolated homes for dry-run and patch-bump checks', () => {
     // Arrange
     await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.22.0' }, null, 2), 'utf8');
     let sawDryRun = false;
-    const step = defineMigration({
+    const step = defineMigration<MigrationContext>({
       id: 'dry-run-step',
       fromVersion: '0.22.0',
       toVersion: '0.23.0',
-      async apply(ctx) {
+      apply(ctx) {
         sawDryRun = ctx.dryRun;
-        return { summary: 'planned work' };
       },
     });
 

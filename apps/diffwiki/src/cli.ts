@@ -1183,10 +1183,7 @@ async function migrateAction(opts: { target?: string; dryRun?: boolean; json?: b
   const verb = result.dryRun ? 'Planned' : 'Applied';
   console.log(`${verb} ${result.steps.length} migration(s) (${result.fromVersion ?? 'fresh'} → ${result.toVersion}):`);
   for (const step of result.steps) {
-    console.log(`  ✓ ${step.id} (${step.fromVersion} → ${step.toVersion})${step.summary ? ` — ${step.summary}` : ''}`);
-  }
-  if (result.legacyPathsRetained.length > 0) {
-    console.log(`Retained legacy path(s): ${result.legacyPathsRetained.join(', ')}`);
+    console.log(`  ✓ ${step.id} (${step.fromVersion} → ${step.toVersion})`);
   }
 }
 

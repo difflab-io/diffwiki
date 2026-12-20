@@ -21,13 +21,13 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Keep custom UI primitives in private `libs/ui` (`@diffwiki/ui`) free of
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
+- Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a subdirectory with sub-docs for complex libs and apps), scaffolded with the Difflab `software-architecture-design` template.
 
 ## Tests
 
-Organize each test into `// Arrange`, `// Act`, and `// Assert` sections.
-Keep setup in Arrange, the behavior under test in Act, and checks in Assert.
-Split independent behaviors into separate tests rather than interleaving actions
-and assertions. Shared setup and cleanup can remain in test hooks.
+- Colocate unit and integration tests beside source files as `*.spec.ts`; place end-to-end suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`).
+- Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
+- Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
 
 ## TypeScript modules
 

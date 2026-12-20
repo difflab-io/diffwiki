@@ -143,7 +143,7 @@ export async function runUpdate(opts: UpdateOptions): Promise<UpdateReport> {
 
   if (opts.migrateOnly) {
     const migrations = await runMigrations({ home, dryRun, targetVersion: resolveTargetVersion(cliVersion) });
-    return { mode: 'migrate-only', dryRun, cliVersion, home, migrations, warnings: [...migrations.warnings] };
+    return { mode: 'migrate-only', dryRun, cliVersion, home, migrations, warnings: [] };
   }
 
   if (opts.check) {
@@ -230,7 +230,6 @@ async function runPostInstallTasks(
     dryRun: opts.dryRun,
     targetVersion: resolveTargetVersion(cliVersion),
   });
-  warnings.push(...migrations.warnings);
 
   const ui = await reconcileUiServer({
     expectedVersion: cliVersion,

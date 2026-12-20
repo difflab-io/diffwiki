@@ -28,8 +28,8 @@
   "scripts": {
     "build": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint src tests --no-error-on-unmatched-pattern && tsc --noEmit",
-    "lint:fix": "eslint src tests --no-error-on-unmatched-pattern --fix"
+    "lint": "eslint src --no-error-on-unmatched-pattern && tsc --noEmit",
+    "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
   },
   "devDependencies": {
     "@types/node": "^22.0.0"

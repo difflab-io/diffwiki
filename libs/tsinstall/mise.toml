@@ -31,10 +31,10 @@ run = "bun run lint:fix"
 description = "Format @diffwiki/tsinstall files"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --write "libs/tsinstall/{src,tests}/**/*.ts"'
+run = 'bunx prettier --write "libs/tsinstall/src/**/*.ts"'
 
 [tasks."format:check"]
 description = "Check formatting for @diffwiki/tsinstall"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --check "libs/tsinstall/{src,tests}/**/*.ts"'
+run = 'bunx prettier --check "libs/tsinstall/src/**/*.ts"'

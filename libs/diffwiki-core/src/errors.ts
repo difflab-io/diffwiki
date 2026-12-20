@@ -131,19 +131,3 @@ export class HomeVersionTooNewError extends DiffwikiError {
     this.targetVersion = targetVersion;
   }
 }
-
-export class MigrationVerificationError extends DiffwikiError {
-  readonly mismatches: string[];
-
-  constructor(detail: string, mismatches: string[] = []) {
-    const suffix = mismatches.length > 0 ? `\n${mismatches.map((m) => `  - ${m}`).join('\n')}` : '';
-    super(`migration verification failed: ${detail}${suffix}`);
-    this.mismatches = mismatches;
-  }
-}
-
-export class MigrationConflictError extends DiffwikiError {
-  constructor(detail: string) {
-    super(`migration conflict: ${detail}`);
-  }
-}
