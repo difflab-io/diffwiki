@@ -1,11 +1,5 @@
-import {
-  listSearchModes,
-  listWikis,
-  resolveDefaultSearchMode,
-  search,
-  showSystemEnabled,
-  type SearchMode,
-} from 'diffwiki-core';
+import { listWikis, showSystemEnabled } from 'diffwiki-core';
+import { listSearchModes, resolveDefaultSearchMode, search, type SearchMode } from 'diffwiki-search';
 import { hitToResult } from '../search';
 import type { SearchResultItem } from '../types';
 

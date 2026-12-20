@@ -4,7 +4,7 @@
   import { Check, ChevronDown, Folder, X } from 'lucide-svelte';
   import { Badge, Popover, PopoverContent, PopoverTrigger } from '@cloudvoyant/helical-svelte';
   import { buttonVariants } from '@cloudvoyant/helical-ui';
-  import type { SearchMode } from 'diffwiki-core';
+  import type { SearchMode } from 'diffwiki-search';
   import { IS_STATIC, loadSearch, type SearchResponse } from '$lib/data-source';
   import { withBase } from '$lib/paths';
   import type { WikiInfo } from '$lib/types';
@@ -54,7 +54,7 @@
   const currentModeKey = $derived(paramEngine && paramType ? `${paramEngine}:${paramType}` : defaultModeKey);
   const selectedWiki = $derived(paramW ? wikis.find((w) => w.slug === paramW) : undefined);
   const wikiLabel = $derived(selectedWiki ? (selectedWiki.title ?? selectedWiki.slug) : paramW);
-  const currentMode = $derived(modes.find((m) => `${m.plugin}:${m.type}` === currentModeKey));
+  const currentMode = $derived(modes.find((m) => `${m.engine}:${m.type}` === currentModeKey));
   const isNonDefaultMode = $derived(currentModeKey !== defaultModeKey);
   const hasPills = $derived(Boolean(paramW || paramPrefix || (isNonDefaultMode && currentMode)));
 
@@ -227,8 +227,8 @@
             {/snippet}
           </PopoverTrigger>
           <PopoverContent class="w-48 p-1" role="menu">
-            {#each modes as m (`${m.plugin}:${m.type}`)}
-              {@const key = `${m.plugin}:${m.type}`}
+            {#each modes as m (`${m.engine}:${m.type}`)}
+              {@const key = `${m.engine}:${m.type}`}
               <button
                 type="button"
                 role="menuitem"

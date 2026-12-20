@@ -11,7 +11,8 @@
   "dependencies": {
     "@diffwiki/tsinstall": "workspace:*",
     "@diffwiki/tsutils": "workspace:*",
-    "diffwiki-core": "workspace:*"
+    "diffwiki-core": "workspace:*",
+    "diffwiki-search": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0"

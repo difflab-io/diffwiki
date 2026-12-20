@@ -36,7 +36,7 @@ import { PROJECT_CONFIG_FILE } from './project';
 import { readRegistry, registerWiki, unregisterWiki } from './registry';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
 import { slugify } from './slugify';
-import type { Audience, PluginEvent, WikiEntry, WikiSource } from './types';
+import type { Audience, WikiEntry, WikiSource } from './types';
 
 // types -----------------------------------------------------------------------
 
@@ -256,7 +256,6 @@ export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
   };
   await registerWiki(entry);
   log.debug(`initialized local wiki "${entry.slug}" at ${entry.path} (writable=${entry.writable})`);
-  void fireHook('wiki-added', entry.slug);
   return entry;
 }
 
@@ -323,7 +322,6 @@ export async function removeWiki(slug: string, opts?: RemoveWikiOptions): Promis
   if (config.defaultWiki === entry.slug) {
     await clearConfigValue('defaultWiki');
   }
-  void fireHook('wiki-removed', entry.slug);
   return entry;
 }
 
@@ -403,7 +401,6 @@ async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<Wi
   log.debug(
     `added local wiki "${entry.slug}" via ${discovered.detectedVia} (${entry.path}, writable=${entry.writable})`,
   );
-  void fireHook('wiki-added', entry.slug);
   return entry;
 }
 
@@ -463,7 +460,6 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
     log.debug(
       `added remote wiki "${entry.slug}" from ${parsed.remoteUrl} via ${discovered.detectedVia} (writable=${entry.writable})`,
     );
-    void fireHook('wiki-added', entry.slug);
     return entry;
   } catch (err) {
     if (cloned) {
@@ -489,13 +485,4 @@ async function allocateSlug(raw: string, strict: boolean): Promise<string> {
     n += 1;
   }
   return candidate;
-}
-
-async function fireHook(event: PluginEvent, wiki: string): Promise<void> {
-  try {
-    const { emitPluginEvent } = await import('./plugins/events');
-    await emitPluginEvent(event, wiki);
-  } catch {
-    /* never let a hook failure surface into a mutation */
-  }
 }

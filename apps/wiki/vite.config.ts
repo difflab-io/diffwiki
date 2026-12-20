@@ -28,10 +28,10 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    exclude: ['diffwiki-core'],
+    exclude: ['diffwiki-core', 'diffwiki-search'],
   },
   ssr: {
-    external: ['diffwiki-core', 'chokidar'],
+    external: ['diffwiki-core', 'diffwiki-search', 'chokidar'],
   },
   plugins: [tailwindcss(), sveltekit()],
 });

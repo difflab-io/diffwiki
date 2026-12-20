@@ -38,6 +38,7 @@
     "chokidar": "^4.0.0",
     "d3-force": "^3.0.0",
     "diffwiki-core": "workspace:*",
+    "diffwiki-search": "workspace:*",
     "lucide-svelte": "^0.577.0",
     "mermaid": "^11.0.0",
     "tailwindcss": "^4.3.3",

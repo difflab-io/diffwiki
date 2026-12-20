@@ -9,22 +9,22 @@ run = 'echo "Workspace dependencies installed"'
 
 [tasks.dev]
 description = "Run diffwiki-app Vite dev server"
-depends = ["install", "//libs/diffwiki-core:build"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = "bun run dev"
 
 [tasks.build]
 description = "Build diffwiki-app"
-depends = ["install", "//libs/diffwiki-core:build", "//libs/tsutils:build", "//libs/ui:build"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-search:build", "//libs/tsutils:build", "//libs/ui:build"]
 run = "bun run build"
 
 [tasks.test]
 description = "Run diffwiki-app unit tests"
-depends = ["install", "//libs/diffwiki-core:build"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = "bun run test"
 
 [tasks.lint]
 description = "Lint and typecheck diffwiki-app"
-depends = ["install"]
+depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-search:build"]
 run = "bun run lint"
 
 [tasks."lint:fix"]
@@ -65,8 +65,14 @@ bun -e '
   if (pkg.dependencies?.["diffwiki-core"] === "workspace:*") {
     pkg.dependencies["diffwiki-core"] = process.argv[1];
   }
+  if (pkg.dependencies?.["diffwiki-search"] === "workspace:*") {
+    pkg.dependencies["diffwiki-search"] = process.argv[1];
+  }
   if (pkg.devDependencies?.["@diffwiki/ui"]) {
     delete pkg.devDependencies["@diffwiki/ui"];
+  }
+  if (pkg.devDependencies?.["@diffwiki/tsutils"]) {
+    delete pkg.devDependencies["@diffwiki/tsutils"];
   }
   fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 ' "$version"
@@ -113,8 +119,14 @@ bun -e '
   if (pkg.dependencies?.["diffwiki-core"] === "workspace:*") {
     pkg.dependencies["diffwiki-core"] = process.argv[1];
   }
+  if (pkg.dependencies?.["diffwiki-search"] === "workspace:*") {
+    pkg.dependencies["diffwiki-search"] = process.argv[1];
+  }
   if (pkg.devDependencies?.["@diffwiki/ui"]) {
     delete pkg.devDependencies["@diffwiki/ui"];
+  }
+  if (pkg.devDependencies?.["@diffwiki/tsutils"]) {
+    delete pkg.devDependencies["@diffwiki/tsutils"];
   }
   fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 ' "$version"

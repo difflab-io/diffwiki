@@ -1,0 +1,50 @@
+{
+  "name": "diffwiki-search",
+  "version": "0.20.0",
+  "description": "Search indexing, BM25 ranking, ripgrep fuzzy search, and qmd semantic/hybrid search for diffwiki",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/difflab-io/diffwiki.git",
+    "directory": "libs/diffwiki-search"
+  },
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./bm25": {
+      "types": "./dist/bm25.d.ts",
+      "import": "./dist/bm25.js",
+      "require": "./dist/bm25.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint src --no-error-on-unmatched-pattern && tsc --noEmit",
+    "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
+  },
+  "dependencies": {
+    "diffwiki-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@diffwiki/tsutils": "workspace:*",
+    "@types/node": "^22.0.0"
+  }
+}

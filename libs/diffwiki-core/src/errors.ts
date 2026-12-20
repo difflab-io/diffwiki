@@ -68,8 +68,6 @@ export class InvalidTargetError extends DiffwikiError {
   }
 }
 
-export class PluginError extends DiffwikiError {}
-
 export class WorktreeNotAllowedError extends DiffwikiError {
   constructor(root: string) {
     super(`refusing to add a linked worktree — add the source repository instead (${root})`);

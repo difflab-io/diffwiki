@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import { atomicWriteFile } from '@diffwiki/tsutils/server/fsx';
 import { DiffwikiError, WikiNotFoundError } from './errors';
 import { configPath, resolveHome } from './paths';
-import { listEnabledPlugins } from './plugins/registry';
 import { readRegistry } from './registry';
 import { NATIVE_ENGINE } from './types';
 import type { Config } from './types';
@@ -35,14 +34,11 @@ export async function setConfigValue(key: string, value: string): Promise<void> 
     }
   }
   if (key === 'defaultSearch') {
-    const engine = value.split(':')[0];
-    if (engine !== NATIVE_ENGINE) {
-      const enabled = await listEnabledPlugins('search');
-      if (!enabled.some((p) => p.name === engine)) {
-        console.warn(
-          `! defaultSearch "${value}" names an engine that is not installed/enabled — native will be used until it is`,
-        );
-      }
+    const engine = value.split(':')[0].toLowerCase();
+    if (engine !== NATIVE_ENGINE && !KNOWN_SEARCH_ENGINES.has(engine)) {
+      console.warn(
+        `! defaultSearch "${value}" is not a built-in search engine (native, ripgrep, qmd) — native will be used`,
+      );
     }
   }
   const config = (await readConfig()) as Record<string, unknown>;
@@ -75,6 +71,7 @@ export async function showSystemEnabled(): Promise<boolean> {
 // helpers ---------------------------------------------------------------------
 
 const RESERVED_CONFIG_KEYS = new Set(['version', 'appliedMigrations', 'assetChecksums']);
+const KNOWN_SEARCH_ENGINES = new Set(['native', 'ripgrep', 'qmd', 'diffwiki-ripgrep', 'diffwiki-qmd']);
 
 function isMissing(err: unknown): boolean {
   return (err as NodeJS.ErrnoException)?.code === 'ENOENT';

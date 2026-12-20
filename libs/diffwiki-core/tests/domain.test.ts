@@ -15,7 +15,6 @@ import {
   NoDefaultWikiError,
   parseAddTarget,
   parsePathTarget,
-  query,
   readProjectConfig,
   registerWiki,
   removeArticle,
@@ -199,27 +198,6 @@ describe('wikis & articles', () => {
     expect(updated.body).toContain('Updated');
     expect(updated.tags).toEqual(['react', 'tanstack']);
     expect(removed).toBe(created.path);
-  });
-});
-
-describe('query (native BM25 + wiki and prefix filters)', () => {
-  it('matches on title, tags, and filters by wiki and path prefix', async () => {
-    await seedWiki('personal');
-    await seedWiki('other');
-    await createArticle({ target: 'personal/svelte:Runes Guide', tags: ['svelte'], body: '# Runes\n' });
-    await createArticle({ target: 'personal/ts:Type Narrowing', tags: ['typescript'], body: '# Narrowing\n' });
-    await createArticle({ target: 'other/svelte:Svelte Note', tags: ['svelte'], body: '# Other\n' });
-
-    const byPrefix = await query('', { wiki: 'personal', prefix: 'svelte' });
-    expect(byPrefix.map((h) => h.title)).toEqual(['Runes Guide']);
-    expect(byPrefix.every((h) => h.wiki === 'personal')).toBe(true);
-
-    const all = await query('');
-    expect(all).toHaveLength(3);
-  });
-
-  it('errors on an unregistered explicit wiki instead of returning nothing', async () => {
-    await expect(query('anything', { wiki: 'ghost' })).rejects.toBeInstanceOf(WikiNotFoundError);
   });
 });
 

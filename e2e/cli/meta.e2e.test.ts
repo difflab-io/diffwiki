@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildLinkGraph,
   buildNavTree,
-  buildSearchIndex,
   registerWiki,
   templatesDir,
   wikiMetaDir,
   wikisDir,
   type Audience,
 } from 'diffwiki-core';
+import { buildSearchIndex } from 'diffwiki-search';
 import { run } from './helpers';
 
 let home: string;

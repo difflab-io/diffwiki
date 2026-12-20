@@ -40,14 +40,6 @@ export function templatesDir(home = resolveHome()): string {
   return path.join(home, 'templates');
 }
 
-export function pluginsDir(home = resolveHome()): string {
-  return path.join(home, 'plugins');
-}
-
-export function pluginsRegistryPath(home = resolveHome()): string {
-  return path.join(home, 'plugins.json');
-}
-
 export function logsDir(home = resolveHome()): string {
   return path.join(home, 'logs');
 }

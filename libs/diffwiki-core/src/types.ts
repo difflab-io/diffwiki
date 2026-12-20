@@ -1,8 +1,9 @@
-import type { SearchExpansion } from './plugins/types';
-
 // types -----------------------------------------------------------------------
 
-export type { SearchExpansion };
+export interface SearchExpansion {
+  type: 'lex' | 'vec' | 'hyde';
+  query: string;
+}
 
 /** Audience axis — who an article is for. Private is never published; system is diffwiki-internal (hidden unless `showSystem`). Missing/invalid -> 'public'. */
 export type Audience = 'public' | 'private' | 'system';
@@ -202,8 +203,6 @@ export interface ArticleContent {
   isIndex: boolean;
 }
 
-export type PluginKind = 'search';
-
 export interface QueryOptions {
   engine?: string;
   /** Limit to a single wiki slug, or a set of slugs. Empty/undefined = all. */
@@ -241,68 +240,6 @@ export type DiagnosticLevel = 'ok' | 'warn' | 'error';
 export interface Diagnostic {
   level: DiagnosticLevel;
   message: string;
-}
-
-export interface PluginRecord {
-  name: string;
-  kind: PluginKind;
-  command: string[];
-  version?: string;
-  /** Capabilities cached at install/register time via the `describe` op. */
-  capabilities?: PluginCapabilities;
-  enabled: boolean;
-  managed?: boolean;
-}
-
-export interface PluginRegistryFile {
-  version: number;
-  plugins: PluginRecord[];
-}
-
-/** Capabilities a plugin advertises via the `describe` op, cached in the registry. */
-export interface PluginCapabilities {
-  /** Search types the plugin supports (e.g. `['keyword', 'semantic', 'hybrid']`). */
-  searchTypes: string[];
-  /** Whether the plugin supports filtering results by wiki. */
-  wikiFilter: boolean;
-  /** Whether the plugin handles lifecycle events (article/wiki mutations). */
-  events: boolean;
-}
-
-export interface PluginReadiness {
-  toolInstalled: boolean;
-  modelsPresent: boolean;
-  indexBuilt: boolean;
-  docsIndexed: number;
-  embeddingsPending: number;
-  firstSearchCost: 'instant' | 'model-load' | 'model-download';
-}
-
-export interface PluginHealth {
-  ready: boolean;
-  readiness?: PluginReadiness;
-  diagnostics: Diagnostic[];
-}
-
-export interface SearchMode {
-  plugin: string;
-  type: string;
-  label: string;
-}
-
-export type PluginEvent = 'wiki-added' | 'wiki-removed' | 'article-created' | 'article-updated' | 'article-removed';
-
-/**
- * Host-side facade for a search plugin. Each method is backed by a one-shot
- * subprocess invocation — there is no persistent process and no `close()`.
- */
-export interface SearchProvider {
-  name: string;
-  capabilities: PluginCapabilities;
-  handleSearch(term: string, wikis: WikiEntry[], opts?: QueryOptions): Promise<QueryHit[]>;
-  reindex(wikis: WikiEntry[], opts?: { embed?: boolean }): Promise<number>;
-  emitEvent(event: PluginEvent, wiki: string, relPath: string | undefined, wikis: WikiEntry[]): Promise<void>;
-  health(wikis: WikiEntry[]): Promise<PluginHealth>;
 }
 
 // ── Site view types (consumed by the wiki app + static exporter) ─────────────

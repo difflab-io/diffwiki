@@ -139,7 +139,6 @@ describe.skipIf(!built)('first-command home init (packaged bin, npx parity)', ()
     expect(existsSync(path.join(home, 'wikis.json')), 'wikis.json seeded').toBe(true);
     expect(existsSync(path.join(home, 'config.json')), 'config.json seeded').toBe(true);
     expect(existsSync(path.join(home, 'wikis')), 'wikis/ created').toBe(true);
-    expect(existsSync(path.join(home, 'plugins')), 'plugins/ created').toBe(true);
     expect(existsSync(path.join(home, 'templates')), 'templates/ created').toBe(true);
 
     const registry = JSON.parse(await fs.readFile(path.join(home, 'wikis.json'), 'utf8'));
