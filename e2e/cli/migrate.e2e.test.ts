@@ -185,6 +185,7 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         'collections/notes/wip.md': '---\ntitle: WIP\nstatus: draft\n---\n# Draft\n',
         'collections/transcripts/session-1.md': '---\ntitle: Session 1\naudience: system\n---\n# Log\n',
         'collections/svelte/diagram.bin': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x42]),
+        'templates/guide-template.md': '---\ntitle: Guide Template\n---\n# Guide\n',
       };
       for (const [rel, content] of Object.entries(filesToCommit)) {
         const abs = path.join(homeDir, rel);
@@ -379,6 +380,16 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         // Act & Assert
         expect(await sha256File(personalMeta)).toBe(sourceHashes['meta/svelte/.meta/records/rec-1.md']);
         expect(await sha256File(extMeta)).toBe(sourceHashes['meta/ext-proj/.meta/records/rec-ext.md']);
+      });
+
+      it('then excludes legacy home templates/ and meta/ from wikis/personal/repo while keeping them at home root', async () => {
+        // Arrange
+        const personalRepo = path.join(homeDir, 'wikis', 'personal', 'repo');
+
+        // Act & Assert
+        await expect(fs.access(path.join(personalRepo, 'templates'))).rejects.toThrow();
+        await expect(fs.access(path.join(personalRepo, 'meta'))).rejects.toThrow();
+        await expect(fs.access(path.join(homeDir, 'templates', 'guide-template.md'))).resolves.toBeUndefined();
       });
 
       it('then keeps legacy collections/, registry.json, and meta/ byte-for-byte intact', async () => {

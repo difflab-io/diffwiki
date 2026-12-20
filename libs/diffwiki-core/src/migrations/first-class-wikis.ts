@@ -532,7 +532,7 @@ async function executeMigration(args: {
     log.debug(`copied and verified ${verifiedChecksums} file(s) with matching SHA-256 hashes`);
 
     if (hasGlobalContent) {
-      await finalizePersonalRepoGit(home, personalRepoPath, homeHasGit, runner);
+      await finalizePersonalRepoGit(home, personalRepoPath, homeHasGit, globalTopics, runner);
       const personalEntries = copiedEntries.filter((c) => c.targetPath.startsWith(personalRepoPath + path.sep));
       await ctx.verifyCopies(personalEntries);
     }
@@ -812,6 +812,7 @@ async function finalizePersonalRepoGit(
   legacyHome: string,
   personalRepo: string,
   hadLegacyGit: boolean,
+  globalTopics: ReadonlyMap<string, string>,
   runner: CommandRunner,
 ): Promise<void> {
   const nameRes = await runner('git', ['config', 'user.name'], { cwd: personalRepo });
@@ -824,12 +825,15 @@ async function finalizePersonalRepoGit(
   }
 
   if (hadLegacyGit) {
-    await runner(
-      'git',
-      ['rm', '-r', '-f', '--ignore-unmatch', 'collections', 'registry.json', 'config.json', 'plugins.json'],
-      { cwd: personalRepo },
-    );
-    for (const remnant of ['collections', 'registry.json', 'config.json', 'plugins.json']) {
+    const legacyRemnants = [
+      'collections',
+      'registry.json',
+      'config.json',
+      'plugins.json',
+      ...['templates', 'meta'].filter((dir) => !globalTopics.has(dir)),
+    ];
+    await runner('git', ['rm', '-r', '-f', '--ignore-unmatch', ...legacyRemnants], { cwd: personalRepo });
+    for (const remnant of legacyRemnants) {
       await fs.rm(path.join(personalRepo, remnant), { recursive: true, force: true }).catch(() => undefined);
     }
 
