@@ -1,11 +1,26 @@
-import { subscribe, type ArticleChange } from '$lib/server/watch';
-import type { RequestHandler } from './$types';
+import { Hono } from 'hono';
+import type { ArticleChange } from '../../watch';
+import type { WikiService } from '../services';
+import type { ApiEnv } from '../types';
 
-export const GET: RequestHandler = ({ request }) => {
+// api -------------------------------------------------------------------------
+
+export function createWatchRoutes(wikiService: WikiService, watchHeartbeatMs: number): Hono<ApiEnv> {
+  const app = new Hono<ApiEnv>();
+
+  app.get('/', (c) => buildWatchStreamResponse(c.req.raw, wikiService, watchHeartbeatMs));
+
+  return app;
+}
+
+// helpers ---------------------------------------------------------------------
+
+function buildWatchStreamResponse(request: Request, wikiService: WikiService, watchHeartbeatMs: number): Response {
   const encoder = new TextEncoder();
   let closed = false;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let unsubscribe: () => void = () => {};
+
   const cleanup = () => {
     if (closed) return;
     closed = true;
@@ -23,9 +38,12 @@ export const GET: RequestHandler = ({ request }) => {
           cleanup();
         }
       };
+
       safeEnqueue(encoder.encode(': connected\n\n'));
-      heartbeat = setInterval(() => safeEnqueue(encoder.encode(': ping\n\n')), 25_000);
-      unsubscribe = subscribe((c: ArticleChange) => safeEnqueue(encoder.encode(`data: ${JSON.stringify(c)}\n\n`)));
+      heartbeat = setInterval(() => safeEnqueue(encoder.encode(': ping\n\n')), watchHeartbeatMs);
+      unsubscribe = wikiService.subscribeWatch((change: ArticleChange) =>
+        safeEnqueue(encoder.encode(`data: ${JSON.stringify(change)}\n\n`)),
+      );
       request.signal.addEventListener('abort', () => {
         cleanup();
         try {
@@ -47,4 +65,4 @@ export const GET: RequestHandler = ({ request }) => {
       Connection: 'keep-alive',
     },
   });
-};
+}

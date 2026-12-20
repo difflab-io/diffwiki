@@ -236,7 +236,7 @@ const ready = await waitForHttp(`http://127.0.0.1:${port}`, { timeoutMs: 5000 })
 
 ### Testing
 
-Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `server/logx.spec.ts`, `server/netx.spec.ts`) guard invariants not exercised directly by E2E tests.
+Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `service.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `server/logx.spec.ts`, `server/netx.spec.ts`) guard invariants not exercised directly by E2E tests.
 
 ## References
 

@@ -41,6 +41,8 @@ Use `// types`, `// api`, and `// helpers` section labels, followed by a space
 and hyphens through column 80. Keep implementation details in helpers; exported
 functions and runtime constants belong in the API section. Omit empty sections.
 
+- Implement app-level server services as classes accepting an options object with injectable dependencies and an optional LogTape logger (defaulting to a scoped logger via `createLibLogger`), keeping pure domain logic in `libs/*`.
+
 ## Git
 
 Use Conventional Commits with an imperative subject of at most 72 characters.
