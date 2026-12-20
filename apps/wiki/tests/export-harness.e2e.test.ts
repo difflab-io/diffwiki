@@ -116,6 +116,38 @@ Run \`mise run dev\` to start the UI.
     'utf8',
   );
 
+  await fs.writeFile(
+    path.join(notesDir, 'secret-draft.md'),
+    `---
+title: Secret Draft
+status: draft
+tags:
+  - draft-only-tag
+---
+
+# Secret Draft
+
+Links back to [intro](/notes/intro) but must never appear in static graph or search.
+`,
+    'utf8',
+  );
+
+  await fs.writeFile(
+    path.join(notesDir, 'private-note.md'),
+    `---
+title: Private Note
+audience: private
+tags:
+  - private-only-tag
+---
+
+# Private Note
+
+Must never appear in static graph or search.
+`,
+    'utf8',
+  );
+
   // An empty subfolder — the exporter should not emit a route for it (or emit
   // a listing with zero entries). This tests the robustness edge.
   // (emptyDir is created above but contains no .md files)
@@ -217,6 +249,11 @@ describe('static export harness — on-disk bundle', () => {
     expect(graph.edges).toContainEqual({ source: 'notes/intro', target: 'notes/guide/setup', kind: 'link' });
     expect(graph.nodes.find((n) => n.id === 'tag:overview')).toMatchObject({ kind: 'tag' });
     expect(graph.edges).toContainEqual({ source: 'notes/intro', target: 'tag:overview', kind: 'tag' });
+    // Draft and private articles and their exclusive tag hubs must never leak into static graph.json.
+    expect(ids).not.toContain('notes/secret-draft');
+    expect(ids).not.toContain('notes/private-note');
+    expect(ids).not.toContain('tag:draft-only-tag');
+    expect(ids).not.toContain('tag:private-only-tag');
   });
 
   it('embeds a local graph with the focus and its neighbour in each per-doc JSON', async () => {
@@ -342,6 +379,19 @@ describe('static export harness — sub-path base', () => {
     // Tags must still be populated regardless of base path.
     const intro = idx.find((d: { slug: string }) => d.slug === 'intro');
     expect(intro?.tags).toContain('overview');
+  });
+
+  it('emits precomputed _data/graph.json under sub-path output without leaking draft/private nodes', async () => {
+    const raw = await fs.readFile(path.join(bpOutDir, '_data', 'graph.json'), 'utf8');
+    const graph = JSON.parse(raw) as { nodes: { id: string }[]; edges: { source: string; target: string }[] };
+    const ids = graph.nodes.map((n) => n.id);
+    expect(ids).toContain('notes/intro');
+    expect(ids).toContain('notes/guide/setup');
+    expect(ids).not.toContain('notes/secret-draft');
+    expect(ids).not.toContain('notes/private-note');
+    expect(ids).not.toContain('tag:draft-only-tag');
+    expect(ids).not.toContain('tag:private-only-tag');
+    expect(graph.edges.some((e) => e.source === 'notes/intro' && e.target === 'notes/guide/setup')).toBe(true);
   });
 
   it('emits client assets under sub-path output', async () => {

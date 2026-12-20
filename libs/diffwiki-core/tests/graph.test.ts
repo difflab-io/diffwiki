@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildLinkGraph, invalidateLinkGraph, localGraph } from '../src/graph';
+import { buildLinkGraph, buildPublishableGraph, invalidateLinkGraph, localGraph } from '../src/graph';
 
 let home: string;
 
@@ -177,5 +177,108 @@ describe('localGraph', () => {
     const scoped = localGraph(g, 'notes/intro', new Set(['notes']));
     expect(scoped.nodes.map((n) => n.id).sort()).toEqual(['notes/alpha', 'notes/guide/setup', 'notes/intro']);
     expect(scoped.edges.every((e) => !e.source.startsWith('refs/') && !e.target.startsWith('refs/'))).toBe(true);
+  });
+});
+
+describe('given buildPublishableGraph with private, draft, and system content', () => {
+  it('when building in staticMode, then private, draft, system, private-folder children, dangling links, and private-only tags are excluded', async () => {
+    // Arrange
+    const pubHome = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-pub-graph-')));
+    const prevHome = process.env.DIFFWIKI_HOME;
+    try {
+      const notes = path.join(pubHome, 'wikis', 'notes', 'repo');
+      const secretFolder = path.join(notes, 'secret-folder');
+      const sysDir = path.join(pubHome, 'wikis', 'sys', 'repo');
+      await fs.mkdir(secretFolder, { recursive: true });
+      await fs.mkdir(sysDir, { recursive: true });
+
+      await fs.writeFile(
+        path.join(notes, 'public-doc.md'),
+        `---\ntitle: Public Doc\ntags: [shared, public-only]\n---\n\nSee [draft](./draft-doc), [private](./private-doc), and [hidden child](./secret-folder/child).\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(notes, 'draft-doc.md'),
+        `---\ntitle: Draft Doc\nstatus: draft\ntags: [shared, draft-secret]\n---\n\nDraft content linking to [public](./public-doc).\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(notes, 'private-doc.md'),
+        `---\ntitle: Private Doc\naudience: private\ntags: [private-secret]\n---\n\nPrivate content.\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(secretFolder, 'index.md'),
+        `---\ntitle: Secret Folder\naudience: private\n---\n\nPrivate folder index.\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(secretFolder, 'child.md'),
+        `---\ntitle: Public Child In Private Folder\ntags: [folder-secret]\n---\n\nShould still be skipped.\n`,
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(sysDir, 'internal.md'),
+        `---\ntitle: System Internal\ntags: [sys-only]\n---\n\nSystem wiki page.\n`,
+        'utf8',
+      );
+
+      const now = new Date().toISOString();
+      await fs.writeFile(
+        path.join(pubHome, 'wikis.json'),
+        JSON.stringify({
+          version: 2,
+          wikis: [
+            {
+              id: `path:${notes}#.`,
+              slug: 'notes',
+              source: { kind: 'local' },
+              path: notes,
+              repoRoot: notes,
+              subPath: '.',
+              managed: true,
+              writable: true,
+              createdAt: now,
+            },
+            {
+              id: `path:${sysDir}#.`,
+              slug: 'sys',
+              source: { kind: 'local' },
+              path: sysDir,
+              repoRoot: sysDir,
+              subPath: '.',
+              managed: true,
+              writable: true,
+              audience: 'system',
+              createdAt: now,
+            },
+          ],
+        }),
+        'utf8',
+      );
+      process.env.DIFFWIKI_HOME = pubHome;
+
+      // Act
+      const graph = await buildPublishableGraph({ staticMode: true });
+
+      // Assert
+      const nodeIds = graph.nodes.map((n) => n.id);
+      expect(nodeIds).toContain('notes/public-doc');
+      expect(nodeIds).toContain('tag:shared');
+      expect(nodeIds).toContain('tag:public-only');
+      expect(nodeIds).not.toContain('notes/draft-doc');
+      expect(nodeIds).not.toContain('notes/private-doc');
+      expect(nodeIds).not.toContain('notes/secret-folder');
+      expect(nodeIds).not.toContain('notes/secret-folder/child');
+      expect(nodeIds).not.toContain('sys/internal');
+      expect(nodeIds).not.toContain('tag:draft-secret');
+      expect(nodeIds).not.toContain('tag:private-secret');
+      expect(nodeIds).not.toContain('tag:folder-secret');
+      expect(nodeIds).not.toContain('tag:sys-only');
+      expect(graph.edges.every((e) => nodeIds.includes(e.source) && nodeIds.includes(e.target))).toBe(true);
+    } finally {
+      process.env.DIFFWIKI_HOME = prevHome;
+      await fs.rm(pubHome, { recursive: true, force: true });
+    }
   });
 });

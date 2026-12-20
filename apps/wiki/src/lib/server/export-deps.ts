@@ -1,3 +1,3 @@
 // api -------------------------------------------------------------------------
 
-export { buildSearchIndex } from 'diffwiki-search';
+export { buildPublishableSearchIndex } from 'diffwiki-search';

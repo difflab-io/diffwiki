@@ -52,8 +52,9 @@ graph LR
 
 | Export | Location | Role |
 |--------|----------|------|
-| `buildLinkGraph()` / `invalidateLinkGraph()` | `packages/diffwiki-core/src/graph.ts` | Build (memoised) / clear the whole-wiki `LinkGraph`. |
-| `localGraph(graph, focusId, include?, siblingCap?)` | `graph.ts` | Slice a page's neighbourhood (link + tag + 2-hop co-tagged siblings), collection-filtered for subset exports. |
+| `buildLinkGraph()` / `invalidateLinkGraph()` | `libs/diffwiki-core/src/graph.ts` | Build (memoised) / clear the dynamic whole-wiki `LinkGraph`. |
+| `buildPublishableGraph(opts?)` | `libs/diffwiki-core/src/graph.ts` | Precompute a filtered, leak-free `LinkGraph` for static exports (filters `include`, excludes `system`/`private`/`draft` wikis, articles, and private folder subtrees, drops dangling edges and orphan tag hubs). |
+| `localGraph(graph, focusId, include?, siblingCap?)` | `graph.ts` | Slice a page's neighbourhood (link + tag + 2-hop co-tagged siblings), wiki-filtered for subset exports. |
 | `GraphNode` / `GraphEdge` / `LinkGraph` / `LocalGraph` | `packages/diffwiki-core/src/types.ts` | Node = article or `tag` hub; edge kind = `link` or `tag`. |
 | `deriveGraphView(graph, mode)` / `GraphMode` | `apps/wiki/src/lib/graph-view.ts` | Project the base graph to the drawn view for `proximity`/`hubs`. |
 | `loadGraph` | `apps/wiki/src/lib/data-source.ts` | Build-time-switched whole-wiki graph source (server fn vs `graph.json`). |

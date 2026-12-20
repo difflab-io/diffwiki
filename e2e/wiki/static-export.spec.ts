@@ -178,6 +178,25 @@ test.describe('static export — browser hydration and search', () => {
     await expect(results).toBeVisible({ timeout: 10_000 });
     await expect(results.getByRole('link', { name: /introduction/i }).first()).toBeVisible({ timeout: 5_000 });
   });
+
+  test('knowledge graph overlay hydrates from precomputed _data/graph.json', async ({ page }) => {
+    // Arrange — right-hand aside (graph + TOC) renders at desktop breakpoint (>= 1344px)
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.goto(`${STATIC_URL}/notes/intro`, { waitUntil: 'load' });
+    const expandBtn = page.getByRole('button', { name: /expand knowledge graph/i });
+    await expect(expandBtn).toBeAttached({ timeout: 10_000 });
+    const dialog = page.getByRole('dialog');
+
+    // Act — retry click until hydration attaches the click handler
+    await expect(async () => {
+      await expandBtn.click();
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass();
+
+    // Assert
+    await expect(dialog.getByRole('img', { name: /knowledge graph/i })).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.locator('svg circle').first()).toBeVisible({ timeout: 10_000 });
+  });
 });
 
 test.describe('static export — draft/private articles are skipped', () => {
@@ -259,5 +278,28 @@ test.describe('static export — draft/private articles are skipped', () => {
     expect(paths).not.toContain('/notes/archive/old-note');
     expect(idx.map((d) => d.slug)).not.toContain('archive/old-note');
     expect(oldNoteRes.status()).toBe(404);
+  });
+
+  test('draft/private articles and private folder subtrees are excluded from _data/graph.json', async () => {
+    // Arrange
+    const ctx = await request.newContext({ baseURL: STATIC_URL });
+
+    // Act
+    const res = await ctx.get('/_data/graph.json');
+    const graph = (await res.json()) as {
+      nodes: { id: string }[];
+      edges: { source: string; target: string }[];
+    };
+    await ctx.dispose();
+
+    // Assert
+    expect(res.status()).toBe(200);
+    const ids = graph.nodes.map((n) => n.id);
+    expect(ids).toContain('notes/intro');
+    expect(ids).not.toContain('notes/scratchpad');
+    expect(ids).not.toContain('notes/confidential');
+    expect(ids).not.toContain('notes/archive');
+    expect(ids).not.toContain('notes/archive/old-note');
+    expect(graph.edges.every((e) => ids.includes(e.source) && ids.includes(e.target))).toBe(true);
   });
 });

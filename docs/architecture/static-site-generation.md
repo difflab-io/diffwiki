@@ -55,11 +55,12 @@ The static path is assembled from three seams:
 
 ### Export flow
 
-1. Emit `_data/` — call `buildNavTree`, `buildCollections`, and `resolvePage` for every route and write each result as JSON under `<out>/_data/`.
-2. Emit `search-index.json` — call `buildSearchIndex` (core) and write the flat document array to the output root.
-3. Copy client assets — copy the `dist-static/` Vite output (bundles, styles, hashed assets, `public/`) into `<out>`.
-4. Prerender pages — for each route, call the built server bundle's `fetch` handler with the on-disk `_data` shim and write the returned markup to `<out>/<route>/index.html`.
-5. Emit `.nojekyll` — so GitHub Pages serves `_data/` paths and hashed filenames verbatim.
+1. Emit `_data/` — call `buildNavTree`, `buildWikis`, and `buildSiteConfig` and write each result as JSON under `<out>/_data/`.
+2. Precompute publishable search index & knowledge graph — call `buildPublishableSearchIndex({ include, staticMode: true })` (`diffwiki-search`) to emit `<out>/search-index.json` and `buildPublishableGraph({ include, staticMode: true })` (`diffwiki-core`) to emit `<out>/_data/graph.json`. Both exclude `system`, `private`, and `draft` wikis/articles (including public children of private folders), prune dangling edges, and omit orphan tag hubs.
+3. Emit per-doc JSON — call `resolvePage(wiki, slug, { include, graph: publishableGraph })` reusing the precomputed publishable graph for every page's sidebar preview.
+4. Copy client assets — copy the `dist-static/` Vite output (bundles, styles, hashed assets, `public/`) into `<out>`.
+5. Prerender pages — for each route, fetch from the built SvelteKit adapter-node `handler` on an ephemeral loopback port and write the returned markup to `<out>/<route>/index.html`.
+6. Emit `.nojekyll` — so GitHub Pages serves `_data/` paths and hashed filenames verbatim.
 
 The harness is reached through `apps/wiki/bin/wiki-server.mjs` when its first argument is `export`, mirroring how the app is spawned to serve; the command-line interface's `diffwiki site export` spawns it the same way `diffwiki ui up` spawns the live server. Production builds (`mise run build`) also produce `apps/wiki/dist-static/`, shipped in the published package so `diffwiki site export` works from an installed copy without a development environment.
 

@@ -11,8 +11,8 @@ import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  buildLinkGraph,
   buildNavTree,
+  buildPublishableGraph,
   buildSiteConfig,
   buildWikis,
   listWikis,
@@ -22,8 +22,7 @@ import {
   resolveWikiSelection,
   seedProjectHome,
 } from 'diffwiki-core';
-
-const { buildSearchIndex } = await import('../dist/export-deps.mjs').catch(() => import('diffwiki-search'));
+const { buildPublishableSearchIndex } = await import('../dist/export-deps.mjs').catch(() => import('diffwiki-search'));
 
 const execFileAsync = promisify(execFile);
 
@@ -150,7 +149,7 @@ console.log(`Exporting ${included.size}/${allSlugs.length} wiki(s): ${includedLi
 
 await ensureDistStatic();
 
-// 1. Emit _data + search index (filtered to the selected wikis).
+// 1. Emit _data + precomputed publishable search index and knowledge graph.
 await mkdir(dataDir, { recursive: true });
 const nav = (await buildNavTree()).filter((wt) => included.has(wt.wiki.slug));
 await writeFile(path.join(dataDir, 'nav-tree.json'), JSON.stringify(nav));
@@ -159,21 +158,15 @@ await writeFile(
   JSON.stringify((await buildWikis()).filter((w) => included.has(w.slug))),
 );
 await writeFile(path.join(dataDir, 'site.json'), JSON.stringify(await buildSiteConfig()));
-await writeFile(
-  path.join(outDir, 'search-index.json'),
-  JSON.stringify((await buildSearchIndex()).filter((d) => included.has(d.wiki))),
-);
 
-const fullGraph = await buildLinkGraph();
-const articleNodes = fullGraph.nodes.filter((n) => n.kind === 'article' && included.has(n.wiki));
-const survivingIds = new Set([
-  ...articleNodes.map((n) => n.id),
-  ...fullGraph.nodes.filter((n) => n.kind === 'tag').map((n) => n.id),
-]);
-const includedEdges = fullGraph.edges.filter((e) => survivingIds.has(e.source) && survivingIds.has(e.target));
-const connectedTagIds = new Set(includedEdges.filter((e) => e.kind === 'tag').map((e) => e.target));
-const includedNodes = [...articleNodes, ...fullGraph.nodes.filter((n) => n.kind === 'tag' && connectedTagIds.has(n.id))];
-await writeFile(path.join(dataDir, 'graph.json'), JSON.stringify({ nodes: includedNodes, edges: includedEdges }));
+const searchIndex = await buildPublishableSearchIndex({ include: included, staticMode: true });
+await writeFile(path.join(outDir, 'search-index.json'), JSON.stringify(searchIndex));
+
+const publishableGraph = await buildPublishableGraph({ include: included, staticMode: true });
+await writeFile(path.join(dataDir, 'graph.json'), JSON.stringify(publishableGraph));
+console.log(
+  `Precomputed search index (${searchIndex.length} doc(s)) and graph (${publishableGraph.nodes.length} node(s), ${publishableGraph.edges.length} edge(s))`,
+);
 
 const routes = new Set(['/']);
 const collectPaths = (nodes, acc) => {
@@ -188,7 +181,7 @@ for (const wt of nav) {
   await mkdir(path.join(dataDir, 'doc', wiki), { recursive: true });
   await writeFile(
     path.join(dataDir, 'doc', wiki, 'index.json'),
-    JSON.stringify(await resolvePage(wiki, '', { include: included })),
+    JSON.stringify(await resolvePage(wiki, '', { include: included, graph: publishableGraph })),
   );
   const paths = [];
   collectPaths(wt.nodes, paths);
@@ -197,7 +190,7 @@ for (const wt of nav) {
     const slug = p.slice(`/${wiki}/`.length);
     const file = path.join(dataDir, 'doc', wiki, `${slug}.json`);
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify(await resolvePage(wiki, slug, { include: included })));
+    await writeFile(file, JSON.stringify(await resolvePage(wiki, slug, { include: included, graph: publishableGraph })));
   }
 }
 
