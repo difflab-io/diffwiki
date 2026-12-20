@@ -19,7 +19,7 @@
   },
   "scripts": {
     "dev": "vite dev --port 3000",
-    "dev:e2e": "vite dev --port 3100",
+    "dev:e2e": "vite dev --port 3100 --bypass-lock",
     "build": "node bin/sync-ui.mjs && vite build",
     "build:static": "node bin/sync-ui.mjs && DIFFWIKI_OUT_DIR=dist-static PUBLIC_DIFFWIKI_STATIC=1 VITE_DIFFWIKI_STATIC=1 vite build",
     "export": "node bin/export.mjs",

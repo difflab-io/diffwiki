@@ -66,10 +66,15 @@ test.describe('Git URL wiki loading', () => {
   });
 
   test.describe('given an offline remote repo with only a docs/ directory', () => {
-    test('loads docs/ fallback via the homepage Git URL form', async ({ page }) => {
+    test('loads docs/ fallback via the homepage Add pill dialog', async ({ page }) => {
       // Arrange
       await page.goto('/');
+      const addPill = page.getByTestId('add-wiki-pill');
       const form = page.getByTestId('open-git-url-form');
+      await expect(async () => {
+        await addPill.click();
+        await expect(form).toBeVisible({ timeout: 1000 });
+      }).toPass();
       const input = form.getByRole('textbox', { name: /open git repository url/i });
 
       // Act
@@ -79,6 +84,7 @@ test.describe('Git URL wiki loading', () => {
       // Assert
       await expect(page).toHaveURL(/\/docs-only$/, { timeout: 20_000 });
       await expect(page.getByRole('heading', { level: 1, name: /docs fallback wiki/i }).first()).toBeVisible();
+      await expect(page.getByTestId('sidebar-active-wiki')).toHaveAttribute('data-wiki', 'docs-only');
       expect(readRegisteredSlugs()).toContain('docs-only');
     });
   });

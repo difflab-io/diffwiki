@@ -107,6 +107,7 @@ test.describe('static export — browser hydration and search', () => {
     });
 
     // Assert
+    await expect(page.getByTestId('add-wiki-pill')).toHaveCount(0);
     await expect(page.getByTestId('open-git-url-form')).toHaveCount(0);
   });
 

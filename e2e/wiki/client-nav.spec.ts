@@ -15,15 +15,10 @@ test.describe('client-side navigation (same-route, different-params)', () => {
     await expect(page).toHaveURL(/\/notes\/guide\/setup/);
     await expect(page.getByRole('heading', { level: 1, name: /setting up/i }).first()).toBeVisible();
 
-    // Sidebar link back to the article that holds the diagram (client-side).
-    // All wiki folders start collapsed, even on an article route.
-    // The sidebar nav menu (`<ul>` inside the sidebar) holds the wiki tree.
+    // Sidebar shows the active wiki's folder structure directly (no outer wiki wrapper).
+    // Nested folders still start collapsed.
     const menu = page.locator('[data-sidebar="menu"]').first();
-    await expect(menu.getByRole('link', { name: /introduction to diffwiki/i })).not.toBeVisible();
-    const expandWiki = menu.getByRole('button', { name: 'Expand', exact: true }).first();
-    await expect(expandWiki).toHaveAttribute('aria-expanded', 'false');
-    await expandWiki.click();
-    // Opening the wiki does not automatically open its nested folders.
+    await expect(page.getByTestId('sidebar-active-wiki')).toHaveAttribute('data-wiki', 'notes');
     await expect(menu.getByRole('button', { name: 'Expand', exact: true }).first()).toHaveAttribute(
       'aria-expanded',
       'false',

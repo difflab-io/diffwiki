@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import {
     Scroll,
     Sidebar,
@@ -10,7 +11,7 @@
   } from '@cloudvoyant/helical-svelte';
   import { DiffwikiMark } from '@diffwiki/ui';
   import { stripBase, withBase } from '$lib/paths';
-  import type { SiteConfig, TreeNode, WikiTree } from '$lib/types';
+  import type { SiteConfig, WikiTree } from '$lib/types';
   import NavTree from './NavTree.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import SidebarSearchButton from './SidebarSearchButton.svelte';
@@ -32,22 +33,24 @@
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const nodes = $derived.by<TreeNode[]>(() => {
-    return tree.map((wt) => {
-      const label = wt.wiki.title ?? wt.wiki.slug;
-      return {
-        name: wt.wiki.slug,
-        title: label,
-        path: `/${wt.wiki.slug}`,
-        audience: wt.wiki.audience,
-        status: wt.wiki.status,
-        children: wt.nodes,
-        meta:
-          wt.wiki.branch || !wt.wiki.writable
-            ? { branch: wt.wiki.branch, behind: wt.wiki.behind, writable: wt.wiki.writable }
-            : undefined,
-      };
-    });
+  const pathname = $derived(stripBase(page.url.pathname));
+
+  /** Resolve the single active wiki to display in the sidebar (route wiki -> search filter -> first/default). */
+  const activeWiki = $derived.by<WikiTree | undefined>(() => {
+    if (tree.length === 0) return undefined;
+    const firstSeg = pathname.replace(/^\/+/, '').split('/')[0];
+    if (firstSeg && firstSeg !== 'search' && firstSeg !== 'open') {
+      const matched = tree.find((wt) => wt.wiki.slug === decodeURIComponent(firstSeg));
+      if (matched) return matched;
+    }
+    if (firstSeg === 'search') {
+      const scopeParam = page.url.searchParams.get('w');
+      if (scopeParam && !scopeParam.includes(',')) {
+        const matched = tree.find((wt) => wt.wiki.slug === scopeParam);
+        if (matched) return matched;
+      }
+    }
+    return tree[0];
   });
 </script>
 
@@ -67,8 +70,10 @@
   <SidebarContent>
     <Scroll class="h-full">
       <SidebarGroup class="p-0">
-        {#if nodes.length > 0}
-          <NavTree {nodes} />
+        {#if activeWiki && activeWiki.nodes.length > 0}
+          <NavTree nodes={activeWiki.nodes} />
+        {:else if activeWiki}
+          <div class="px-4 py-6 text-xs text-muted-foreground">No articles in this wiki.</div>
         {:else}
           <div class="px-4 py-6 text-xs text-muted-foreground">No wikis found.</div>
         {/if}
@@ -91,5 +96,16 @@
         />
       </svg>
     </a>
+    {#if activeWiki}
+      <a
+        href={withBase(`/${activeWiki.wiki.slug}`)}
+        aria-current={pathname === `/${activeWiki.wiki.slug}` ? 'page' : undefined}
+        data-testid="sidebar-active-wiki"
+        data-wiki={activeWiki.wiki.slug}
+        class="ml-auto truncate px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {activeWiki.wiki.title ?? activeWiki.wiki.slug}
+      </a>
+    {/if}
   </SidebarFooter>
 </Sidebar>

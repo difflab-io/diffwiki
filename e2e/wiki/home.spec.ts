@@ -50,12 +50,35 @@ test.describe('Home route (/)', () => {
       await expect(devlogPill.getByTestId('readonly-indicator')).toBeVisible();
     });
 
-    test('renders the inline Git URL open form', async ({ page }) => {
-      // Arrange / Act: home route loaded in beforeEach
-      // Assert
+    test('opens the Helical UI Git URL dialog from the Add pill button', async ({ page }) => {
+      // Arrange
+      const addPill = page.getByTestId('add-wiki-pill');
       const form = page.getByTestId('open-git-url-form');
-      await expect(form).toBeVisible();
+      await expect(addPill).toBeVisible();
+      await expect(form).toBeHidden();
+
+      // Act
+      await expect(async () => {
+        await addPill.click();
+        await expect(form).toBeVisible({ timeout: 1000 });
+      }).toPass();
+      await page.screenshot({
+        path: path.join(E2E_SCREENSHOTS_DIR, 'home-add-wiki-dialog.png'),
+        fullPage: true,
+      });
+
+      // Assert
       await expect(form.getByRole('textbox', { name: /open git repository url/i })).toBeVisible();
+    });
+
+    test('renders the active wiki folders directly in the sidebar without a wrapper node', async ({ page }) => {
+      // Arrange & Act: home route loaded in beforeEach
+      const activeHeader = page.getByTestId('sidebar-active-wiki');
+      const menu = page.locator('[data-sidebar="menu"]').first();
+
+      // Assert
+      await expect(activeHeader).toHaveAttribute('data-wiki', 'notes');
+      await expect(menu.getByRole('link', { name: /introduction to diffwiki/i })).toBeVisible();
     });
   });
 });
