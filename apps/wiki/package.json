@@ -20,7 +20,7 @@
   "scripts": {
     "dev": "vite dev --port 3000",
     "dev:e2e": "vite dev --port 3100 --bypass-lock",
-    "build": "node bin/sync-ui.mjs && vite build",
+    "build": "node bin/sync-ui.mjs && vite build && bun build src/lib/server/export-deps.ts --target=node --outfile=dist/export-deps.mjs --external=diffwiki-core",
     "build:static": "node bin/sync-ui.mjs && DIFFWIKI_OUT_DIR=dist-static PUBLIC_DIFFWIKI_STATIC=1 VITE_DIFFWIKI_STATIC=1 vite build",
     "export": "node bin/export.mjs",
     "preview": "vite preview",
@@ -38,7 +38,6 @@
     "chokidar": "^4.0.0",
     "d3-force": "^3.0.0",
     "diffwiki-core": "workspace:*",
-    "diffwiki-search": "workspace:*",
     "lucide-svelte": "^0.577.0",
     "mermaid": "^11.0.0",
     "tailwindcss": "^4.3.3",
@@ -48,6 +47,7 @@
   "devDependencies": {
     "@diffwiki/tsutils": "workspace:*",
     "@diffwiki/ui": "workspace:*",
+    "diffwiki-search": "workspace:*",
     "@sveltejs/adapter-node": "^5.5.0",
     "@sveltejs/kit": "^2.70.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.0",

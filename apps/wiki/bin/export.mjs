@@ -22,7 +22,8 @@ import {
   resolveWikiSelection,
   seedProjectHome,
 } from 'diffwiki-core';
-import { buildSearchIndex } from 'diffwiki-search';
+
+const { buildSearchIndex } = await import('../dist/export-deps.mjs').catch(() => import('diffwiki-search'));
 
 const execFileAsync = promisify(execFile);
 
