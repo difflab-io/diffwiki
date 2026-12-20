@@ -1,0 +1,160 @@
+import type { Command } from 'commander';
+import { addWiki, initWiki, listWikis, refreshWiki, removeWiki, wikiGitStatus } from 'diffwiki-core';
+import { withErrors } from '../runtime';
+import { editAction } from './shared';
+
+// types -----------------------------------------------------------------------
+
+interface AddWikiCliOpts {
+  path?: string;
+  name?: string;
+  hidden?: boolean;
+  json?: boolean;
+}
+
+interface InitWikiCliOpts {
+  path?: string;
+  name?: string;
+  title?: string;
+  json?: boolean;
+}
+
+interface RemoveWikiCliOpts {
+  deleteClone?: boolean;
+  force?: boolean;
+  json?: boolean;
+}
+
+// api -------------------------------------------------------------------------
+
+export function registerWikiCommands(program: Command): void {
+  program
+    .command('list')
+    .description('List all remembered wikis')
+    .option('--json', 'output remembered wikis as JSON')
+    .action(withErrors((opts: { json?: boolean }) => listWikisAction(opts)));
+
+  program
+    .command('add')
+    .description('Add a wiki from a local Git directory or remote Git URL')
+    .argument('<target>', 'local directory path or Git URL (<url> or <owner>/<repo>)')
+    .option('-p, --path <subdir>', 'subdirectory inside the Git repository')
+    .option('-n, --name <slug>', 'explicit URL-safe wiki slug (no "." characters)')
+    .option('--hidden', 'register as a hidden system wiki (audience: system)')
+    .option('--json', 'output added wiki entry as JSON')
+    .action(withErrors((target: string, opts: AddWikiCliOpts) => addWikiAction(target, opts)));
+
+  program
+    .command('init')
+    .description('Initialize a single-path diffwiki.yaml in the current Git repository and register it')
+    .option('-p, --path <dir>', 'wiki content directory relative to repo root', 'wiki')
+    .option('-n, --name <slug>', 'explicit URL-safe wiki slug (default: repo name)')
+    .option('--title <title>', 'optional display title written to diffwiki.yaml')
+    .option('--json', 'output initialized wiki entry as JSON')
+    .action(withErrors((opts: InitWikiCliOpts) => initWikiAction(opts)));
+
+  program
+    .command('remove')
+    .description('Unregister a wiki (leaves disk files untouched unless --delete-clone is passed)')
+    .argument('<slug>', 'wiki slug')
+    .option('--delete-clone', 'delete the managed clone directory wikis/<slug>/repo (keeps meta/)')
+    .option('-f, --force', 'allow --delete-clone even when the managed clone has dirty or unpushed changes')
+    .option('--json', 'output removed wiki entry as JSON')
+    .action(withErrors((slug: string, opts: RemoveWikiCliOpts) => removeWikiAction(slug, opts)));
+
+  program
+    .command('refresh')
+    .description('Pull remote updates and refresh cached push permissions for one or all wikis')
+    .argument('[slug]', 'wiki slug (default: all remembered wikis)')
+    .option('--json', 'output refreshed wiki entries as JSON')
+    .action(withErrors((slug: string | undefined, opts: { json?: boolean }) => refreshWikiAction(slug, opts)));
+
+  program
+    .command('edit')
+    .description('Open a wiki or article in your editor (read-only wikis are rejected)')
+    .argument('[target]', 'wiki slug or "wiki:slug" (default: cwd wiki or defaultWiki)')
+    .option('--editor <cmd>', 'editor command (overrides config `editor`, $VISUAL, $EDITOR)')
+    .action(withErrors((target: string | undefined, opts: { editor?: string }) => editAction(target, opts.editor)));
+}
+
+// helpers ---------------------------------------------------------------------
+
+async function listWikisAction(opts: { json?: boolean }): Promise<void> {
+  const wikis = await listWikis();
+  if (opts.json) {
+    console.log(JSON.stringify(wikis, null, 2));
+    return;
+  }
+  if (wikis.length === 0) {
+    console.log('No wikis yet. Add one with: diffwiki add <url-or-path> or diffwiki init');
+    return;
+  }
+  for (const w of wikis) {
+    const status = await wikiGitStatus(w);
+    const branch = status?.branch ? `\t(${status.branch})` : '';
+    const access = w.writable ? 'writable' : 'read-only';
+    console.log(`${w.slug}\t[${w.source.kind}:${access}]\t${w.path}${branch}`);
+  }
+}
+
+async function addWikiAction(target: string, opts: AddWikiCliOpts): Promise<void> {
+  const entry = await addWiki({
+    target,
+    subPath: opts.path,
+    slug: opts.name,
+    audience: opts.hidden ? 'system' : undefined,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(entry, null, 2));
+    return;
+  }
+  const status = await wikiGitStatus(entry);
+  const branch = status?.branch ? ` (${status.branch})` : '';
+  const access = entry.writable ? 'writable' : 'read-only';
+  console.log(`Added wiki "${entry.slug}" [${entry.source.kind}, ${access}]${branch} -> ${entry.path}`);
+}
+
+async function initWikiAction(opts: InitWikiCliOpts): Promise<void> {
+  const entry = await initWiki({
+    cwd: process.cwd(),
+    wikiPath: opts.path,
+    slug: opts.name,
+    title: opts.title,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(entry, null, 2));
+    return;
+  }
+  console.log(`Initialized wiki "${entry.slug}" at ${entry.path}`);
+}
+
+async function removeWikiAction(slug: string, opts: RemoveWikiCliOpts): Promise<void> {
+  const entry = await removeWiki(slug, {
+    deleteClone: opts.deleteClone,
+    force: opts.force,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(entry, null, 2));
+    return;
+  }
+  if (opts.deleteClone && entry.managed && entry.slug !== 'personal') {
+    console.log(`Removed wiki "${entry.slug}" and deleted managed clone (meta/ kept).`);
+  } else {
+    console.log(`Unregistered wiki "${entry.slug}" (files kept at ${entry.path})`);
+  }
+}
+
+async function refreshWikiAction(slug: string | undefined, opts: { json?: boolean }): Promise<void> {
+  const refreshed = await refreshWiki(slug);
+  if (opts.json) {
+    console.log(JSON.stringify(refreshed, null, 2));
+    return;
+  }
+  if (refreshed.length === 0) {
+    console.log('No wikis registered.');
+    return;
+  }
+  for (const w of refreshed) {
+    console.log(`Refreshed "${w.slug}" [${w.writable ? 'writable' : 'read-only'}] -> ${w.path}`);
+  }
+}
