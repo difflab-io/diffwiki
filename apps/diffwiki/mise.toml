@@ -60,8 +60,8 @@ bun -e '
   if (pkg.dependencies?.["diffwiki-core"] === "workspace:*") {
     pkg.dependencies["diffwiki-core"] = process.argv[1];
   }
-  if (pkg.dependencies?.["diffwiki-search"] === "workspace:*") {
-    pkg.dependencies["diffwiki-search"] = process.argv[1];
+  if (pkg.devDependencies?.["diffwiki-search"]) {
+    delete pkg.devDependencies["diffwiki-search"];
   }
   fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 ' "$version"
@@ -108,8 +108,8 @@ bun -e '
   if (pkg.dependencies?.["diffwiki-core"] === "workspace:*") {
     pkg.dependencies["diffwiki-core"] = process.argv[1];
   }
-  if (pkg.dependencies?.["diffwiki-search"] === "workspace:*") {
-    pkg.dependencies["diffwiki-search"] = process.argv[1];
+  if (pkg.devDependencies?.["diffwiki-search"]) {
+    delete pkg.devDependencies["diffwiki-search"];
   }
   fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 ' "$version"
