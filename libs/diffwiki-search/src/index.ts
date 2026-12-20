@@ -41,6 +41,17 @@ export type {
 export type { QmdEngineDeps } from './qmd/engine';
 export type { RipgrepDeps } from './ripgrep';
 
+interface SearchScope {
+  wikis: WikiEntry[];
+  wanted: string[];
+  hideSystem: boolean;
+  searchable: WikiEntry[];
+  systemWikis: Set<string>;
+  normPrefix: string;
+}
+
+type EngineResolution = { ok: true; engine: SearchEngineName; type?: string } | { ok: false; error: string };
+
 // api -------------------------------------------------------------------------
 
 export { rankDocs, tokenize } from './bm25';
@@ -107,56 +118,27 @@ export async function resolveDefaultSearchMode(): Promise<{ engine: SearchEngine
  * wiki/prefix/audience filtering, and falls back to native BM25 on failure.
  */
 export async function search(term: string, opts?: QueryOptions): Promise<SearchOutcome> {
-  const wikis = await listWikis();
-  const wanted = normalizeWikis(opts?.wiki);
-  for (const s of wanted) {
-    if (!wikis.some((w) => w.slug === s)) throw new WikiNotFoundError(s);
+  const scope = await resolveSearchScope(opts);
+  const resolved = await resolveRequestedEngine(opts);
+
+  if (!resolved.ok) {
+    log.warn('unknown search engine requested; falling back to native', { engine: opts?.engine });
+    const hits = await nativeSearch(term, scope.searchable, opts?.wiki, scope.hideSystem, opts?.prefix);
+    return { hits, engine: 'native', fellBackToNative: true, error: resolved.error };
   }
 
-  const showSystem = opts?.showSystem ?? (await showSystemEnabled());
-  const hideSystem = !showSystem && wanted.length === 0;
-  const searchable = hideSystem ? wikis.filter((w) => w.audience !== 'system') : wikis;
-  const systemWikis = new Set(wikis.filter((w) => w.audience === 'system').map((w) => w.slug));
-  const normPrefix = normalizePrefix(opts?.prefix);
+  log.debug('resolved search engine', {
+    engine: resolved.engine,
+    type: resolved.type ?? 'default',
+    wikis: scope.searchable.length,
+  });
 
-  const requested = opts?.engine ? normalizeEngineName(opts.engine) : undefined;
-  if (opts?.engine && !requested) {
-    const error = `unknown search engine "${opts.engine}" (supported: native, ripgrep, qmd)`;
-    log.warn('unknown search engine requested; falling back to native', { engine: opts.engine });
-    const hits = await nativeSearch(term, searchable, opts?.wiki, hideSystem, opts?.prefix);
-    return { hits, engine: 'native', fellBackToNative: true, error };
+  if (resolved.engine === 'native') {
+    const hits = await nativeSearch(term, scope.searchable, opts?.wiki, scope.hideSystem, opts?.prefix);
+    return { hits, engine: 'native', fellBackToNative: false };
   }
 
-  const resolvedDefault = requested ? undefined : await resolveDefaultSearchMode();
-  const engine: SearchEngineName = requested ?? resolvedDefault?.engine ?? 'native';
-  const type = opts?.type ?? resolvedDefault?.type;
-  log.debug('resolved search engine', { engine, type: type ?? 'default', wikis: searchable.length });
-
-  if (engine === 'native') {
-    const hits = await nativeSearch(term, searchable, opts?.wiki, hideSystem, opts?.prefix);
-    return { hits, engine, fellBackToNative: false };
-  }
-
-  try {
-    const engineOpts: QueryOptions = {
-      ...opts,
-      type,
-      wiki: wanted.length === 1 ? wanted[0] : undefined,
-      prefix: normPrefix || undefined,
-    };
-    const raw =
-      engine === 'ripgrep'
-        ? await runRipgrepChecked(term, searchable, engineOpts)
-        : await runQmdChecked(term, searchable, engineOpts);
-    const scoped = filterHits(raw, wikis, wanted, normPrefix);
-    const hits = hideSystem ? await dropSystemHits(scoped.filter((h) => !systemWikis.has(h.wiki))) : scoped;
-    return { hits, engine, fellBackToNative: false };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.warn('search engine failed; falling back to native BM25', { engine, error: message });
-    const hits = await nativeSearch(term, searchable, opts?.wiki, hideSystem, opts?.prefix);
-    return { hits, engine, fellBackToNative: true, error: message };
-  }
+  return executeExternalSearch(resolved.engine, resolved.type, term, scope, opts);
 }
 
 /** Convenience wrapper returning only ranked hits. */
@@ -205,6 +187,64 @@ export async function checkSearchHealth(): Promise<Diagnostic[]> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function resolveSearchScope(opts?: QueryOptions): Promise<SearchScope> {
+  const wikis = await listWikis();
+  const wanted = normalizeWikis(opts?.wiki);
+  for (const s of wanted) {
+    if (!wikis.some((w) => w.slug === s)) throw new WikiNotFoundError(s);
+  }
+
+  const showSystem = opts?.showSystem ?? (await showSystemEnabled());
+  const hideSystem = !showSystem && wanted.length === 0;
+  const searchable = hideSystem ? wikis.filter((w) => w.audience !== 'system') : wikis;
+  const systemWikis = new Set(wikis.filter((w) => w.audience === 'system').map((w) => w.slug));
+  const normPrefix = normalizePrefix(opts?.prefix);
+  return { wikis, wanted, hideSystem, searchable, systemWikis, normPrefix };
+}
+
+async function resolveRequestedEngine(opts?: QueryOptions): Promise<EngineResolution> {
+  const requested = opts?.engine ? normalizeEngineName(opts.engine) : undefined;
+  if (opts?.engine && !requested) {
+    return {
+      ok: false,
+      error: `unknown search engine "${opts.engine}" (supported: native, ripgrep, qmd)`,
+    };
+  }
+  const resolvedDefault = requested ? undefined : await resolveDefaultSearchMode();
+  const engine: SearchEngineName = requested ?? resolvedDefault?.engine ?? 'native';
+  const type = opts?.type ?? resolvedDefault?.type;
+  return { ok: true, engine, type };
+}
+
+async function executeExternalSearch(
+  engine: Exclude<SearchEngineName, 'native'>,
+  type: string | undefined,
+  term: string,
+  scope: SearchScope,
+  opts?: QueryOptions,
+): Promise<SearchOutcome> {
+  try {
+    const engineOpts: QueryOptions = {
+      ...opts,
+      type,
+      wiki: scope.wanted.length === 1 ? scope.wanted[0] : undefined,
+      prefix: scope.normPrefix || undefined,
+    };
+    const raw =
+      engine === 'ripgrep'
+        ? await runRipgrepChecked(term, scope.searchable, engineOpts)
+        : await runQmdChecked(term, scope.searchable, engineOpts);
+    const scoped = filterHits(raw, scope.wikis, scope.wanted, scope.normPrefix);
+    const hits = scope.hideSystem ? await dropSystemHits(scoped.filter((h) => !scope.systemWikis.has(h.wiki))) : scoped;
+    return { hits, engine, fellBackToNative: false };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    log.warn('search engine failed; falling back to native BM25', { engine, error: message });
+    const hits = await nativeSearch(term, scope.searchable, opts?.wiki, scope.hideSystem, opts?.prefix);
+    return { hits, engine, fellBackToNative: true, error: message };
+  }
+}
 
 async function runRipgrepChecked(term: string, wikis: WikiEntry[], opts: QueryOptions): Promise<QueryHit[]> {
   if (!(await rgOnPath())) {
