@@ -1,28 +1,34 @@
 import fs from 'node:fs/promises';
-import { configPath, resolveHome } from './paths';
+import path from 'node:path';
+import { atomicWriteFile } from '@diffwiki/tsutils/fsx';
+import { resolveHome } from './paths';
 import { findCollection } from './collections';
-import { CollectionNotFoundError } from './errors';
+import { CollectionNotFoundError, DiffwikiError } from './errors';
 import { listEnabledPlugins } from './plugins/registry';
 import { NATIVE_ENGINE } from './types';
 import type { Config } from './types';
 
 // api -------------------------------------------------------------------------
 
-export async function readConfig(): Promise<Config> {
+export { atomicWriteFile };
+
+export async function readConfig(home = resolveHome()): Promise<Config> {
   try {
-    return JSON.parse(await fs.readFile(configPath(), 'utf8')) as Config;
+    return JSON.parse(await fs.readFile(path.join(home, 'config.json'), 'utf8')) as Config;
   } catch (err) {
     if (isMissing(err)) return {};
     throw err;
   }
 }
 
-export async function writeConfig(config: Config): Promise<void> {
-  await fs.mkdir(resolveHome(), { recursive: true });
-  await fs.writeFile(configPath(), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+export async function writeConfig(config: Config, home = resolveHome()): Promise<void> {
+  await atomicWriteFile(path.join(home, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
 }
 
 export async function setConfigValue(key: string, value: string): Promise<void> {
+  if (RESERVED_CONFIG_KEYS.has(key)) {
+    throw new DiffwikiError(`config key "${key}" is managed internally by diffwiki`);
+  }
   // Fail fast: a defaultCollection must point at a registered collection, otherwise the
   // mistake only surfaces later at `add` time (or via `doctor`).
   if (key === 'defaultCollection' && !(await findCollection(value))) {
@@ -48,6 +54,9 @@ export async function setConfigValue(key: string, value: string): Promise<void> 
 }
 
 export async function clearConfigValue(key: string): Promise<void> {
+  if (RESERVED_CONFIG_KEYS.has(key)) {
+    throw new DiffwikiError(`config key "${key}" is managed internally by diffwiki`);
+  }
   const config = (await readConfig()) as Record<string, unknown>;
   if (!(key in config)) return;
   delete config[key];
@@ -67,6 +76,8 @@ export async function showSystemEnabled(): Promise<boolean> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+const RESERVED_CONFIG_KEYS = new Set(['version', 'appliedMigrations', 'assetChecksums']);
 
 function isMissing(err: unknown): boolean {
   return (err as NodeJS.ErrnoException)?.code === 'ENOENT';

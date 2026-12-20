@@ -102,3 +102,32 @@ export class ForgeUnavailableError extends DiffwikiError {
     super(`${forge} CLI is unavailable or unauthenticated: ${detail}`);
   }
 }
+
+export class LegacyMigrationRequiredError extends DiffwikiError {
+  readonly detectedVersion: string;
+  readonly targetVersion: string;
+  readonly pendingMigrations: string[];
+
+  constructor(detectedVersion: string, targetVersion: string, pendingMigrations: string[]) {
+    const list = pendingMigrations.length > 0 ? ` (${pendingMigrations.join(', ')})` : '';
+    super(
+      `diffwiki home at version ${detectedVersion} requires migration to ${targetVersion}${list}. Run \`diffwiki migrate\` or \`diffwiki update\`.`,
+    );
+    this.detectedVersion = detectedVersion;
+    this.targetVersion = targetVersion;
+    this.pendingMigrations = pendingMigrations;
+  }
+}
+
+export class HomeVersionTooNewError extends DiffwikiError {
+  readonly detectedVersion: string;
+  readonly targetVersion: string;
+
+  constructor(detectedVersion: string, targetVersion: string) {
+    super(
+      `diffwiki home version ${detectedVersion} is newer than this CLI (${targetVersion}). Upgrade with \`diffwiki update\`.`,
+    );
+    this.detectedVersion = detectedVersion;
+    this.targetVersion = targetVersion;
+  }
+}

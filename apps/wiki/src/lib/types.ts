@@ -137,3 +137,18 @@ export interface SearchResultItem {
    */
   score?: number;
 }
+
+export interface HomeVersionStatus {
+  state: 'fresh' | 'current' | 'migration-required' | 'too-new';
+  detectedVersion: string | null;
+  targetVersion: string;
+  pendingMigrations: string[];
+  legacySignals: string[];
+}
+
+export interface AppHealthResponse {
+  ok: boolean;
+  version: string;
+  home: string;
+  status: HomeVersionStatus;
+}

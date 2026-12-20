@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedProjectHome, resolveProjectCollections } from 'diffwiki-core';
-import { findFreePort } from '../src/preview';
+import { findFreePort } from '../../apps/diffwiki/src/preview';
 
 let root: string;
 let globalHome: string;

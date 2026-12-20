@@ -1,4 +1,3 @@
-import { ensureHome } from 'diffwiki-core';
 import { createProgram } from './cli';
 import { configureCliLogging } from './logging';
 
@@ -7,10 +6,7 @@ import { configureCliLogging } from './logging';
 // requested via -v/--log/DIFFWIKI_LOG. The stderr sink never writes to stdout.
 configureCliLogging(process.argv);
 
-// A first-ever invocation (e.g. `npx diffwiki collection add`) must leave a fully
-// initialized ~/.diffwiki behind (dirs + registry.json + config.json), so initialize
-// the home before any command runs. Idempotent — never clobbers user data.
-await ensureHome();
-
-// Commander reads and slices process.argv itself, and handles --help/--version.
+// Normal commands initialize and guard ~/.diffwiki inside createProgram() via
+// withErrors(), while maintenance commands (update, migrate, doctor, ui down,
+// ui status) bypass the strict version guard so users can diagnose or migrate.
 await createProgram().parseAsync(process.argv);

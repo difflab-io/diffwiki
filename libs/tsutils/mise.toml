@@ -1,0 +1,40 @@
+[tools]
+bun = "1.4.2"
+node = "24"
+
+[tasks.install]
+description = "Install Bun dependencies"
+depends = ["//:install"]
+run = 'echo "Workspace dependencies installed"'
+
+[tasks.build]
+description = "Typecheck @diffwiki/tsutils"
+depends = ["install"]
+run = "bun run build"
+
+[tasks.test]
+description = "Run @diffwiki/tsutils tests"
+depends = ["install"]
+run = "bun run test"
+
+[tasks.lint]
+description = "Lint and typecheck @diffwiki/tsutils"
+depends = ["install"]
+run = "bun run lint"
+
+[tasks."lint:fix"]
+description = "Fix lint issues in @diffwiki/tsutils"
+depends = ["install"]
+run = "bun run lint:fix"
+
+[tasks.format]
+description = "Format @diffwiki/tsutils files"
+depends = ["install"]
+dir = "{{ config_root }}/../.."
+run = 'bunx prettier --write "libs/tsutils/src/**/*.ts"'
+
+[tasks."format:check"]
+description = "Check formatting for @diffwiki/tsutils"
+depends = ["install"]
+dir = "{{ config_root }}/../.."
+run = 'bunx prettier --check "libs/tsutils/src/**/*.ts"'

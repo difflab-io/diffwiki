@@ -5,6 +5,7 @@ monorepo_root = true
 
 [env]
 _.path = ["{{config_root}}/node_modules/.bin"]
+DIFFWIKI_HOME = "{{config_root}}/.tmp/diffwiki-home"
 
 [tools]
 bun = "1.4.2"
@@ -156,13 +157,178 @@ description = "Format all workspace projects"
 depends = ["//...:format"]
 run = 'echo "Formatted all workspace projects."'
 
+[tasks."store:import"]
+description = "Copy ~/.diffwiki (or --from <dir>) into isolated .tmp/diffwiki-home (skips ui.json)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+src="$HOME/.diffwiki"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --from)
+      shift
+      src="${1:?--from requires a directory path}"
+      ;;
+    --from=*)
+      src="${1#--from=}"
+      ;;
+    *)
+      echo "Unknown argument: $1 (usage: mise run store:import [-- --from <dir>])" >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
+
+dest="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+if [ ! -d "$src" ]; then
+  echo "Source store not found: $src" >&2
+  exit 1
+fi
+src_real="$(cd "$src" && pwd -P)"
+mkdir -p "$(dirname "$dest")"
+if [ -d "$dest" ] && [ "$src_real" = "$(cd "$dest" && pwd -P)" ]; then
+  echo "Refusing to import store onto itself: $dest" >&2
+  exit 1
+fi
+
+rm -rf "$dest"
+mkdir -p "$dest"
+while IFS= read -r -d '' entry; do
+  base="$(basename "$entry")"
+  if [ "$base" = "ui.json" ]; then
+    continue
+  fi
+  cp -a "$entry" "$dest/"
+done < <(find "$src" -mindepth 1 -maxdepth 1 -print0)
+
+# Rewrite global collection paths inside the copied registry so local dev writes stay inside .tmp/diffwiki-home.
+node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const [srcRaw, srcReal, dest] = process.argv.slice(1);
+  const regFile = path.join(dest, "registry.json");
+  if (fs.existsSync(regFile)) {
+    const reg = JSON.parse(fs.readFileSync(regFile, "utf8"));
+    if (Array.isArray(reg.collections)) {
+      let changed = false;
+      for (const c of reg.collections) {
+        if (c.type === "global" && typeof c.path === "string") {
+          for (const prefix of [srcReal, srcRaw]) {
+            if (c.path === prefix || c.path.startsWith(prefix + path.sep)) {
+              c.path = dest + c.path.slice(prefix.length);
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (changed) fs.writeFileSync(regFile, JSON.stringify(reg, null, 2) + "\n", "utf8");
+    }
+  }
+' "$src" "$src_real" "$dest"
+
+count="$(find "$dest" -type f | wc -l | tr -d ' ')"
+echo "Imported $count file(s) from $src_real -> $dest (skipped ui.json)"
+'''
+
+[tasks."store:reset"]
+description = "Wipe and recreate the empty isolated .tmp/diffwiki-home store"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+dest="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+rm -rf "$dest"
+mkdir -p "$dest"
+echo "Reset isolated local store: $dest"
+'''
+
+[tasks."store:status"]
+description = "Inspect the active isolated DIFFWIKI_HOME store status"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+home="${DIFFWIKI_HOME:-${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home}"
+echo "DIFFWIKI_HOME: $home"
+if [ ! -d "$home" ]; then
+  echo "State: missing (run 'mise run store:import' or 'mise run store:reset')"
+  exit 0
+fi
+files="$(find "$home" -type f | wc -l | tr -d ' ')"
+node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const home = process.argv[1];
+  const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+  const cfg = readJson(path.join(home, "config.json"));
+  const reg = readJson(path.join(home, "registry.json"));
+  console.log(`Config version: ${cfg?.version ?? "(unset)"}`);
+  console.log(`Collections: ${Array.isArray(reg?.collections) ? reg.collections.length : 0}`);
+  console.log(`UI state: ${fs.existsSync(path.join(home, "ui.json")) ? "present" : "absent"}`);
+' "$home"
+echo "Files: $files"
+'''
+
+[tasks."dev:cli"]
+description = "Run the local diffwiki CLI against .tmp/diffwiki-home (prefix with 'live' for ~/.diffwiki)"
+depends = ["//apps/diffwiki:build"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "live" ]; then
+  shift
+  export DIFFWIKI_HOME="$HOME/.diffwiki"
+else
+  export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+fi
+exec node apps/diffwiki/dist/bin.js "$@"
+'''
+
+[tasks."dev:ui"]
+description = "Start the wiki Vite dev server against .tmp/diffwiki-home (pass 'live' for ~/.diffwiki)"
+depends = ["//libs/diffwiki-core:build"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "live" ]; then
+  export DIFFWIKI_HOME="$HOME/.diffwiki"
+else
+  export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+fi
+exec bun run --cwd apps/wiki dev
+'''
+
+[tasks."dev:ui:prod"]
+description = "Build and serve production diffwiki-app against .tmp/diffwiki-home (pass 'live' for ~/.diffwiki)"
+depends = ["//apps/wiki:build"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "live" ]; then
+  export DIFFWIKI_HOME="$HOME/.diffwiki"
+else
+  export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+fi
+exec node apps/wiki/bin/wiki-server.mjs --port "${PORT:-4322}"
+'''
+
+[tasks."dev:migrate"]
+description = "Run local diffwiki migrate strictly against .tmp/diffwiki-home"
+depends = ["//apps/diffwiki:build"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+exec node apps/diffwiki/dist/bin.js migrate "$@"
+'''
+
 [tasks.dev]
-description = "Start local dev server for the wiki app"
+description = "Start local dev server for the wiki app (isolated .tmp/diffwiki-home)"
 depends = ["//libs/diffwiki-core:build"]
 run = "bun run --cwd apps/wiki dev"
 
 [tasks.run]
-description = "Run the local diffwiki CLI"
+description = "Run the local diffwiki CLI (isolated .tmp/diffwiki-home)"
 depends = ["//apps/diffwiki:build"]
 run = 'node apps/diffwiki/dist/bin.js "$@"'
 
@@ -178,9 +344,19 @@ DIFFWIKI_STATIC=1 DIFFWIKI_FORCE_BUILD=1 \
 '''
 
 [tasks.e2e]
+description = "Run CLI and browser end-to-end tests"
+depends = ["//e2e/cli:test", "//e2e/wiki:test"]
+run = 'echo "Completed all E2E specs. Inspect retained outputs under e2e/outputs/."'
+
+[tasks."e2e:cli"]
+description = "Run CLI end-to-end tests"
+depends = ["//e2e/cli:test"]
+run = 'echo "Completed CLI E2E specs. Inspect retained outputs under e2e/outputs/update/."'
+
+[tasks."e2e:wiki"]
 description = "Run browser end-to-end tests"
 depends = ["//e2e/wiki:test"]
-run = 'echo "Completed all E2E specs. Inspect retained outputs under e2e/outputs/wiki/."'
+run = 'echo "Completed browser E2E specs. Inspect retained outputs under e2e/outputs/wiki/."'
 
 [tasks."e2e:smoke"]
 description = "Run fast @smoke browser end-to-end tests"

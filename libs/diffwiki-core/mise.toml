@@ -9,7 +9,7 @@ run = 'echo "Workspace dependencies installed"'
 
 [tasks.build]
 description = "Build diffwiki-core"
-depends = ["install"]
+depends = ["install", "//libs/tsutils:build"]
 run = "bun run build"
 
 [tasks.test]

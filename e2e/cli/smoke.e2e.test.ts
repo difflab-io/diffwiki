@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-const binPath = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
+const binPath = fileURLToPath(new URL('../../apps/diffwiki/dist/bin.js', import.meta.url));
 const built = existsSync(binPath);
 
 describe.skipIf(!built)('packaged binary smoke test', () => {

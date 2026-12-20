@@ -17,6 +17,7 @@ import {
   CollectionNotFoundError,
   DiffwikiError,
   SyncConflictError,
+  detectHomeVersionStatus,
   doctor,
   getConfigValue,
   initRepoWiki,
@@ -40,6 +41,9 @@ import {
   repairPlugins,
   removeTags,
   seedTemplates,
+  refreshTemplates,
+  resolveTargetVersion,
+  runMigrations,
   listTemplates,
   readContextCollections,
   setContextCollections,
@@ -52,6 +56,7 @@ import {
   updateArticle,
   type Article,
   type Audience,
+  type Diagnostic,
   type DiagnosticLevel,
   type PublishStatus,
   type QueryOptions,
@@ -62,7 +67,17 @@ import {
 } from 'diffwiki-core';
 import { version } from './version';
 import { collect, splitTags, withErrors } from './runtime';
-import { openBrowser, readState, isAlive, startUi, stopUi, waitForServer, childExited } from './ui-server';
+import {
+  openBrowser,
+  isAlive,
+  startUi,
+  stopUi,
+  waitForServer,
+  childExited,
+  inspectUiServer,
+  reconcileUiServer,
+} from './ui-server';
+import { detectShims, runUpdate, updateInstalledSkills, type UpdateReport } from './update';
 import { runExport } from './exporter';
 import { runPreview } from './preview';
 
@@ -403,9 +418,14 @@ export function createProgram(): Command {
     .option('-p, --port <port>', 'port to serve on', '4321')
     .action(withErrors((opts: { port: string }) => upAction(opts)));
 
-  ui.command('down').description('Stop the running diffwiki UI').action(withErrors(downAction));
+  ui.command('down')
+    .description('Stop the running diffwiki UI')
+    .action(withErrors(downAction, { guardHome: false }));
 
-  ui.command('status').description('Show whether the diffwiki UI is running').action(withErrors(statusAction));
+  ui.command('status')
+    .description('Show whether the diffwiki UI is running')
+    .option('--json', 'output UI status as JSON')
+    .action(withErrors((opts: { json?: boolean }) => statusAction(opts), { guardHome: false }));
 
   ui.command('open')
     .description('Open the diffwiki UI in the browser (starting it if needed)')
@@ -472,6 +492,13 @@ export function createProgram(): Command {
     .description('Seed ~/.diffwiki/templates from the bundled templates (never overwrites your own)')
     .action(withErrors(templatesInitAction));
   templates
+    .command('refresh')
+    .description('Refresh unmodified bundled templates while preserving user customizations')
+    .option('--dry-run', 'preview template changes without writing')
+    .option('-f, --force', 'overwrite user-customized templates with bundled defaults')
+    .option('--json', 'output refresh result as JSON')
+    .action(withErrors((opts: { dryRun?: boolean; force?: boolean; json?: boolean }) => templatesRefreshAction(opts)));
+  templates
     .command('list')
     .description('List templates with their shape + purpose (read from each template’s frontmatter)')
     .addOption(
@@ -495,12 +522,62 @@ export function createProgram(): Command {
     .argument('<key>', 'config key')
     .action(withErrors((key: string) => configGetAction(key)));
 
+  // ── update & migrate ──────────────────────────────────────────────────────
+  program
+    .command('update')
+    .description(
+      'Upgrade the diffwiki CLI, run pending migrations, restart stale UI servers, and refresh templates/skills',
+    )
+    .option(
+      '--check',
+      'inspect version, migrations, UI server, shims, templates, and skills without modifying anything',
+    )
+    .option('--skip-install', 'skip package installation and run only post-upgrade tasks')
+    .option('--migrate-only', 'run only pending home migration scripts')
+    .option('--version <ver>', 'target package version or dist-tag (default: latest)', 'latest')
+    .option('--dry-run', 'preview update actions without modifying files or processes')
+    .option('--no-ui-restart', 'stop stale UI servers without restarting them')
+    .option('--no-templates', 'skip refreshing bundled authoring templates')
+    .option('--no-skills', 'skip updating installed dw-* skills via npx skills')
+    .option('--force-templates', 'overwrite user-customized templates with bundled defaults')
+    .option('--json', 'output update report as JSON')
+    .action(
+      withErrors(
+        (opts: {
+          check?: boolean;
+          skipInstall?: boolean;
+          migrateOnly?: boolean;
+          version?: string;
+          dryRun?: boolean;
+          uiRestart: boolean;
+          templates: boolean;
+          skills: boolean;
+          forceTemplates?: boolean;
+          json?: boolean;
+        }) => updateAction(opts),
+        { guardHome: false },
+      ),
+    );
+
+  program
+    .command('migrate')
+    .description('Run pending one-way home migration scripts for the current CLI version')
+    .option('--target <dir>', 'optional target path override forwarded to migration scripts')
+    .option('--dry-run', 'preview pending migration scripts without modifying disk')
+    .option('--json', 'output migration report as JSON')
+    .action(
+      withErrors((opts: { target?: string; dryRun?: boolean; json?: boolean }) => migrateAction(opts), {
+        guardHome: false,
+      }),
+    );
+
   // ── doctor (unchanged, top-level) ───────────────────────────────────────────
   program
     .command('doctor')
-    .description('Diagnose configuration issues')
-    .option('--fix', 'attempt to repair issues (re-provision plugins, auto-installing missing tools)')
-    .action(withErrors((opts: { fix?: boolean }) => doctorAction(opts)));
+    .description('Diagnose configuration, home version, UI server, shims, templates, skills, and plugins')
+    .option('--fix', 'repair plugins, restart stale UI servers, and refresh unmodified templates and skills')
+    .option('--json', 'output diagnostics as JSON')
+    .action(withErrors((opts: { fix?: boolean; json?: boolean }) => doctorAction(opts), { guardHome: false }));
 
   // ── lint ──────────────────────────────────────────────────────────────────
   program
@@ -943,27 +1020,205 @@ async function configGetAction(key: string): Promise<void> {
   console.log(value ?? '(unset)');
 }
 
-async function doctorAction(opts: { fix?: boolean }): Promise<void> {
+async function doctorAction(opts: { fix?: boolean; json?: boolean }): Promise<void> {
   if (opts.fix) {
-    // Re-provision each enabled plugin: this re-runs `setup`, which auto-installs
-    // missing system tools (rg/fzf via mise/brew; qmd via npm) before diagnosing.
-    console.log('Repairing plugins (installing missing tools)…');
-    const repairs = await repairPlugins();
-    for (const r of repairs) {
-      for (const step of r.setup.steps) {
-        console.log(
-          `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
-        );
-      }
-    }
-    console.log('');
+    await applyDoctorFixes(Boolean(opts.json));
   }
-  const diagnostics = await doctor();
-  for (const d of diagnostics) {
-    console.log(`${icon(d.level)} ${d.message}`);
+
+  const { uiInspection, shims, extraDiagnostics } = await collectRuntimeDiagnostics();
+  const diagnostics = await doctor({
+    bundledTemplatesDir: bundledTemplatesDir(),
+    cliVersion: version,
+    extraDiagnostics,
+  });
+
+  if (opts.json) {
+    console.log(
+      JSON.stringify(
+        {
+          ok: !diagnostics.some((d) => d.level === 'error'),
+          cliVersion: version,
+          diagnostics,
+          ui: uiInspection,
+          shims,
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    for (const d of diagnostics) {
+      console.log(`${icon(d.level)} ${d.message}`);
+    }
   }
   if (diagnostics.some((d) => d.level === 'error')) {
     process.exitCode = 1;
+  }
+}
+
+async function applyDoctorFixes(quiet: boolean): Promise<void> {
+  const versionStatus = await detectHomeVersionStatus({ targetVersion: resolveTargetVersion(version) });
+  if (versionStatus.state !== 'current' && versionStatus.state !== 'fresh') {
+    if (!quiet) {
+      const cmd = versionStatus.state === 'migration-required' ? 'diffwiki migrate' : 'diffwiki update';
+      console.log(`! Skipping --fix mutations while home is ${versionStatus.state}; run \`${cmd}\` first.\n`);
+    }
+    return;
+  }
+
+  if (!quiet) console.log('Repairing plugins, UI server, and bundled assets…');
+  const repairs = await repairPlugins();
+  if (!quiet) printPluginRepairs(repairs);
+  const uiFix = await reconcileUiServer({ restart: true });
+  if (!quiet) printUiFixResult(uiFix);
+  await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
+  const skillsFix = await updateInstalledSkills();
+  if (!quiet && skillsFix.error) {
+    console.log(`! skills · ${skillsFix.error}`);
+  }
+  if (!quiet) console.log('');
+}
+
+function printPluginRepairs(repairs: Awaited<ReturnType<typeof repairPlugins>>): void {
+  for (const r of repairs) {
+    for (const step of r.setup.steps) {
+      console.log(
+        `${icon(step.ok ? 'ok' : 'warn')} ${r.name} · ${step.step}${step.message ? ` — ${step.message}` : ''}`,
+      );
+    }
+  }
+}
+
+function printUiFixResult(uiFix: Awaited<ReturnType<typeof reconcileUiServer>>): void {
+  if (uiFix.action === 'restarted' || uiFix.action === 'cleared-dead') {
+    console.log(`✓ ui · ${uiFix.action}`);
+  } else if (uiFix.error) {
+    console.log(`✖ ui · ${uiFix.error}`);
+  }
+}
+
+async function collectRuntimeDiagnostics(): Promise<{
+  uiInspection: Awaited<ReturnType<typeof inspectUiServer>>;
+  shims: Awaited<ReturnType<typeof detectShims>>;
+  extraDiagnostics: Diagnostic[];
+}> {
+  const extraDiagnostics: Diagnostic[] = [];
+  const uiInspection = await inspectUiServer();
+  if (uiInspection.status === 'current' && uiInspection.state) {
+    extraDiagnostics.push({
+      level: 'ok',
+      message: `UI server running at ${uiInspection.state.url} (pid ${uiInspection.state.pid}, v${uiInspection.health?.version ?? uiInspection.state.version ?? version})`,
+    });
+  } else if (uiInspection.status !== 'stopped') {
+    extraDiagnostics.push({
+      level: 'warn',
+      message: `UI server ${uiInspection.status}: ${uiInspection.reasons.join('; ')} — run: diffwiki update --skip-install`,
+    });
+  }
+
+  const shims = await detectShims();
+  if (shims.conflicts.length > 1) {
+    extraDiagnostics.push({
+      level: 'warn',
+      message: `multiple diffwiki binaries detected: ${shims.conflicts.map((s) => `${s.path} (${s.version ?? 'unknown'})`).join(', ')}`,
+    });
+  } else if (shims.activePath) {
+    extraDiagnostics.push({
+      level: 'ok',
+      message: `CLI binary: ${shims.activePath} (${shims.installations[0]?.version ?? version})`,
+    });
+  }
+
+  return { uiInspection, shims, extraDiagnostics };
+}
+
+async function updateAction(opts: {
+  check?: boolean;
+  skipInstall?: boolean;
+  migrateOnly?: boolean;
+  version?: string;
+  dryRun?: boolean;
+  uiRestart: boolean;
+  templates: boolean;
+  skills: boolean;
+  forceTemplates?: boolean;
+  json?: boolean;
+}): Promise<void> {
+  const report = await runUpdate({
+    check: opts.check,
+    skipInstall: opts.skipInstall,
+    migrateOnly: opts.migrateOnly,
+    targetVersion: opts.version,
+    dryRun: opts.dryRun,
+    restartUi: opts.uiRestart,
+    refreshTemplates: opts.templates,
+    refreshSkills: opts.skills,
+    forceTemplates: opts.forceTemplates,
+    bundledTemplatesDir: bundledTemplatesDir(),
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    printUpdateReport(report);
+  }
+  if (report.ui && 'error' in report.ui && report.ui.error) {
+    process.exitCode = 1;
+  }
+}
+
+async function migrateAction(opts: { target?: string; dryRun?: boolean; json?: boolean }): Promise<void> {
+  const result = await runMigrations({
+    dryRun: opts.dryRun,
+    targetVersion: resolveTargetVersion(version),
+    options: opts.target ? { target: opts.target } : undefined,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (result.status === 'up-to-date') {
+    console.log(`Home is up to date (${result.toVersion}).`);
+    return;
+  }
+  const verb = result.dryRun ? 'Planned' : 'Applied';
+  console.log(`${verb} ${result.steps.length} migration(s) (${result.fromVersion ?? 'fresh'} → ${result.toVersion}):`);
+  for (const step of result.steps) {
+    console.log(`  ✓ ${step.id} (${step.fromVersion} → ${step.toVersion})`);
+  }
+}
+
+function printUpdateReport(report: UpdateReport): void {
+  console.log(`diffwiki update [${report.mode}] (v${report.cliVersion}) — home: ${report.home}`);
+  if (report.install) {
+    if (report.install.executed) {
+      console.log(`  ✓ installed via ${report.install.method}${report.install.reshimmed ? ' + mise reshim' : ''}`);
+    } else if (report.install.skippedReason) {
+      console.log(`  ! install skipped (${report.install.skippedReason})`);
+    }
+  }
+  if (report.migrations) {
+    console.log(
+      `  ✓ migrations: ${report.migrations.status} (${report.migrations.steps.length} step(s), ${report.migrations.fromVersion ?? 'fresh'} → ${report.migrations.toVersion})`,
+    );
+  }
+  if (report.ui) {
+    const action = 'action' in report.ui ? report.ui.action : report.ui.inspection.status;
+    console.log(`  ✓ UI server: ${action}`);
+  }
+  if (report.templates) {
+    console.log(
+      `  ✓ templates: ${report.templates.seeded.length} seeded, ${report.templates.updated.length} updated, ${report.templates.keptCustom.length} custom kept`,
+    );
+  }
+  if (report.skills) {
+    if (report.skills.executed) {
+      console.log(`  ✓ skills: updated via ${report.skills.command.join(' ')}`);
+    } else if (report.skills.skippedReason) {
+      console.log(`  ! skills: skipped (${report.skills.skippedReason})`);
+    }
+  }
+  for (const warning of report.warnings) {
+    console.error(`! ${warning}`);
   }
 }
 
@@ -973,11 +1228,29 @@ function bundledTemplatesDir(): string {
 }
 
 async function templatesInitAction(): Promise<void> {
-  const { seeded, skipped, dir } = await seedTemplates(bundledTemplatesDir());
+  const { seeded, skipped, dir } = await seedTemplates(bundledTemplatesDir(), { cliVersion: version });
   console.log(`Templates → ${dir}`);
   if (seeded.length > 0) console.log(`  seeded: ${seeded.join(', ')}`);
   if (skipped.length > 0) console.log(`  kept existing (user overrides): ${skipped.join(', ')}`);
   if (seeded.length === 0 && skipped.length === 0) console.log('  (no bundled templates found)');
+}
+
+async function templatesRefreshAction(opts: { dryRun?: boolean; force?: boolean; json?: boolean }): Promise<void> {
+  const result = await refreshTemplates(bundledTemplatesDir(), {
+    dryRun: opts.dryRun,
+    force: opts.force,
+    cliVersion: version,
+  });
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  const prefix = opts.dryRun ? '[dry-run] ' : '';
+  console.log(`${prefix}Templates → ${result.dirs[0]}`);
+  if (result.seeded.length > 0) console.log(`  seeded: ${result.seeded.join(', ')}`);
+  if (result.updated.length > 0) console.log(`  updated: ${result.updated.join(', ')}`);
+  if (result.keptCustom.length > 0) console.log(`  kept custom: ${result.keptCustom.join(', ')}`);
+  if (result.seeded.length === 0 && result.updated.length === 0) console.log('  all bundled templates up to date');
 }
 
 async function templatesListAction(opts: { json?: boolean; category?: TemplateCategory | 'all' }): Promise<void> {
@@ -1105,10 +1378,22 @@ function exitReason(child: ChildProcess): string {
 }
 
 async function upAction(opts: { port: string }): Promise<void> {
-  const existing = await readState();
-  if (existing && isAlive(existing.pid)) {
-    console.log(`UI already running at ${existing.url} (pid ${existing.pid})`);
+  const inspection = await inspectUiServer();
+  if (inspection.status === 'current' && inspection.state) {
+    console.log(
+      `UI already running at ${inspection.state.url} (pid ${inspection.state.pid}, v${inspection.state.version ?? version})`,
+    );
     return;
+  }
+  if (
+    inspection.status === 'stale-version' ||
+    inspection.status === 'stale-home' ||
+    inspection.status === 'unreachable'
+  ) {
+    console.log(`Restarting stale UI (${inspection.reasons.join('; ')})…`);
+    await stopUi();
+  } else if (inspection.status === 'dead-pid') {
+    await stopUi();
   }
   const { state, child } = await startUi(Number(opts.port));
   const ok = await waitForServer(state.url);
@@ -1134,7 +1419,7 @@ async function upAction(opts: { port: string }): Promise<void> {
     return;
   }
   if (ok) {
-    console.log(`UI started at ${state.url} (pid ${state.pid})`);
+    console.log(`UI started at ${state.url} (pid ${state.pid}, v${state.version ?? version})`);
     return;
   }
   console.log(`Launched (pid ${state.pid}) but ${state.url} did not respond yet — check \`diffwiki ui status\``);
@@ -1145,18 +1430,38 @@ async function downAction(): Promise<void> {
   console.log(stopped ? `Stopped UI (pid ${stopped.pid})` : 'UI is not running.');
 }
 
-async function statusAction(): Promise<void> {
-  const state = await readState();
-  if (state && isAlive(state.pid)) {
-    console.log(`running · ${state.url} · pid ${state.pid} · since ${state.startedAt}`);
+async function statusAction(opts: { json?: boolean } = {}): Promise<void> {
+  const inspection = await inspectUiServer();
+  if (opts.json) {
+    console.log(JSON.stringify(inspection, null, 2));
+    return;
+  }
+  if (inspection.status === 'current' && inspection.state) {
+    const ver = inspection.health?.version ?? inspection.state.version ?? 'unknown';
+    console.log(
+      `running · ${inspection.state.url} · pid ${inspection.state.pid} · v${ver} · since ${inspection.state.startedAt}`,
+    );
+  } else if (
+    (inspection.status === 'stale-version' ||
+      inspection.status === 'stale-home' ||
+      inspection.status === 'unreachable') &&
+    inspection.state
+  ) {
+    console.log(
+      `stale (${inspection.status}) · ${inspection.state.url} · pid ${inspection.state.pid} · ${inspection.reasons.join('; ')}`,
+    );
   } else {
     console.log('stopped');
   }
 }
 
 async function openAction(opts: { port: string }): Promise<void> {
-  let state = await readState();
-  if (!state || !isAlive(state.pid)) {
+  const inspection = await inspectUiServer();
+  let state = inspection.state;
+  if (inspection.status !== 'current' || !state || !isAlive(state.pid)) {
+    if (inspection.status !== 'stopped') {
+      await stopUi();
+    }
     const started = await startUi(Number(opts.port));
     state = started.state;
     await waitForServer(state.url);

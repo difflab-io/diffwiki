@@ -6,4 +6,5 @@ export default defineConfig({
   clean: true,
   target: 'es2022',
   banner: { js: '#!/usr/bin/env node' },
+  noExternal: [/^@diffwiki\/tsutils/, /^@diffwiki\/tsinstall/],
 });

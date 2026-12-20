@@ -9,16 +9,26 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 
 - Workspace structure is managed by Premise (`premise.yaml`): `apps/*`,
   `libs/*`, and `e2e/*` with Bun workspaces and per-project `mise.toml` files.
+- Put generic, non-domain TypeScript utilities in private `libs/tsutils` (`@diffwiki/tsutils`), organized as one submodule per extension family (`fsx`, `processx`, `semver`, `migrations`, etc.).
+- Isolate TypeScript/JS CLI installation, shim detection, and package-manager update helpers in private `libs/tsinstall` (`@diffwiki/tsinstall`).
+- Place end-to-end test suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`) rather than inside `apps/*` package test directories.
+- Root `mise.toml` sets `DIFFWIKI_HOME` to `.tmp/diffwiki-home` so local
+  development and migration testing never touch `~/.diffwiki`. Use
+  `mise run store:import` (copy-only, skips `ui.json`), `mise run store:reset`,
+  `mise run store:status`, and `mise run dev:{cli,ui,ui:prod,migrate}` for local
+  work; pass `live` to `dev:cli` or `dev:ui` only when intentionally targeting
+  `~/.diffwiki`.
 - Keep custom UI primitives in private `libs/ui` (`@diffwiki/ui`) free of
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
+- Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a subdirectory with sub-docs for complex libs and apps), scaffolded with the Difflab `software-architecture-design` template.
 
 ## Tests
 
-Organize each test into `// Arrange`, `// Act`, and `// Assert` sections.
-Keep setup in Arrange, the behavior under test in Act, and checks in Assert.
-Split independent behaviors into separate tests rather than interleaving actions
-and assertions. Shared setup and cleanup can remain in test hooks.
+- Colocate unit and integration tests beside source files as `*.spec.ts`; place end-to-end suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`).
+- Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
+- Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
+- Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
 
 ## TypeScript modules
 

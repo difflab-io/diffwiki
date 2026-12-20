@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readState, isAlive, openCommand } from '../src/ui-server';
+import { readState, isAlive, openCommand, reconcileUiServer } from '../src/ui-server';
 
 let home: string;
 
@@ -39,5 +39,22 @@ describe('ui-server', () => {
 
   it('picks a platform open command', () => {
     expect(openCommand().cmd).toMatch(/open|xdg-open|cmd/);
+  });
+
+  describe('given a ui.json pointing to a dead PID', () => {
+    it('when calling reconcileUiServer, then stale ui.json is removed cleanly', async () => {
+      // Arrange
+      await fs.writeFile(
+        path.join(home, 'ui.json'),
+        JSON.stringify({ pid: 2 ** 30, port: 4321, url: 'http://127.0.0.1:4321', startedAt: 'x' }),
+      );
+
+      // Act
+      const result = await reconcileUiServer();
+
+      // Assert
+      expect(result.action).toBe('cleared-dead');
+      expect(await readState()).toBeUndefined();
+    });
   });
 });

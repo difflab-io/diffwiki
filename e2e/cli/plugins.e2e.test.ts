@@ -37,11 +37,11 @@ const qmdOnPath = (() => {
 /** Absolute path to the built diffwiki-ripgrep bin. */
 const RIPGREP_BIN = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  '../../../libs/diffwiki-ripgrep/dist/bin.js',
+  '../../libs/diffwiki-ripgrep/dist/bin.js',
 );
 
 /** Absolute path to the built diffwiki-qmd bin. */
-const QMD_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../libs/diffwiki-qmd/dist/bin.js');
+const QMD_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../libs/diffwiki-qmd/dist/bin.js');
 
 beforeEach(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-plugin-e2e-'));
@@ -137,7 +137,7 @@ describe.skipIf(!rgOnPath)('real ripgrep plugin e2e (rg on PATH)', () => {
 
   it('register -> query -> doctor round-trip with real rg', async () => {
     execSync('bun run --cwd libs/diffwiki-ripgrep build', {
-      cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'),
+      cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'),
       stdio: 'ignore',
     });
 
@@ -192,7 +192,7 @@ describe.skipIf(!(process.env.DIFFWIKI_E2E_REAL && qmdOnPath))(
   () => {
     it('register -> index -> keyword query round-trip with real qmd', async () => {
       execSync('bun run --cwd libs/diffwiki-qmd build', {
-        cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'),
+        cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'),
         stdio: 'ignore',
       });
 

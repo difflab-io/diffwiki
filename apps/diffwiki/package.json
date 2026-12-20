@@ -33,6 +33,8 @@
     "commander": "^13.0.0"
   },
   "devDependencies": {
+    "@diffwiki/tsinstall": "workspace:*",
+    "@diffwiki/tsutils": "workspace:*",
     "@types/node": "^22.0.0"
   }
 }

@@ -1,0 +1,37 @@
+{
+  "name": "@diffwiki/tsutils",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./fsx": {
+      "types": "./src/fsx.ts",
+      "import": "./src/fsx.ts"
+    },
+    "./processx": {
+      "types": "./src/processx.ts",
+      "import": "./src/processx.ts"
+    },
+    "./semver": {
+      "types": "./src/semver.ts",
+      "import": "./src/semver.ts"
+    },
+    "./migrations": {
+      "types": "./src/migrations.ts",
+      "import": "./src/migrations.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint src --no-error-on-unmatched-pattern && tsc --noEmit",
+    "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}
