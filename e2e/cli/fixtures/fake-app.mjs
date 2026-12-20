@@ -12,7 +12,7 @@ const port = i !== -1 && process.argv[i + 1] ? Number(process.argv[i + 1]) : 432
 
 function defaultVersion() {
   try {
-    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../package.json');
+    const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../apps/diffwiki/package.json');
     return JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version;
   } catch {
     return '0.0.0';

@@ -1,0 +1,40 @@
+[tools]
+bun = "1.4.2"
+node = "24"
+
+[tasks.install]
+description = "Install Bun dependencies"
+depends = ["//:install"]
+run = 'echo "Workspace dependencies installed"'
+
+[tasks.build]
+description = "Typecheck e2e/cli specs"
+depends = ["install"]
+run = "bunx tsc --noEmit"
+
+[tasks.test]
+description = "Run CLI E2E specs"
+depends = ["install", "//apps/diffwiki:build", "//libs/diffwiki-ripgrep:build", "//libs/diffwiki-qmd:build"]
+run = "bun run test"
+
+[tasks.lint]
+description = "Lint and typecheck e2e/cli specs"
+depends = ["install"]
+run = "bun run lint"
+
+[tasks."lint:fix"]
+description = "Fix lint issues in e2e/cli specs"
+depends = ["install"]
+run = "bun run lint:fix"
+
+[tasks.format]
+description = "Format e2e/cli files"
+depends = ["install"]
+dir = "{{ config_root }}/../.."
+run = 'bunx prettier --write "e2e/cli/**/*.ts"'
+
+[tasks."format:check"]
+description = "Check formatting for e2e/cli"
+depends = ["install"]
+dir = "{{ config_root }}/../.."
+run = 'bunx prettier --check "e2e/cli/**/*.ts"'

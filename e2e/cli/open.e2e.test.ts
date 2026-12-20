@@ -4,8 +4,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createProgram } from '../src/cli';
-import * as uiServer from '../src/ui-server';
+import { createProgram } from '../../apps/diffwiki/src/cli';
+import * as uiServer from '../../apps/diffwiki/src/ui-server';
 
 const exec = promisify(execFile);
 const g = (cwd: string, args: string[]) => exec('git', args, { cwd });

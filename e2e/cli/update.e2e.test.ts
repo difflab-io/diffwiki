@@ -7,17 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { readConfig, seedTemplates } from 'diffwiki-core';
-import { findFreePort } from '../src/preview';
-import { isAlive, probeUiHealth, waitForServer } from '../src/ui-server';
-import { version as cliVersion } from '../src/version';
+import { findFreePort } from '../../apps/diffwiki/src/preview';
+import { isAlive, probeUiHealth, waitForServer } from '../../apps/diffwiki/src/ui-server';
+import { version as cliVersion } from '../../apps/diffwiki/src/version';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(here, '../../..');
-const cliBin = path.resolve(here, '../dist/bin.js');
+const repoRoot = path.resolve(here, '../..');
+const cliBin = path.resolve(here, '../../apps/diffwiki/dist/bin.js');
 const fakeAppPath = path.resolve(here, './fixtures/fake-app.mjs');
-const bundledTemplates = path.resolve(here, '../templates');
-const bundledSkills = path.resolve(here, '../dist/skills');
+const bundledTemplates = path.resolve(here, '../../apps/diffwiki/templates');
 const outputsDir = path.join(repoRoot, 'e2e/outputs/update');
 
 interface CliRun {
@@ -33,7 +32,7 @@ async function runPackagedCli(home: string, args: string[], extraEnv: NodeJS.Pro
     DIFFWIKI_HOME: home,
     DIFFWIKI_LOG: 'debug',
     DIFFWIKI_SHIM_SCAN_ONLY_PATH: '1',
-    DIFFWIKI_SKILLS_DIRS: '',
+    DIFFWIKI_SKILLS_UPDATE_CMD: `${process.execPath} -e 0`,
     ...extraEnv,
   };
   try {
@@ -191,9 +190,9 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
     });
   });
 
-  describe('given a stale running fake-app UI plus unmodified and custom templates and skills', () => {
+  describe('given a stale running fake-app UI plus unmodified and custom templates and skills updater', () => {
     let home: string;
-    let skillRoot: string;
+    let skillsTraceFile: string;
     let appLogFile: string;
     let port: number;
     let oldPid: number;
@@ -205,16 +204,29 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
         health?: { version?: string; home?: string };
       };
       templates?: { updated: string[]; keptCustom: string[] };
-      skills?: { updated: string[]; keptCustom: string[] };
+      skills?: { command: string[]; executed: boolean; error?: string };
     };
     let doctorReport: { ok: boolean; diagnostics: Array<{ level: string; message: string }> };
 
     beforeAll(async () => {
       // Arrange
       home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-upd-skip-home-')));
-      skillRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-upd-skip-skills-')));
+      skillsTraceFile = path.join(home, 'skills-update.trace');
       appLogFile = path.join(home, 'fake-app.log.jsonl');
       port = await findFreePort(4650);
+
+      // Stub `npx skills update` command so E2E verifies delegation without network calls
+      const stubSkills = path.join(home, 'stub-skills-update.mjs');
+      await fs.writeFile(
+        stubSkills,
+        [
+          '#!/usr/bin/env node',
+          'import fs from "node:fs";',
+          `fs.writeFileSync(${JSON.stringify(skillsTraceFile)}, "skills-updated\\n");`,
+        ].join('\n'),
+        'utf8',
+      );
+      await fs.chmod(stubSkills, 0o755);
 
       // Seed templates and record baselines, then simulate old unmodified guide + user-edited recipe
       const prevHome = process.env.DIFFWIKI_HOME;
@@ -224,7 +236,6 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
         const cfg = await readConfig(home);
         const guidePath = path.join(home, 'templates', 'guide-template.md');
         const recipePath = path.join(home, 'templates', 'recipe-template.md');
-        // Write an "older bundled" guide and set its baseline to match so refresh updates it
         const oldGuide = '# Old bundled guide\n';
         await fs.writeFile(guidePath, oldGuide, 'utf8');
         const crypto = await import('node:crypto');
@@ -237,22 +248,7 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
             updatedAt: new Date().toISOString(),
           },
         };
-        // User edits recipe-template.md away from its saved baseline
         await fs.writeFile(recipePath, '# My custom recipe template\n', 'utf8');
-
-        // Install dw-install skill: SKILL.md matches old baseline, custom reference stays custom
-        const installedSkill = path.join(skillRoot, 'dw-install');
-        await fs.mkdir(installedSkill, { recursive: true });
-        const oldSkill = '# Old dw-install\n';
-        await fs.writeFile(path.join(installedSkill, 'SKILL.md'), oldSkill, 'utf8');
-        nextChecksums['skills/dw-install/SKILL.md'] = {
-          sha256: crypto.createHash('sha256').update(oldSkill).digest('hex'),
-          cliVersion: '0.18.0',
-          updatedAt: new Date().toISOString(),
-        };
-        const refDir = path.join(installedSkill, 'references');
-        await fs.mkdir(refDir, { recursive: true });
-        await fs.writeFile(path.join(refDir, 'technical-writing-guide.md'), '# My custom writing guide\n', 'utf8');
 
         await fs.writeFile(
           path.join(home, 'config.json'),
@@ -294,14 +290,13 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       // Act
       updateRun = await runPackagedCli(home, ['update', '--skip-install', '--json'], {
         DIFFWIKI_APP_CMD: `node ${fakeAppPath}`,
-        DIFFWIKI_SKILLS_DIRS: skillRoot,
+        DIFFWIKI_SKILLS_UPDATE_CMD: `${process.execPath} ${stubSkills}`,
         FAKE_APP_LOG_FILE: appLogFile,
       });
       updateReport = JSON.parse(updateRun.stdout);
 
       const doctorRun = await runPackagedCli(home, ['doctor', '--json'], {
         DIFFWIKI_APP_CMD: `node ${fakeAppPath}`,
-        DIFFWIKI_SKILLS_DIRS: skillRoot,
         PATH: '/usr/bin:/bin',
       });
       doctorReport = JSON.parse(doctorRun.stdout);
@@ -312,7 +307,6 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
     afterAll(async () => {
       await runPackagedCli(home, ['ui', 'down']).catch(() => undefined);
       await fs.rm(home, { recursive: true, force: true });
-      await fs.rm(skillRoot, { recursive: true, force: true });
     });
 
     it('then the stale UI process stops and a replacement starts on the same port', () => {
@@ -332,28 +326,21 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       expect(health?.home).toBe(home);
     });
 
-    it('then unmodified templates and installed dw-* skills update', async () => {
+    it('then unmodified templates refresh and skills update delegates to npx skills', async () => {
       // Assert
       expect(updateReport.templates?.updated).toContain('guide-template.md');
-      expect(updateReport.skills?.updated).toContain('dw-install/SKILL.md');
       const expectedGuide = await fs.readFile(path.join(bundledTemplates, 'guide-template.md'), 'utf8');
       expect(await fs.readFile(path.join(home, 'templates', 'guide-template.md'), 'utf8')).toBe(expectedGuide);
-      if (existsSync(path.join(bundledSkills, 'dw-install', 'SKILL.md'))) {
-        const expectedSkill = await fs.readFile(path.join(bundledSkills, 'dw-install', 'SKILL.md'), 'utf8');
-        expect(await fs.readFile(path.join(skillRoot, 'dw-install', 'SKILL.md'), 'utf8')).toBe(expectedSkill);
-      }
+      expect(updateReport.skills?.executed).toBe(true);
+      expect((await fs.readFile(skillsTraceFile, 'utf8')).trim()).toBe('skills-updated');
     });
 
-    it('then user-edited templates and skills stay intact and report as keptCustom', async () => {
+    it('then user-edited templates stay intact and report as keptCustom', async () => {
       // Assert
       expect(updateReport.templates?.keptCustom).toContain('recipe-template.md');
-      expect(updateReport.skills?.keptCustom).toContain('dw-install/references/technical-writing-guide.md');
       expect(await fs.readFile(path.join(home, 'templates', 'recipe-template.md'), 'utf8')).toBe(
         '# My custom recipe template\n',
       );
-      expect(
-        await fs.readFile(path.join(skillRoot, 'dw-install', 'references', 'technical-writing-guide.md'), 'utf8'),
-      ).toBe('# My custom writing guide\n');
     });
 
     it('then diffwiki doctor --json reports all checks ok on the converged home', () => {

@@ -17,7 +17,6 @@ import { registryPath, resolveHome } from './paths';
 import { loadSearchProvider } from './plugins/host';
 import { listPlugins } from './plugins/manager';
 import { readRegistry } from './registry';
-import { inspectSkillDrift } from './skills';
 import { inspectTemplateDrift } from './templates';
 import { NATIVE_ENGINE } from './types';
 import type { Config, Diagnostic, PluginHealth } from './types';
@@ -26,7 +25,6 @@ import type { Config, Diagnostic, PluginHealth } from './types';
 
 export interface DoctorOptions {
   bundledTemplatesDir?: string;
-  bundledSkillsDir?: string;
   cliVersion?: string;
   extraDiagnostics?: Diagnostic[];
 }
@@ -100,9 +98,6 @@ export async function doctor(opts: DoctorOptions = {}): Promise<Diagnostic[]> {
   if (opts.bundledTemplatesDir) {
     await appendTemplateDiagnostics(out, opts.bundledTemplatesDir);
   }
-  if (opts.bundledSkillsDir) {
-    await appendSkillDiagnostics(out, opts.bundledSkillsDir);
-  }
   if (opts.extraDiagnostics) {
     out.push(...opts.extraDiagnostics);
   }
@@ -132,21 +127,6 @@ async function appendTemplateDiagnostics(out: Diagnostic[], bundledTemplatesDir:
   } else {
     const customNote = drift.keptCustom.length > 0 ? ` (${drift.keptCustom.length} custom override(s) kept)` : '';
     out.push({ level: 'ok', message: `templates up to date${customNote}` });
-  }
-}
-
-async function appendSkillDiagnostics(out: Diagnostic[], bundledSkillsDir: string): Promise<void> {
-  const drift = await inspectSkillDrift(bundledSkillsDir);
-  if (drift.dirs.length === 0) return;
-  if (drift.updated.length > 0 || drift.seeded.length > 0) {
-    const count = drift.updated.length + drift.seeded.length;
-    out.push({
-      level: 'warn',
-      message: `${count} installed skill file(s) outdated across ${drift.dirs.length} skill(s) — run: diffwiki update --skip-install`,
-    });
-  } else {
-    const customNote = drift.keptCustom.length > 0 ? ` (${drift.keptCustom.length} custom file(s) kept)` : '';
-    out.push({ level: 'ok', message: `installed dw-* skills up to date (${drift.dirs.length} skill(s))${customNote}` });
   }
 }
 

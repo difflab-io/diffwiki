@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { json } from '@sveltejs/kit';
 import {
   CORE_VERSION,
@@ -12,6 +9,8 @@ import {
   resolveTargetVersion,
   type HomeVersionStatus,
 } from 'diffwiki-core';
+
+declare const __APP_VERSION__: string | undefined;
 
 // types -----------------------------------------------------------------------
 
@@ -25,7 +24,7 @@ export interface AppHealthResponse {
 // api -------------------------------------------------------------------------
 
 const log = getLogger('health');
-const APP_VERSION = readAppVersion();
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : CORE_VERSION;
 
 /** Read-only server health and home-version status (never mutates DIFFWIKI_HOME). */
 export async function getAppHealth(): Promise<AppHealthResponse> {
@@ -64,25 +63,4 @@ export async function withVersionGuard(fn: () => Promise<Response>): Promise<Res
     }
     throw err;
   }
-}
-
-// helpers ---------------------------------------------------------------------
-
-function readAppVersion(): string {
-  try {
-    const dir = path.dirname(fileURLToPath(import.meta.url));
-    for (const rel of ['../../../package.json', '../../../../package.json', '../../package.json']) {
-      try {
-        const parsed = JSON.parse(readFileSync(path.resolve(dir, rel), 'utf8')) as { name?: string; version?: string };
-        if (parsed.name === 'diffwiki-app' && typeof parsed.version === 'string') {
-          return parsed.version;
-        }
-      } catch {
-        /* try next */
-      }
-    }
-  } catch {
-    /* fallback */
-  }
-  return CORE_VERSION;
 }

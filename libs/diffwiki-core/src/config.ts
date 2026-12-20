@@ -1,6 +1,6 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { atomicWriteFile } from '@diffwiki/tsutils/fsx';
 import { resolveHome } from './paths';
 import { findCollection } from './collections';
 import { CollectionNotFoundError, DiffwikiError } from './errors';
@@ -10,22 +10,7 @@ import type { Config } from './types';
 
 // api -------------------------------------------------------------------------
 
-/** Write a file atomically via a sibling temp file and rename. */
-export async function atomicWriteFile(targetPath: string, content: string): Promise<void> {
-  const dir = path.dirname(targetPath);
-  await fs.mkdir(dir, { recursive: true });
-  const tmpPath = path.join(
-    dir,
-    `.${path.basename(targetPath)}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`,
-  );
-  try {
-    await fs.writeFile(tmpPath, content, 'utf8');
-    await fs.rename(tmpPath, targetPath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
-    throw err;
-  }
-}
+export { atomicWriteFile };
 
 export async function readConfig(home = resolveHome()): Promise<Config> {
   try {

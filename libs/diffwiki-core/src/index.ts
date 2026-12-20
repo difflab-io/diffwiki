@@ -26,7 +26,6 @@ export {
   type TemplateCategory,
   type RefreshTemplatesOptions,
 } from './templates';
-export * from './skills';
 export * from './migrate';
 export * from './config';
 export * from './meta';

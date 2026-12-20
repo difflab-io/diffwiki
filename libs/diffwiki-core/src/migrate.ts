@@ -1,19 +1,46 @@
 /**
- * One-way SemVer migration script pipeline backed by `~/.diffwiki/config.json`.
+ * Diffwiki home version tracking and migration pipeline backed by
+ * `~/.diffwiki/config.json`.
  *
- * Migrations are plain client upgrade scripts registered with `defineMigration`.
- * Not every migration needs a schema change. Layout migrations can opt into the
- * copy-only SHA-256 verification and atomic cutover helpers on `MigrationContext`.
+ * Generic SemVer comparison, filesystem copy/verification, and migration
+ * pipeline primitives live in `@diffwiki/tsutils`. This module owns only
+ * diffwiki's home-state detection, context wiring, and `config.json` persistence.
  *
  * @module
  */
 
-import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atomicWriteFile, readConfig, writeConfig } from './config';
+import {
+  ChecksumVerificationError,
+  TargetConflictError,
+  assertTargetFree as tsAssertTargetFree,
+  atomicWriteFile,
+  copyFileVerified as tsCopyFileVerified,
+  copyTreeVerified as tsCopyTreeVerified,
+  pathExists,
+  sha256File,
+  verifyCopies as tsVerifyCopies,
+  type CopiedFile,
+} from '@diffwiki/tsutils/fsx';
+import {
+  MigrationDefinitionError,
+  defineMigration as tsDefineMigration,
+  defineMigrationContext,
+  runMigrationPipeline,
+  selectPendingMigrations,
+  type MigrationContextBase,
+  type MigrationStep,
+} from '@diffwiki/tsutils/migrations';
+import {
+  compareSemver as tsCompareSemver,
+  maxSemver as tsMaxSemver,
+  parseSemver,
+  type ParsedSemver,
+} from '@diffwiki/tsutils/semver';
+import { readConfig, writeConfig } from './config';
 import {
   HomeVersionTooNewError,
   LegacyMigrationRequiredError,
@@ -26,12 +53,7 @@ import type { AppliedMigration } from './types';
 
 // types -----------------------------------------------------------------------
 
-export interface ParsedSemver {
-  major: number;
-  minor: number;
-  patch: number;
-  prerelease: Array<string | number>;
-}
+export type { CopiedFile, ParsedSemver };
 
 export interface HomeVersionStatus {
   state: 'fresh' | 'current' | 'migration-required' | 'too-new';
@@ -41,25 +63,20 @@ export interface HomeVersionStatus {
   legacySignals: string[];
 }
 
-export interface CopiedFile {
-  sourcePath: string;
-  targetPath: string;
-  bytes: number;
-  sha256: string;
+export interface DiffwikiMigrationState {
+  home: string;
 }
 
-export interface MigrationContext {
+export interface DiffwikiMigrationHelpers {
   home: string;
-  dryRun: boolean;
-  fromVersion: string;
-  toVersion: string;
-  options?: Record<string, unknown>;
   copyFileVerified(sourcePath: string, targetPath: string): Promise<CopiedFile>;
   copyTreeVerified(sourceDir: string, targetDir: string): Promise<CopiedFile[]>;
   verifyCopies(files: CopiedFile[]): Promise<{ copiedFiles: number; verifiedChecksums: number }>;
   assertTargetFree(targetPath: string): Promise<void>;
   atomicWriteFile(targetPath: string, content: string): Promise<void>;
 }
+
+export type MigrationContext = MigrationContextBase<DiffwikiMigrationState> & DiffwikiMigrationHelpers;
 
 export interface MigrationOutcome {
   summary?: string;
@@ -70,13 +87,7 @@ export interface MigrationOutcome {
   details?: Record<string, unknown>;
 }
 
-export interface Migration {
-  id: string;
-  fromVersion: string;
-  toVersion: string;
-  description?: string;
-  apply(ctx: MigrationContext): Promise<MigrationOutcome | void>;
-}
+export type Migration = MigrationStep<MigrationContext, MigrationOutcome>;
 
 export interface DetectHomeVersionOptions {
   home?: string;
@@ -112,6 +123,8 @@ export interface MigrationRunResult {
 
 // api -------------------------------------------------------------------------
 
+export { defineMigrationContext, parseSemver, sha256File };
+
 const log = getLogger('migrate');
 
 /** Registered built-in client migration scripts (DIFF-406 appends its script here). */
@@ -120,76 +133,46 @@ export const MIGRATIONS: Migration[] = [];
 /** Default package version of diffwiki-core, read from package.json. */
 export const CORE_VERSION: string = readPackageVersion();
 
-/** Parse a SemVer string (e.g. "0.22.0" or "0.23.0-rc.1"), or return null when invalid. */
-export function parseSemver(raw: string): ParsedSemver | null {
-  const cleaned = raw.trim().replace(/^v/, '');
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(cleaned);
-  if (!match) return null;
-  const prerelease = match[4] ? match[4].split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part)) : [];
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease,
-  };
-}
+/** Diffwiki migration context factory built on `@diffwiki/tsutils/migrations`. */
+export const diffwikiMigrationContext = defineMigrationContext<DiffwikiMigrationState, DiffwikiMigrationHelpers>(
+  (base) => ({
+    home: base.state.home,
+    copyFileVerified,
+    copyTreeVerified,
+    verifyCopies,
+    assertTargetFree,
+    atomicWriteFile,
+  }),
+);
 
-/** Compare two SemVer strings: negative if a < b, 0 if equal, positive if a > b. */
+/** Compare two SemVer strings, throwing MigrationConflictError on invalid input. */
 export function compareSemver(a: string, b: string): number {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (!pa || !pb) {
-    throw new MigrationConflictError(`invalid SemVer comparison: "${a}" vs "${b}"`);
+  try {
+    return tsCompareSemver(a, b);
+  } catch (err) {
+    throw new MigrationConflictError((err as Error).message);
   }
-  if (pa.major !== pb.major) return pa.major - pb.major;
-  if (pa.minor !== pb.minor) return pa.minor - pb.minor;
-  if (pa.patch !== pb.patch) return pa.patch - pb.patch;
-  const aPre = pa.prerelease;
-  const bPre = pb.prerelease;
-  if (aPre.length === 0 && bPre.length === 0) return 0;
-  if (aPre.length === 0) return 1;
-  if (bPre.length === 0) return -1;
-  const len = Math.max(aPre.length, bPre.length);
-  for (let i = 0; i < len; i++) {
-    if (i >= aPre.length) return -1;
-    if (i >= bPre.length) return 1;
-    const x = aPre[i];
-    const y = bPre[i];
-    if (x === y) continue;
-    if (typeof x === 'number' && typeof y === 'number') return x - y;
-    if (typeof x === 'number') return -1;
-    if (typeof y === 'number') return 1;
-    return x.localeCompare(y);
-  }
-  return 0;
 }
 
 /** Return the highest SemVer among the supplied strings. */
 export function maxSemver(first: string, ...rest: string[]): string {
-  let max = first;
-  for (const candidate of rest) {
-    if (compareSemver(candidate, max) > 0) max = candidate;
+  try {
+    return tsMaxSemver(first, ...rest);
+  } catch (err) {
+    throw new MigrationConflictError((err as Error).message);
   }
-  return max;
 }
 
-/** Define and validate a one-way versioned migration script. */
+/** Define and validate a diffwiki migration script (with optional rollback). */
 export function defineMigration(migration: Migration): Migration {
-  if (!migration.id || !migration.id.trim()) {
-    throw new MigrationConflictError('migration id must be a non-empty string');
+  try {
+    return tsDefineMigration(migration);
+  } catch (err) {
+    if (err instanceof MigrationDefinitionError) {
+      throw new MigrationConflictError(err.message);
+    }
+    throw err;
   }
-  if (!parseSemver(migration.fromVersion)) {
-    throw new MigrationConflictError(`migration "${migration.id}" has invalid fromVersion "${migration.fromVersion}"`);
-  }
-  if (!parseSemver(migration.toVersion)) {
-    throw new MigrationConflictError(`migration "${migration.id}" has invalid toVersion "${migration.toVersion}"`);
-  }
-  if (compareSemver(migration.toVersion, migration.fromVersion) <= 0) {
-    throw new MigrationConflictError(
-      `migration "${migration.id}" must advance version (fromVersion=${migration.fromVersion}, toVersion=${migration.toVersion})`,
-    );
-  }
-  return migration;
 }
 
 /**
@@ -206,69 +189,52 @@ export function resolveTargetVersion(
   return maxSemver(base, ...migrations.map((m) => m.toVersion));
 }
 
-/** Compute byte length and SHA-256 hex digest for a file. */
-export async function sha256File(filePath: string): Promise<{ bytes: number; sha256: string }> {
-  const buf = await fs.readFile(filePath);
-  const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-  return { bytes: buf.byteLength, sha256 };
-}
-
 /** Copy one file without modifying the source and verify byte count + SHA-256 immediately. */
 export async function copyFileVerified(sourcePath: string, targetPath: string): Promise<CopiedFile> {
-  const srcHash = await sha256File(sourcePath);
-  await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  await fs.copyFile(sourcePath, targetPath);
-  const dstHash = await sha256File(targetPath);
-  if (srcHash.bytes !== dstHash.bytes || srcHash.sha256 !== dstHash.sha256) {
-    throw new MigrationVerificationError(`checksum mismatch copying ${sourcePath} -> ${targetPath}`, [
-      `${targetPath}: expected ${srcHash.bytes}B/${srcHash.sha256}, got ${dstHash.bytes}B/${dstHash.sha256}`,
-    ]);
+  try {
+    return await tsCopyFileVerified(sourcePath, targetPath);
+  } catch (err) {
+    if (err instanceof ChecksumVerificationError) {
+      throw new MigrationVerificationError(err.message, err.mismatches);
+    }
+    throw err;
   }
-  return { sourcePath, targetPath, bytes: srcHash.bytes, sha256: srcHash.sha256 };
 }
 
 /** Recursively copy a directory tree (including dotfiles) and record checksums for every file. */
 export async function copyTreeVerified(sourceDir: string, targetDir: string): Promise<CopiedFile[]> {
-  const copied: CopiedFile[] = [];
-  await walkCopy(sourceDir, targetDir, copied);
-  return copied;
+  try {
+    return await tsCopyTreeVerified(sourceDir, targetDir);
+  } catch (err) {
+    if (err instanceof ChecksumVerificationError) {
+      throw new MigrationVerificationError(err.message, err.mismatches);
+    }
+    throw err;
+  }
 }
 
 /** Re-read every copied destination file and throw MigrationVerificationError on any mismatch. */
 export async function verifyCopies(
   files: readonly CopiedFile[],
 ): Promise<{ copiedFiles: number; verifiedChecksums: number }> {
-  const mismatches: string[] = [];
-  for (const entry of files) {
-    try {
-      const actual = await sha256File(entry.targetPath);
-      if (actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
-        mismatches.push(
-          `${entry.targetPath}: expected ${entry.bytes}B/${entry.sha256}, got ${actual.bytes}B/${actual.sha256}`,
-        );
-      }
-    } catch (err) {
-      mismatches.push(`${entry.targetPath}: unreadable (${(err as Error).message})`);
+  try {
+    return await tsVerifyCopies(files);
+  } catch (err) {
+    if (err instanceof ChecksumVerificationError) {
+      throw new MigrationVerificationError(err.message, err.mismatches);
     }
+    throw err;
   }
-  if (mismatches.length > 0) {
-    throw new MigrationVerificationError(`${mismatches.length} copied file(s) failed SHA-256 verification`, mismatches);
-  }
-  return { copiedFiles: files.length, verifiedChecksums: files.length };
 }
 
 /** Throw MigrationConflictError if `targetPath` exists and is a file or non-empty directory. */
 export async function assertTargetFree(targetPath: string): Promise<void> {
   try {
-    const stat = await fs.stat(targetPath);
-    if (stat.isDirectory()) {
-      const entries = await fs.readdir(targetPath);
-      if (entries.length === 0) return;
-      throw new MigrationConflictError(`target directory already exists and is not empty: ${targetPath}`);
-    }
-    throw new MigrationConflictError(`target path already exists: ${targetPath}`);
+    await tsAssertTargetFree(targetPath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+    if (err instanceof TargetConflictError) {
+      throw new MigrationConflictError(err.message);
+    }
     throw err;
   }
 }
@@ -290,23 +256,10 @@ export async function detectHomeVersionStatus(opts: DetectHomeVersionOptions = {
   }
 
   if (detectedVersion === null) {
-    return {
-      state: 'fresh',
-      detectedVersion: null,
-      targetVersion,
-      pendingMigrations: [],
-      legacySignals,
-    };
+    return { state: 'fresh', detectedVersion: null, targetVersion, pendingMigrations: [], legacySignals };
   }
-
   if (compareSemver(detectedVersion, targetVersion) > 0) {
-    return {
-      state: 'too-new',
-      detectedVersion,
-      targetVersion,
-      pendingMigrations: [],
-      legacySignals,
-    };
+    return { state: 'too-new', detectedVersion, targetVersion, pendingMigrations: [], legacySignals };
   }
 
   const pending = selectPendingMigrations(detectedVersion, targetVersion, appliedIds, migrations);
@@ -335,13 +288,12 @@ export async function assertHomeCurrent(opts: DetectHomeVersionOptions = {}): Pr
   return status;
 }
 
-/** Execute all pending one-way migration scripts in ascending SemVer order. */
+/** Execute all pending migration scripts in ascending SemVer order. */
 export async function runMigrations(opts: RunMigrationsOptions = {}): Promise<MigrationRunResult> {
   const home = opts.home ?? resolveHome();
   const dryRun = Boolean(opts.dryRun);
   const migrations = opts.migrations ?? getActiveMigrations();
   const targetVersion = opts.targetVersion ?? resolveTargetVersion(undefined, migrations);
-
   for (const m of migrations) defineMigration(m);
 
   const status = await detectHomeVersionStatus({ home, targetVersion, migrations });
@@ -357,30 +309,17 @@ export async function runMigrations(opts: RunMigrationsOptions = {}): Promise<Mi
   if (status.state === 'too-new') {
     throw new HomeVersionTooNewError(status.detectedVersion ?? 'unknown', status.targetVersion);
   }
-
   if (status.state === 'fresh') {
     if (!dryRun) {
       const config = await readConfig(home);
       await writeConfig({ ...config, version: targetVersion }, home);
     }
-    return {
-      home,
-      dryRun,
-      fromVersion: null,
-      toVersion: targetVersion,
-      status: 'up-to-date',
-      steps: [],
-      copiedFiles: 0,
-      verifiedChecksums: 0,
-      legacyPathsRetained: [],
-      warnings: [],
-    };
+    return emptyRunResult(home, dryRun, null, targetVersion);
   }
 
   const startVersion = status.detectedVersion ?? '0.0.0';
   const config = await readConfig(home);
-  const applied = [...(config.appliedMigrations ?? [])];
-  const appliedIds = new Set(applied.map((a) => a.id));
+  const appliedIds = new Set((config.appliedMigrations ?? []).map((a) => a.id));
   const pending = selectPendingMigrations(startVersion, targetVersion, appliedIds, migrations);
 
   if (pending.length === 0) {
@@ -392,104 +331,131 @@ export async function runMigrations(opts: RunMigrationsOptions = {}): Promise<Mi
         toVersion: targetVersion,
       });
     }
-    return {
-      home,
-      dryRun,
-      fromVersion: startVersion,
-      toVersion: targetVersion,
-      status: 'up-to-date',
-      steps: [],
-      copiedFiles: 0,
-      verifiedChecksums: 0,
-      legacyPathsRetained: [],
-      warnings: [],
-    };
+    return emptyRunResult(home, dryRun, startVersion, targetVersion);
   }
 
+  const pipeline = await runMigrationPipeline({
+    currentVersion: startVersion,
+    targetVersion,
+    appliedIds,
+    migrations,
+    state: { home },
+    dryRun,
+    options: opts.options,
+    contextFactory: diffwikiMigrationContext,
+    onStepStart: (step, isDry) => {
+      log.debug('running migration step', {
+        id: step.id,
+        fromVersion: step.fromVersion,
+        toVersion: step.toVersion,
+        dryRun: isDry,
+      });
+    },
+    onStepApplied: async (step, outcome, nextVersion) => {
+      const record = toAppliedRecord(step, outcome ?? {}, new Date().toISOString());
+      const latestConfig = await readConfig(home);
+      await writeConfig(
+        {
+          ...latestConfig,
+          version: nextVersion,
+          appliedMigrations: [...(latestConfig.appliedMigrations ?? []), record],
+        },
+        home,
+      );
+      log.debug('completed migration step', {
+        id: step.id,
+        toVersion: step.toVersion,
+        copiedFiles: outcome?.copiedFiles ?? 0,
+        verifiedChecksums: outcome?.verifiedChecksums ?? 0,
+        dryRun: false,
+      });
+    },
+  });
+
+  if (!dryRun && compareSemver(pipeline.finalVersion, targetVersion) < 0) {
+    const latestConfig = await readConfig(home);
+    await writeConfig({ ...latestConfig, version: targetVersion }, home);
+  }
+
+  return buildRunResult(home, dryRun, startVersion, targetVersion, pipeline.steps);
+}
+
+// helpers ---------------------------------------------------------------------
+
+function emptyRunResult(
+  home: string,
+  dryRun: boolean,
+  fromVersion: string | null,
+  toVersion: string,
+): MigrationRunResult {
+  return {
+    home,
+    dryRun,
+    fromVersion,
+    toVersion,
+    status: 'up-to-date',
+    steps: [],
+    copiedFiles: 0,
+    verifiedChecksums: 0,
+    legacyPathsRetained: [],
+    warnings: [],
+  };
+}
+
+function toAppliedRecord(
+  step: Pick<Migration, 'id' | 'fromVersion' | 'toVersion'>,
+  outcome: MigrationOutcome,
+  appliedAt: string,
+): AppliedMigration {
+  return {
+    id: step.id,
+    fromVersion: step.fromVersion,
+    toVersion: step.toVersion,
+    appliedAt,
+    ...(outcome.summary ? { summary: outcome.summary } : {}),
+    ...(outcome.copiedFiles !== undefined ? { copiedFiles: outcome.copiedFiles } : {}),
+    ...(outcome.verifiedChecksums !== undefined ? { verifiedChecksums: outcome.verifiedChecksums } : {}),
+    ...(outcome.legacyPathsRetained?.length ? { legacyPathsRetained: outcome.legacyPathsRetained } : {}),
+  };
+}
+
+function buildRunResult(
+  home: string,
+  dryRun: boolean,
+  fromVersion: string,
+  toVersion: string,
+  executed: ReadonlyArray<{
+    id: string;
+    fromVersion: string;
+    toVersion: string;
+    appliedAt: string;
+    outcome?: MigrationOutcome;
+  }>,
+): MigrationRunResult {
   const steps: MigrationStepReport[] = [];
   const legacyPathsRetained: string[] = [];
   const warnings: string[] = [];
   let copiedFiles = 0;
   let verifiedChecksums = 0;
-  let currentVersion = startVersion;
 
-  for (const step of pending) {
-    log.debug('running migration step', {
-      id: step.id,
-      fromVersion: step.fromVersion,
-      toVersion: step.toVersion,
-      dryRun,
-    });
-    const ctx: MigrationContext = {
-      home,
-      dryRun,
-      fromVersion: currentVersion,
-      toVersion: step.toVersion,
-      options: opts.options,
-      copyFileVerified,
-      copyTreeVerified,
-      verifyCopies,
-      assertTargetFree,
-      atomicWriteFile,
-    };
-
-    const outcome = (await step.apply(ctx)) ?? {};
-    const record: AppliedMigration = {
-      id: step.id,
-      fromVersion: step.fromVersion,
-      toVersion: step.toVersion,
-      appliedAt: new Date().toISOString(),
-      ...(outcome.summary ? { summary: outcome.summary } : {}),
-      ...(outcome.copiedFiles !== undefined ? { copiedFiles: outcome.copiedFiles } : {}),
-      ...(outcome.verifiedChecksums !== undefined ? { verifiedChecksums: outcome.verifiedChecksums } : {}),
-      ...(outcome.legacyPathsRetained?.length ? { legacyPathsRetained: outcome.legacyPathsRetained } : {}),
-    };
-
-    if (!dryRun) {
-      const latestConfig = await readConfig(home);
-      const nextApplied = [...(latestConfig.appliedMigrations ?? []), record];
-      const nextVersion = maxSemver(currentVersion, step.toVersion);
-      await writeConfig(
-        {
-          ...latestConfig,
-          version: nextVersion,
-          appliedMigrations: nextApplied,
-        },
-        home,
-      );
-      currentVersion = nextVersion;
-    } else {
-      currentVersion = maxSemver(currentVersion, step.toVersion);
-    }
-
+  for (const item of executed) {
+    const outcome = item.outcome ?? {};
     copiedFiles += outcome.copiedFiles ?? 0;
     verifiedChecksums += outcome.verifiedChecksums ?? 0;
     if (outcome.legacyPathsRetained) legacyPathsRetained.push(...outcome.legacyPathsRetained);
     if (outcome.warnings) warnings.push(...outcome.warnings);
     steps.push({
-      ...record,
+      ...toAppliedRecord(item, outcome, item.appliedAt),
       warnings: outcome.warnings ?? [],
       ...(outcome.details ? { details: outcome.details } : {}),
     });
-    log.debug('completed migration step', {
-      id: step.id,
-      toVersion: step.toVersion,
-      copiedFiles: outcome.copiedFiles ?? 0,
-      verifiedChecksums: outcome.verifiedChecksums ?? 0,
-      dryRun,
-    });
-  }
-
-  if (!dryRun && compareSemver(currentVersion, targetVersion) < 0) {
-    const latestConfig = await readConfig(home);
-    await writeConfig({ ...latestConfig, version: targetVersion }, home);
   }
 
   return {
     home,
     dryRun,
-    fromVersion: startVersion,
-    toVersion: targetVersion,
+    fromVersion,
+    toVersion,
     status: dryRun ? 'planned' : 'migrated',
     steps,
     copiedFiles,
@@ -498,8 +464,6 @@ export async function runMigrations(opts: RunMigrationsOptions = {}): Promise<Mi
     warnings,
   };
 }
-
-// helpers ---------------------------------------------------------------------
 
 /**
  * Return built-in migrations plus any explicit test migration injected via
@@ -567,26 +531,6 @@ function readPackageVersion(): string {
   return '0.0.0';
 }
 
-function selectPendingMigrations(
-  currentVersion: string,
-  targetVersion: string,
-  appliedIds: ReadonlySet<string>,
-  migrations: readonly Migration[],
-): Migration[] {
-  return migrations
-    .map((m, index) => ({ m, index }))
-    .filter(({ m }) => {
-      if (appliedIds.has(m.id)) return false;
-      return (
-        compareSemver(currentVersion, m.fromVersion) >= 0 &&
-        compareSemver(currentVersion, m.toVersion) < 0 &&
-        compareSemver(m.toVersion, targetVersion) <= 0
-      );
-    })
-    .sort((a, b) => compareSemver(a.m.toVersion, b.m.toVersion) || a.index - b.index)
-    .map(({ m }) => m);
-}
-
 async function detectLegacySignals(home: string): Promise<string[]> {
   const signals: string[] = [];
   if (await pathExists(path.join(home, 'registry.json'))) {
@@ -600,27 +544,4 @@ async function detectLegacySignals(home: string): Promise<string[]> {
     /* absent */
   }
   return signals;
-}
-
-async function pathExists(targetPath: string): Promise<boolean> {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function walkCopy(sourceDir: string, targetDir: string, out: CopiedFile[]): Promise<void> {
-  await fs.mkdir(targetDir, { recursive: true });
-  const entries = await fs.readdir(sourceDir, { withFileTypes: true });
-  for (const entry of entries) {
-    const src = path.join(sourceDir, entry.name);
-    const dst = path.join(targetDir, entry.name);
-    if (entry.isDirectory()) {
-      await walkCopy(src, dst, out);
-    } else if (entry.isFile()) {
-      out.push(await copyFileVerified(src, dst));
-    }
-  }
 }

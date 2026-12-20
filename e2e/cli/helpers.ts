@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { createProgram } from '../src/cli';
+import { createProgram } from '../../apps/diffwiki/src/cli';
 
 export interface RunResult {
   ok: boolean;

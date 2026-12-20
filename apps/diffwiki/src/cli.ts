@@ -42,7 +42,6 @@ import {
   removeTags,
   seedTemplates,
   refreshTemplates,
-  refreshSkills,
   resolveTargetVersion,
   runMigrations,
   listTemplates,
@@ -78,7 +77,7 @@ import {
   inspectUiServer,
   reconcileUiServer,
 } from './ui-server';
-import { bundledSkillsDir, detectShims, runUpdate, type UpdateReport } from './update';
+import { detectShims, runUpdate, updateInstalledSkills, type UpdateReport } from './update';
 import { runExport } from './exporter';
 import { runPreview } from './preview';
 
@@ -539,9 +538,8 @@ export function createProgram(): Command {
     .option('--dry-run', 'preview update actions without modifying files or processes')
     .option('--no-ui-restart', 'stop stale UI servers without restarting them')
     .option('--no-templates', 'skip refreshing bundled authoring templates')
-    .option('--no-skills', 'skip refreshing installed dw-* skills')
+    .option('--no-skills', 'skip updating installed dw-* skills via npx skills')
     .option('--force-templates', 'overwrite user-customized templates with bundled defaults')
-    .option('--force-skills', 'overwrite user-customized files inside installed dw-* skills')
     .option('--json', 'output update report as JSON')
     .action(
       withErrors(
@@ -555,7 +553,6 @@ export function createProgram(): Command {
           templates: boolean;
           skills: boolean;
           forceTemplates?: boolean;
-          forceSkills?: boolean;
           json?: boolean;
         }) => updateAction(opts),
         { guardHome: false },
@@ -1031,7 +1028,6 @@ async function doctorAction(opts: { fix?: boolean; json?: boolean }): Promise<vo
   const { uiInspection, shims, extraDiagnostics } = await collectRuntimeDiagnostics();
   const diagnostics = await doctor({
     bundledTemplatesDir: bundledTemplatesDir(),
-    bundledSkillsDir: bundledSkillsDir(),
     cliVersion: version,
     extraDiagnostics,
   });
@@ -1076,7 +1072,10 @@ async function applyDoctorFixes(quiet: boolean): Promise<void> {
   const uiFix = await reconcileUiServer({ restart: true });
   if (!quiet) printUiFixResult(uiFix);
   await refreshTemplates(bundledTemplatesDir(), { cliVersion: version });
-  await refreshSkills(bundledSkillsDir(), { cliVersion: version });
+  const skillsFix = await updateInstalledSkills();
+  if (!quiet && skillsFix.error) {
+    console.log(`! skills · ${skillsFix.error}`);
+  }
   if (!quiet) console.log('');
 }
 
@@ -1143,7 +1142,6 @@ async function updateAction(opts: {
   templates: boolean;
   skills: boolean;
   forceTemplates?: boolean;
-  forceSkills?: boolean;
   json?: boolean;
 }): Promise<void> {
   const report = await runUpdate({
@@ -1156,9 +1154,7 @@ async function updateAction(opts: {
     refreshTemplates: opts.templates,
     refreshSkills: opts.skills,
     forceTemplates: opts.forceTemplates,
-    forceSkills: opts.forceSkills,
     bundledTemplatesDir: bundledTemplatesDir(),
-    bundledSkillsDir: bundledSkillsDir(),
   });
   if (opts.json) {
     console.log(JSON.stringify(report, null, 2));
@@ -1217,10 +1213,12 @@ function printUpdateReport(report: UpdateReport): void {
       `  ✓ templates: ${report.templates.seeded.length} seeded, ${report.templates.updated.length} updated, ${report.templates.keptCustom.length} custom kept`,
     );
   }
-  if (report.skills && report.skills.dirs.length > 0) {
-    console.log(
-      `  ✓ skills: ${report.skills.seeded.length} seeded, ${report.skills.updated.length} updated, ${report.skills.keptCustom.length} custom kept`,
-    );
+  if (report.skills) {
+    if (report.skills.executed) {
+      console.log(`  ✓ skills: updated via ${report.skills.command.join(' ')}`);
+    } else if (report.skills.skippedReason) {
+      console.log(`  ! skills: skipped (${report.skills.skippedReason})`);
+    }
   }
   for (const warning of report.warnings) {
     console.error(`! ${warning}`);

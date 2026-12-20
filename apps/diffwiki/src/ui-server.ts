@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import { platform } from 'node:os';
 import path from 'node:path';
+import { safeRealpath } from '@diffwiki/tsutils/fsx';
 import { atomicWriteFile, getLogger, resolveHome, type HomeVersionStatus } from 'diffwiki-core';
 import { resolveAppLaunch, type AppLaunch } from './app';
 import { version as cliVersion } from './version';
@@ -199,7 +200,7 @@ export async function detectUiDriftLocal(
   if (!state.home) {
     return `running UI at ${state.url} (pid ${state.pid}) has no recorded DIFFWIKI_HOME — run \`diffwiki update --skip-install\``;
   }
-  const [normState, normExpected] = await Promise.all([normalizePath(state.home), normalizePath(expectedHome)]);
+  const [normState, normExpected] = await Promise.all([safeRealpath(state.home), safeRealpath(expectedHome)]);
   if (normState !== normExpected) {
     return `running UI at ${state.url} (pid ${state.pid}) serves ${normState} instead of ${normExpected} — run \`diffwiki update --skip-install\``;
   }
@@ -300,7 +301,7 @@ async function collectUiMismatchReasons(
   expectedHome: string,
 ): Promise<string[]> {
   const reasons: string[] = [];
-  const normalizedExpectedHome = await normalizePath(expectedHome);
+  const normalizedExpectedHome = await safeRealpath(expectedHome);
   const observedVersion = health?.version ?? state.version;
   const observedHome = health?.home ?? state.home;
 
@@ -313,7 +314,7 @@ async function collectUiMismatchReasons(
   if (!observedHome) {
     reasons.push(`running UI at ${state.url} does not report DIFFWIKI_HOME (expected ${normalizedExpectedHome})`);
   } else {
-    const normalizedObservedHome = await normalizePath(observedHome);
+    const normalizedObservedHome = await safeRealpath(observedHome);
     if (normalizedObservedHome !== normalizedExpectedHome) {
       reasons.push(`running UI home ${normalizedObservedHome} differs from active home ${normalizedExpectedHome}`);
     }
@@ -369,8 +370,8 @@ async function findHealthMismatch(
   }
   if (health.home) {
     const [normHealthHome, normExpectedHome] = await Promise.all([
-      normalizePath(health.home),
-      normalizePath(expectedHome),
+      safeRealpath(health.home),
+      safeRealpath(expectedHome),
     ]);
     if (normHealthHome !== normExpectedHome) {
       mismatches.push(`home ${normHealthHome} !== expected ${normExpectedHome}`);
@@ -456,12 +457,4 @@ async function waitForPidExit(pid: number, timeoutMs: number): Promise<boolean> 
     await new Promise((r) => setTimeout(r, 100));
   }
   return !isAlive(pid);
-}
-
-async function normalizePath(p: string): Promise<string> {
-  try {
-    return await fs.realpath(p);
-  } catch {
-    return path.resolve(p);
-  }
 }

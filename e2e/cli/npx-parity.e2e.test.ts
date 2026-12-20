@@ -7,16 +7,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { APP_SPEC, resolveAppLaunch } from '../src/app';
-import { findFreePort } from '../src/preview';
-import { waitForServer } from '../src/ui-server';
-import { version } from '../src/version';
+import { APP_SPEC, resolveAppLaunch } from '../../apps/diffwiki/src/app';
+import { findFreePort } from '../../apps/diffwiki/src/preview';
+import { waitForServer } from '../../apps/diffwiki/src/ui-server';
+import { version } from '../../apps/diffwiki/src/version';
 
 const exec = promisify(execFile);
 const g = (cwd: string, args: string[]) => exec('git', args, { cwd });
 
 /** The packaged CLI bin — the exact artifact `npx diffwiki …` runs. */
-const cliBin = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
+const cliBin = fileURLToPath(new URL('../../apps/diffwiki/dist/bin.js', import.meta.url));
 const built = existsSync(cliBin);
 
 interface CliRun {

@@ -344,9 +344,19 @@ DIFFWIKI_STATIC=1 DIFFWIKI_FORCE_BUILD=1 \
 '''
 
 [tasks.e2e]
+description = "Run CLI and browser end-to-end tests"
+depends = ["//e2e/cli:test", "//e2e/wiki:test"]
+run = 'echo "Completed all E2E specs. Inspect retained outputs under e2e/outputs/."'
+
+[tasks."e2e:cli"]
+description = "Run CLI end-to-end tests"
+depends = ["//e2e/cli:test"]
+run = 'echo "Completed CLI E2E specs. Inspect retained outputs under e2e/outputs/update/."'
+
+[tasks."e2e:wiki"]
 description = "Run browser end-to-end tests"
 depends = ["//e2e/wiki:test"]
-run = 'echo "Completed all E2E specs. Inspect retained outputs under e2e/outputs/wiki/."'
+run = 'echo "Completed browser E2E specs. Inspect retained outputs under e2e/outputs/wiki/."'
 
 [tasks."e2e:smoke"]
 description = "Run fast @smoke browser end-to-end tests"
