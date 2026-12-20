@@ -1,4 +1,5 @@
-import { defineService } from '@diffwiki/tsutils/service';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import type { Logger } from '@logtape/logtape';
 import {
   CORE_VERSION,
   detectHomeVersionStatus,
@@ -18,44 +19,46 @@ export interface AppHealthResponse {
   status: HomeVersionStatus;
 }
 
-export interface HealthServiceDeps {
-  version: string;
-  resolveHome: typeof resolveHome;
-  resolveTargetVersion: typeof resolveTargetVersion;
-  detectHomeVersionStatus: typeof detectHomeVersionStatus;
-}
-
-export interface HealthService {
-  getHealth(): Promise<AppHealthResponse>;
+export interface HealthServiceOptions {
+  readonly version?: string;
+  readonly resolveHome?: typeof resolveHome;
+  readonly resolveTargetVersion?: typeof resolveTargetVersion;
+  readonly detectHomeVersionStatus?: typeof detectHomeVersionStatus;
+  readonly logger?: Logger;
 }
 
 // api -------------------------------------------------------------------------
 
-/** Create the app-level health service with an injectable logger and home probes. */
-export const createHealthService = defineService<HealthService, HealthServiceDeps>({
-  name: 'health',
-  defaults: () => ({
-    version: resolveAppVersion(),
-    resolveHome,
-    resolveTargetVersion,
-    detectHomeVersionStatus,
-  }),
-  create: ({ logger, deps }) => ({
-    async getHealth(): Promise<AppHealthResponse> {
-      const home = deps.resolveHome();
-      const status = await deps.detectHomeVersionStatus({
-        home,
-        targetVersion: deps.resolveTargetVersion(deps.version),
-      });
-      const ok = status.state === 'current' || status.state === 'fresh';
-      logger.debug('health check', { ok, version: deps.version, home, state: status.state });
-      return { ok, version: deps.version, home, status };
-    },
-  }),
-});
+/** App-level health service owning home version detection and injectable logging. */
+export class HealthService {
+  private readonly version: string;
+  private readonly resolveHomeFn: typeof resolveHome;
+  private readonly resolveTargetVersionFn: typeof resolveTargetVersion;
+  private readonly detectHomeVersionStatusFn: typeof detectHomeVersionStatus;
+  private readonly logger: Logger;
+
+  constructor(options: HealthServiceOptions = {}) {
+    this.version = options.version ?? resolveAppVersion();
+    this.resolveHomeFn = options.resolveHome ?? resolveHome;
+    this.resolveTargetVersionFn = options.resolveTargetVersion ?? resolveTargetVersion;
+    this.detectHomeVersionStatusFn = options.detectHomeVersionStatus ?? detectHomeVersionStatus;
+    this.logger = options.logger ?? createLibLogger('diffwiki', 'health');
+  }
+
+  async getHealth(): Promise<AppHealthResponse> {
+    const home = this.resolveHomeFn();
+    const status = await this.detectHomeVersionStatusFn({
+      home,
+      targetVersion: this.resolveTargetVersionFn(this.version),
+    });
+    const ok = status.state === 'current' || status.state === 'fresh';
+    this.logger.debug('health check', { ok, version: this.version, home, state: status.state });
+    return { ok, version: this.version, home, status };
+  }
+}
 
 /** Default health service singleton for SvelteKit routes and API handlers. */
-export const healthService = createHealthService();
+export const healthService = new HealthService();
 
 // helpers ---------------------------------------------------------------------
 

@@ -1,26 +1,18 @@
 // api -------------------------------------------------------------------------
 
+export { HealthService, healthService, type AppHealthResponse, type HealthServiceOptions } from './health';
 export {
-  createHealthService,
-  healthService,
-  type AppHealthResponse,
-  type HealthService,
-  type HealthServiceDeps,
-} from './health';
-export {
-  createSearchService,
+  SearchService,
   searchService,
   type SearchInput,
   type SearchModesResponse,
   type SearchResponse,
-  type SearchService,
-  type SearchServiceDeps,
+  type SearchServiceOptions,
 } from './search';
 export {
-  createWikiService,
+  WikiService,
   wikiService,
   type OpenRemoteWikiResult,
   type OpenWikiHttpError,
-  type WikiService,
-  type WikiServiceDeps,
+  type WikiServiceOptions,
 } from './wiki';

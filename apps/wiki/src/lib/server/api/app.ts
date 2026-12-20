@@ -9,9 +9,9 @@ import { createSiteRoutes } from './routes/site';
 import { createWatchRoutes } from './routes/watch';
 import { createWikisRoutes } from './routes/wikis';
 import {
-  createHealthService,
-  createSearchService,
-  createWikiService,
+  HealthService,
+  SearchService,
+  WikiService,
   healthService as defaultHealthService,
   searchService as defaultSearchService,
   wikiService as defaultWikiService,
@@ -24,9 +24,9 @@ const DEFAULT_WATCH_HEARTBEAT_MS = 25_000;
 
 /** Compose the mounted Hono `/api/*` application from middleware, services, and domain routes. */
 export function createApiApp(options: ApiAppOptions = {}): Hono<ApiEnv> {
-  const healthService = options.healthService ?? createHealthService();
-  const wikiService = options.wikiService ?? createWikiService();
-  const searchService = options.searchService ?? createSearchService();
+  const healthService = options.healthService ?? new HealthService();
+  const wikiService = options.wikiService ?? new WikiService();
+  const searchService = options.searchService ?? new SearchService();
   const watchHeartbeatMs = options.watchHeartbeatMs ?? DEFAULT_WATCH_HEARTBEAT_MS;
   const app = new Hono<ApiEnv>().basePath('/api');
 

@@ -17,12 +17,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleChange } from '../watch';
 import { createApiApp } from './app';
 import {
-  createHealthService,
-  createSearchService,
-  createWikiService,
-  type HealthServiceDeps,
-  type SearchServiceDeps,
-  type WikiServiceDeps,
+  HealthService,
+  SearchService,
+  WikiService,
+  type HealthServiceOptions,
+  type SearchServiceOptions,
+  type WikiServiceOptions,
 } from './services';
 
 function makeStatus(overrides: Partial<HomeVersionStatus> = {}): HomeVersionStatus {
@@ -74,7 +74,7 @@ function makeDocPage(wiki: string, slug: string): PageData {
   };
 }
 
-function makeHealthDeps(overrides: Partial<HealthServiceDeps> = {}): Partial<HealthServiceDeps> {
+function makeHealthOptions(overrides: HealthServiceOptions = {}): HealthServiceOptions {
   return {
     version: '0.24.0',
     resolveHome: () => '/tmp/diffwiki-home',
@@ -84,7 +84,7 @@ function makeHealthDeps(overrides: Partial<HealthServiceDeps> = {}): Partial<Hea
   };
 }
 
-function makeWikiDeps(overrides: Partial<WikiServiceDeps> = {}): Partial<WikiServiceDeps> {
+function makeWikiOptions(overrides: WikiServiceOptions = {}): WikiServiceOptions {
   return {
     isStatic: () => false,
     showSystemEnabled: vi.fn(async () => false),
@@ -101,7 +101,7 @@ function makeWikiDeps(overrides: Partial<WikiServiceDeps> = {}): Partial<WikiSer
   };
 }
 
-function makeSearchDeps(overrides: Partial<SearchServiceDeps> = {}): Partial<SearchServiceDeps> {
+function makeSearchOptions(overrides: SearchServiceOptions = {}): SearchServiceOptions {
   let tick = 100;
   return {
     showSystemEnabled: vi.fn(async () => false),
@@ -118,16 +118,16 @@ function makeSearchDeps(overrides: Partial<SearchServiceDeps> = {}): Partial<Sea
 
 function makeTestApp(
   opts: {
-    health?: Partial<HealthServiceDeps>;
-    wiki?: Partial<WikiServiceDeps>;
-    search?: Partial<SearchServiceDeps>;
+    health?: HealthServiceOptions;
+    wiki?: WikiServiceOptions;
+    search?: SearchServiceOptions;
     watchHeartbeatMs?: number;
   } = {},
 ) {
   return createApiApp({
-    healthService: createHealthService({ deps: makeHealthDeps(opts.health) }),
-    wikiService: createWikiService({ deps: makeWikiDeps(opts.wiki) }),
-    searchService: createSearchService({ deps: makeSearchDeps(opts.search) }),
+    healthService: new HealthService(makeHealthOptions(opts.health)),
+    wikiService: new WikiService(makeWikiOptions(opts.wiki)),
+    searchService: new SearchService(makeSearchOptions(opts.search)),
     watchHeartbeatMs: opts.watchHeartbeatMs ?? 60_000,
   });
 }
@@ -345,17 +345,11 @@ describe('given the Hono /api/* application', () => {
       ],
     });
     const app = createApiApp({
-      healthService: createHealthService({
-        logger: createLibLogger('test', 'health'),
-        deps: makeHealthDeps(),
-      }),
-      wikiService: createWikiService({
-        logger: createLibLogger('test', 'wiki'),
-        deps: makeWikiDeps(),
-      }),
-      searchService: createSearchService({
-        logger: createLibLogger('test', 'search'),
-        deps: makeSearchDeps({
+      healthService: new HealthService(makeHealthOptions({ logger: createLibLogger('test', 'health') })),
+      wikiService: new WikiService(makeWikiOptions({ logger: createLibLogger('test', 'wiki') })),
+      searchService: new SearchService(
+        makeSearchOptions({
+          logger: createLibLogger('test', 'search'),
           search: vi.fn(async () => ({
             hits: [],
             engine: 'native' as const,
@@ -363,7 +357,7 @@ describe('given the Hono /api/* application', () => {
             error: 'qmd unavailable, fell back to native',
           })),
         }),
-      }),
+      ),
     });
 
     // Act

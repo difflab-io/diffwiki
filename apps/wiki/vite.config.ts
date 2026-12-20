@@ -24,7 +24,6 @@ export default defineConfig({
       '@diffwiki/ui': diffwikiUiEntry,
       '@diffwiki/tsutils/logx': path.join(tsutilsDir, 'logx.ts'),
       '@diffwiki/tsutils/pathx': path.join(tsutilsDir, 'pathx.ts'),
-      '@diffwiki/tsutils/service': path.join(tsutilsDir, 'service.ts'),
       '@diffwiki/tsutils/slug': path.join(tsutilsDir, 'slug.ts'),
     },
   },
