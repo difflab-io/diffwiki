@@ -2,7 +2,7 @@
 
 ## Overview
 
-`@diffwiki/tsutils` (`libs/tsutils`) is a private, local-only workspace library that holds generic, non-domain TypeScript utilities shared across `libs/*` and `apps/*`. It is never published to npm. Publishable packages bundle its code via `tsup` `noExternal`, and `apps/wiki` vendors its browser-safe source alongside `@diffwiki/ui` for standalone static builds. Domain logic (wiki registries, configuration schemas, search, and UI components) stays outside this library.
+`@diffwiki/tsutils` (`libs/tsutils`) is a private, local-only workspace library that holds generic, non-domain TypeScript utilities shared across `libs/*` and `apps/*`. It is never published to npm. Publishable packages bundle its code via `tsup` `noExternal`, and `apps/wiki` bundles its browser-safe source alongside `@diffwiki/ui` directly through Vite workspace resolution (`ssr.noExternal`). Domain logic (wiki registries, configuration schemas, search, and UI components) stays outside this library.
 
 ## Requirement
 

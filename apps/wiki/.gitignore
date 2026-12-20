@@ -9,7 +9,6 @@ dist-ssr
 *.local
 .env
 .svelte-kit
-vendor
 .output
 __unconfig*
 todos.json
