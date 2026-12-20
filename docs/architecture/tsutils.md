@@ -2,23 +2,14 @@
 
 ## Overview
 
-`@diffwiki/tsutils` (`libs/tsutils`) is a private, local-only workspace library that holds generic, non-domain TypeScript utilities shared across `libs/*` and `apps/*`. It is never published to npm; publishable packages bundle its code via `tsup` `noExternal`. Domain logic (wiki collections, config schema, search, UI components) is explicitly out of scope.
+`@diffwiki/tsutils` (`libs/tsutils`) is a private, local-only workspace library that holds generic, non-domain TypeScript utilities shared across `libs/*` and `apps/*`. It is never published to npm. Publishable packages bundle its code via `tsup` `noExternal`, and `apps/wiki` vendors its browser-safe source alongside `@diffwiki/ui` for standalone static builds. Domain logic (wiki registries, configuration schemas, search, and UI components) stays outside this library.
 
 ## Requirement
 
-### Functional
-
-- FR1: Expose focused, tree-shakeable subpath modules grouped by extension family (`./fsx`, `./processx`, `./semver`, `./migrations`).
-- FR2: Provide atomic file writes, executable/symlink probes, and SHA-256 verified file/tree copy helpers (`fsx`).
-- FR3: Provide shell-free subprocess execution and PATH command checks (`processx`).
-- FR4: Provide lightweight SemVer parsing, comparison, and max selection (`semver`).
-- FR5: Provide generic SemVer-keyed migration pipeline primitives (`defineMigrationContext`, `defineMigration(ctx, step)`, `runMigrations(ctx, opts)`, `selectPendingMigrations`) with optional reverse-order `rollback` on failure (`migrations`).
-
-### Non-Functional
-
-- NFR1: Zero external runtime dependencies (Node standard library only).
-- NFR2: Strictly private (`"private": true`); never listed in runtime `dependencies` of published npm packages.
-- NFR3: Keep cyclomatic complexity at or below `oxlint` limits (`<= 15`) and follow `// types`, `// api`, `// helpers` module layout.
+- Expose focused, tree-shakeable subpath modules grouped by extension family (`./fsx`, `./logx`, `./logx-node`, `./processx`, `./semver`, `./migrations`, `./slug`, `./pathx`, `./netx`).
+- Keep browser-safe modules (`./logx`, `./pathx`, `./slug`, `./semver`) free of Node built-ins so web client bundles never pull `node:fs` or `node:child_process`.
+- Keep CLI logging strictly on `process.stderr` plus rotating file sinks (`./logx-node`) and keep console logging idempotent across Vite SSR reloads (`./logx`).
+- Keep `@diffwiki/tsutils` strictly private (`"private": true`), free of diffwiki domain types, and within `oxlint` complexity limits.
 
 ## Design
 
@@ -27,40 +18,53 @@
 ```mermaid
 flowchart LR
   Core["libs/diffwiki-core"] --> Fsx["tsutils/fsx"]
+  Core --> Logx["tsutils/logx"]
+  Core --> Slug["tsutils/slug"]
   Core --> Semver["tsutils/semver"]
   Core --> Mig["tsutils/migrations"]
   TsInstall["libs/tsinstall"] --> Fsx
   TsInstall --> Proc["tsutils/processx"]
   Cli["apps/diffwiki"] --> Fsx
+  Cli --> LogxNode["tsutils/logx-node"]
+  Cli --> Netx["tsutils/netx"]
   Cli --> Proc
+  Wiki["apps/wiki"] --> Logx
+  Wiki --> Pathx["tsutils/pathx"]
   Mig --> Semver
+  LogxNode --> Logx
 ```
 
-- `src/fsx.ts`: atomic temp-file writes, `pathExists`, `isExecutable`, `safeRealpath`, `sha256File`, `copyFileVerified`, `copyTreeVerified`, `verifyCopies`, `assertTargetFree`, and `ChecksumVerificationError` / `TargetConflictError`.
-- `src/processx.ts`: `runCommand`, `hasCommand`, and `splitCommand`.
-- `src/semver.ts`: `parseSemver`, `compareSemver`, and `maxSemver`.
-- `src/migrations.ts`: `defineMigrationContext` (creates a typed context token), `defineMigration(ctx, step)`, `runMigrations(ctx, opts)`, `selectPendingMigrations`, and `MigrationDefinitionError`.
-
-### Data and Control Flow
-
-`defineMigrationContext` creates a typed context token from a `(input, base) => ctx` builder. Passing that token into `defineMigration(ctx, step)` and `runMigrations(ctx, opts)` infers `ctx` automatically without explicit generics. `runMigrations` filters unapplied steps where `fromVersion <= currentVersion < toVersion <= targetVersion`, sorts by ascending `toVersion`, constructs `ctx`, and invokes each `apply(ctx)` sequentially. A step succeeds by resolving and fails by throwing; on non-dry-run failure, `runMigrations` invokes optional `rollback(ctx, err)` hooks in reverse order before rethrowing the original error.
+- `src/fsx.ts`: atomic writes, executable and symlink probes, and SHA-256 verified file and tree copy helpers.
+- `src/logx.ts`: browser-safe LogTape library logger factory, level resolution, line formatting, and idempotent console configuration.
+- `src/logx-node.ts`: Node-only `process.stderr` and rotating file sink configuration.
+- `src/processx.ts`: shell-free subprocess execution and PATH command checks.
+- `src/semver.ts`: lightweight SemVer parsing, comparison, and max selection.
+- `src/migrations.ts`: generic SemVer-keyed migration pipeline primitives with reverse-order rollback on failure.
+- `src/slug.ts`: lowercase filesystem-safe `slugify` and `slugifyPath`.
+- `src/pathx.ts`: URL base-path helpers (`ensureTrailingSlash`, `withBasePath`, `stripBasePath`) and directory containment guard (`assertPathInsideDir`).
+- `src/netx.ts`: free TCP port discovery (`findFreePort`) and HTTP readiness polling (`waitForHttp`).
 
 ### Interfaces and Contracts
 
 - `@diffwiki/tsutils/fsx`: `atomicWriteFile`, `pathExists`, `isExecutable`, `safeRealpath`, `sha256File`, `copyFileVerified`, `copyTreeVerified`, `verifyCopies`, `assertTargetFree`.
+- `@diffwiki/tsutils/logx`: `LOG_LEVELS`, `createLibLogger`, `resolveLogLevel`, `formatLogLine`, `configureConsoleLogging`.
+- `@diffwiki/tsutils/logx-node`: `configureStderrAndFileLogging`.
 - `@diffwiki/tsutils/processx`: `runCommand`, `hasCommand`, `splitCommand`.
 - `@diffwiki/tsutils/semver`: `ParsedSemver`, `parseSemver`, `compareSemver`, `maxSemver`.
-- `@diffwiki/tsutils/migrations`: `MigrationBase`, `MigrationContextToken`, `MigrationStep`, `AppliedMigrationStep`, `defineMigrationContext`, `defineMigration`, `runMigrations`, `selectPendingMigrations`.
+- `@diffwiki/tsutils/migrations`: `defineMigrationContext`, `defineMigration`, `runMigrations`, `selectPendingMigrations`.
+- `@diffwiki/tsutils/slug`: `slugify`, `slugifyPath`.
+- `@diffwiki/tsutils/pathx`: `ensureTrailingSlash`, `withBasePath`, `stripBasePath`, `assertPathInsideDir`.
+- `@diffwiki/tsutils/netx`: `findFreePort`, `waitForHttp`.
 
 ## Implementation
 
 ### Packaging and Dependency Direction
 
-`libs/tsutils` sits at the bottom of the workspace dependency graph and imports only `node:*` built-ins. Published consumers (`libs/diffwiki-core`, `apps/diffwiki`) declare `@diffwiki/tsutils` in `devDependencies` and inline it via `tsup` `noExternal: [/^@diffwiki\/tsutils/]`.
+`@diffwiki/tsutils` sits at the bottom of the workspace dependency graph. `@logtape/logtape` and `@logtape/file` are declared as optional peer dependencies so consumers keep one shared LogTape global instance instead of bundling duplicate copies. Published packages (`libs/diffwiki-core`, `apps/diffwiki`) declare `@diffwiki/tsutils` in `devDependencies` and bundle it via `tsup` `noExternal: [/^@diffwiki\/tsutils/]`.
 
 ### Testing
 
-Colocated `src/migrations.spec.ts` guards invariants not exercised by E2E (prerelease SemVer ordering, `defineMigrationContext` wiring, and reverse-order rollback on failure).
+Colocated specs (`migrations.spec.ts`, `logx.spec.ts`, `slug.spec.ts`, `pathx.spec.ts`, `netx.spec.ts`) guard invariants not exercised directly by E2E tests.
 
 ## References
 

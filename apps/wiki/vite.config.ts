@@ -11,6 +11,10 @@ const monorepoUiEntry = path.resolve(appRoot, '../../libs/ui/src/index.ts');
 const vendoredUiEntry = path.resolve(appRoot, 'vendor/ui/index.ts');
 const diffwikiUiEntry = existsSync(monorepoUiEntry) ? monorepoUiEntry : vendoredUiEntry;
 
+const monorepoTsutilsDir = path.resolve(appRoot, '../../libs/tsutils/src');
+const vendoredTsutilsDir = path.resolve(appRoot, 'vendor/tsutils');
+const tsutilsDir = existsSync(monorepoTsutilsDir) ? monorepoTsutilsDir : vendoredTsutilsDir;
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appPkg.version),
@@ -18,6 +22,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@diffwiki/ui': diffwikiUiEntry,
+      '@diffwiki/tsutils/logx': path.join(tsutilsDir, 'logx.ts'),
+      '@diffwiki/tsutils/pathx': path.join(tsutilsDir, 'pathx.ts'),
+      '@diffwiki/tsutils/slug': path.join(tsutilsDir, 'slug.ts'),
     },
   },
   optimizeDeps: {

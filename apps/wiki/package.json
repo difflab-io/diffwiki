@@ -45,6 +45,7 @@
     "vite": "^8.0.0"
   },
   "devDependencies": {
+    "@diffwiki/tsutils": "workspace:*",
     "@diffwiki/ui": "workspace:*",
     "@sveltejs/adapter-node": "^5.5.0",
     "@sveltejs/kit": "^2.70.3",

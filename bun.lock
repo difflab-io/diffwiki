@@ -58,6 +58,7 @@
         "vite": "^8.0.0",
       },
       "devDependencies": {
+        "@diffwiki/tsutils": "workspace:*",
         "@diffwiki/ui": "workspace:*",
         "@sveltejs/adapter-node": "^5.5.0",
         "@sveltejs/kit": "^2.70.3",
@@ -157,8 +158,18 @@
       "name": "@diffwiki/tsutils",
       "version": "0.1.0",
       "devDependencies": {
+        "@logtape/file": "^2.2.4",
+        "@logtape/logtape": "^2.2.4",
         "@types/node": "^22.0.0",
       },
+      "peerDependencies": {
+        "@logtape/file": "^2.2.4",
+        "@logtape/logtape": "^2.2.4",
+      },
+      "optionalPeers": [
+        "@logtape/file",
+        "@logtape/logtape",
+      ],
     },
     "libs/ui": {
       "name": "@diffwiki/ui",

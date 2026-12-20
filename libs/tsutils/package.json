@@ -12,6 +12,14 @@
       "types": "./src/fsx.ts",
       "import": "./src/fsx.ts"
     },
+    "./logx": {
+      "types": "./src/logx.ts",
+      "import": "./src/logx.ts"
+    },
+    "./logx-node": {
+      "types": "./src/logx-node.ts",
+      "import": "./src/logx-node.ts"
+    },
     "./processx": {
       "types": "./src/processx.ts",
       "import": "./src/processx.ts"
@@ -23,6 +31,18 @@
     "./migrations": {
       "types": "./src/migrations.ts",
       "import": "./src/migrations.ts"
+    },
+    "./slug": {
+      "types": "./src/slug.ts",
+      "import": "./src/slug.ts"
+    },
+    "./pathx": {
+      "types": "./src/pathx.ts",
+      "import": "./src/pathx.ts"
+    },
+    "./netx": {
+      "types": "./src/netx.ts",
+      "import": "./src/netx.ts"
     }
   },
   "scripts": {
@@ -31,7 +51,21 @@
     "lint": "eslint src --no-error-on-unmatched-pattern && tsc --noEmit",
     "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
   },
+  "peerDependencies": {
+    "@logtape/logtape": "^2.2.4",
+    "@logtape/file": "^2.2.4"
+  },
+  "peerDependenciesMeta": {
+    "@logtape/logtape": {
+      "optional": true
+    },
+    "@logtape/file": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@logtape/file": "^2.2.4",
+    "@logtape/logtape": "^2.2.4",
     "@types/node": "^22.0.0"
   }
 }
