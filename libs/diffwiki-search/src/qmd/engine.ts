@@ -16,6 +16,7 @@ import {
   type QueryOptions,
   type WikiEntry,
 } from 'diffwiki-core';
+import { defineSearchProvider } from '../provider';
 import {
   collectionAdd,
   collectionRemove,
@@ -197,6 +198,17 @@ export async function checkQmdHealth(deps: QmdEngineDeps = {}): Promise<Diagnost
 
   return diagnostics;
 }
+
+/** Direct qmd search provider supporting keyword, semantic, and hybrid modes. */
+export const qmdSearchProvider = defineSearchProvider({
+  name: 'qmd',
+  types: ['keyword', 'semantic', 'hybrid'],
+  aliases: ['diffwiki-qmd'],
+  isAvailable: () => qmdOnPath(),
+  search: (term, wikis, opts) => searchQmd(term, wikis, opts),
+  index: (wikis, opts) => indexQmd(wikis, opts),
+  checkHealth: () => checkQmdHealth(),
+});
 
 // helpers ---------------------------------------------------------------------
 

@@ -6,6 +6,7 @@ import { createArticle, registerWiki, WikiNotFoundError, type Audience, type Wik
 import {
   buildPublishableSearchIndex,
   checkSearchHealth,
+  indexWikis,
   listSearchModes,
   normalizeEngineName,
   query,
@@ -137,5 +138,23 @@ describe('given diffwiki-search unified API', () => {
     expect(byPrefix.map((h) => h.title)).toEqual(['Runes Guide']);
     expect(all).toHaveLength(3);
     await expect(query('anything', { wiki: 'ghost' })).rejects.toBeInstanceOf(WikiNotFoundError);
+  });
+
+  it('when indexing with a provider that has no index hook, then skips with a reason', async () => {
+    // Arrange & Act
+    const nativeOutcome = await indexWikis({ engine: 'native' });
+    const rgOutcome = await indexWikis({ engine: 'ripgrep' });
+
+    // Assert
+    expect(nativeOutcome).toEqual({
+      engine: 'native',
+      indexed: 0,
+      skippedReason: 'search engine "native" does not require an index',
+    });
+    expect(rgOutcome).toEqual({
+      engine: 'ripgrep',
+      indexed: 0,
+      skippedReason: 'search engine "ripgrep" does not require an index',
+    });
   });
 });

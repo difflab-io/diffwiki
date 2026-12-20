@@ -5,7 +5,7 @@
  */
 
 import { join } from 'node:path';
-import { hasCommand, runCommand } from '@diffwiki/tsutils/processx';
+import { hasCommand, runCommand } from '@diffwiki/tsutils/server/processx';
 import type { RunQmdOptions } from './types';
 
 // api -------------------------------------------------------------------------

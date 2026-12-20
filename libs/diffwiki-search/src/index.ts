@@ -2,7 +2,7 @@
  * diffwiki-search -- unified search library.
  *
  * Owns BM25 ranking, publishable static index generation, and direct search
- * backends (`native`, `ripgrep`, `qmd`) without a dynamic plugin protocol.
+ * providers (`native`, `ripgrep`, `qmd`) unified behind `defineSearchProvider`.
  *
  * @module
  */
@@ -21,15 +21,16 @@ import {
   type QueryOptions,
   type WikiEntry,
 } from 'diffwiki-core';
-import { nativeSearch } from './native';
-import { checkQmdHealth, indexQmd, searchQmd } from './qmd/engine';
-import { qmdOnPath } from './qmd/qmd';
-import { checkRipgrepHealth, rgOnPath, searchRipgrep } from './ripgrep';
+import { bm25SearchProvider } from './native';
+import type { SearchProvider } from './provider';
+import { qmdSearchProvider } from './qmd/engine';
+import { ripgrepSearchProvider } from './ripgrep';
 import type { IndexOutcome, SearchEngineName, SearchMode, SearchOutcome } from './types';
 
 // types -----------------------------------------------------------------------
 
 export type { RankableFields, SearchDoc } from './bm25';
+export type { SearchProvider } from './provider';
 export type {
   IndexOutcome,
   PublishableSearchIndexOptions,
@@ -41,6 +42,8 @@ export type {
 export type { QmdEngineDeps } from './qmd/engine';
 export type { RipgrepDeps } from './ripgrep';
 
+type BuiltinSearchProvider = SearchProvider<SearchEngineName>;
+
 interface SearchScope {
   wikis: WikiEntry[];
   wanted: string[];
@@ -50,95 +53,92 @@ interface SearchScope {
   normPrefix: string;
 }
 
-type EngineResolution = { ok: true; engine: SearchEngineName; type?: string } | { ok: false; error: string };
+type ProviderResolution = { ok: true; provider: BuiltinSearchProvider; type?: string } | { ok: false; error: string };
 
 // api -------------------------------------------------------------------------
 
 export { rankDocs, tokenize } from './bm25';
-export { buildPublishableSearchIndex, buildSearchIndex, nativeSearch } from './native';
-export { checkRipgrepHealth, fzfOnPath, rgOnPath, searchRipgrep } from './ripgrep';
-export { checkQmdHealth, indexQmd, parseQmdStatus, searchQmd } from './qmd/engine';
+export { defineSearchProvider } from './provider';
+export {
+  bm25SearchProvider,
+  buildPublishableSearchIndex,
+  buildSearchIndex,
+  nativeSearch,
+  nativeSearchProvider,
+} from './native';
+export { checkRipgrepHealth, fzfOnPath, rgOnPath, ripgrepSearchProvider, searchRipgrep } from './ripgrep';
+export { checkQmdHealth, indexQmd, parseQmdStatus, qmdSearchProvider, searchQmd } from './qmd/engine';
 export { qmdOnPath, resetQmdResolution } from './qmd/qmd';
 export { bodyPreview, enrichHits, previewFromMarkdown, rowsToHits, sanitizeSnippet, splitQmdPath } from './qmd/snippet';
 export { blankFrontmatter, contextText, parseArticleMeta } from './qmd/stripped';
 
-const log = getLogger('search');
+/** Ordered list of all built-in search providers (`native` is always first). */
+export const SEARCH_PROVIDERS: readonly BuiltinSearchProvider[] = Object.freeze([
+  bm25SearchProvider,
+  ripgrepSearchProvider,
+  qmdSearchProvider,
+]);
 
-const ENGINE_TYPES: Record<SearchEngineName, readonly string[]> = {
-  native: ['basic'],
-  ripgrep: ['fuzzy'],
-  qmd: ['keyword', 'semantic', 'hybrid'],
-};
-
-/** Normalize engine identifiers, mapping legacy `diffwiki-qmd` and `diffwiki-ripgrep` names. */
+/** Normalize engine identifiers using provider names and legacy aliases. */
 export function normalizeEngineName(raw?: string): SearchEngineName | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw.trim().toLowerCase().split(':')[0];
-  if (cleaned === 'native') return 'native';
-  if (cleaned === 'ripgrep' || cleaned === 'diffwiki-ripgrep') return 'ripgrep';
-  if (cleaned === 'qmd' || cleaned === 'diffwiki-qmd') return 'qmd';
-  return undefined;
+  return findProvider(raw)?.name;
 }
 
 /** Return all search modes available in the current environment (`native` is always first). */
 export async function listSearchModes(): Promise<SearchMode[]> {
-  const modes: SearchMode[] = [{ engine: 'native', type: 'basic', label: 'native · bm25', available: true }];
-  const [hasRg, hasQmd] = await Promise.all([rgOnPath(), qmdOnPath()]);
-  if (hasRg) {
-    modes.push({ engine: 'ripgrep', type: 'fuzzy', label: 'ripgrep · fuzzy', available: true });
-  }
-  if (hasQmd) {
-    for (const t of ENGINE_TYPES.qmd) {
-      modes.push({ engine: 'qmd', type: t, label: `qmd · ${t}`, available: true });
+  const availability = await Promise.all(SEARCH_PROVIDERS.map((p) => p.isAvailable()));
+  const modes: SearchMode[] = [];
+  for (let i = 0; i < SEARCH_PROVIDERS.length; i++) {
+    if (!availability[i]) continue;
+    const provider = SEARCH_PROVIDERS[i];
+    for (const type of provider.types) {
+      modes.push({
+        engine: provider.name,
+        type,
+        label: formatModeLabel(provider, type),
+        available: true,
+      });
     }
   }
   return modes;
 }
 
-/** Resolve the default `{ engine, type }` from config and installed binaries. */
+/** Resolve the default `{ engine, type }` from config and provider availability. */
 export async function resolveDefaultSearchMode(): Promise<{ engine: SearchEngineName; type: string }> {
+  const fallback = { engine: bm25SearchProvider.name, type: bm25SearchProvider.types[0] };
   const config = await readConfig();
   const raw = config.defaultSearch?.trim();
-  if (!raw) return { engine: 'native', type: 'basic' };
+  if (!raw) return fallback;
 
   const [rawEngine, rawType] = raw.split(':');
-  const engine = normalizeEngineName(rawEngine);
-  if (!engine || engine === 'native') return { engine: 'native', type: 'basic' };
+  const provider = findProvider(rawEngine);
+  if (!provider || !(await provider.isAvailable())) return fallback;
 
-  const available = engine === 'ripgrep' ? await rgOnPath() : await qmdOnPath();
-  if (!available) return { engine: 'native', type: 'basic' };
-
-  const supported = ENGINE_TYPES[engine];
-  const type = rawType && supported.includes(rawType) ? rawType : supported[0];
-  return { engine, type };
+  const type = rawType && provider.types.includes(rawType) ? rawType : provider.types[0];
+  return { engine: provider.name, type };
 }
 
 /**
- * Primary search entry point. Routes to `native`, `ripgrep`, or `qmd`, applies
- * wiki/prefix/audience filtering, and falls back to native BM25 on failure.
+ * Primary search entry point. Routes through `SEARCH_PROVIDERS`, applies
+ * wiki/prefix/audience filtering, and falls back to `bm25SearchProvider` on failure.
  */
 export async function search(term: string, opts?: QueryOptions): Promise<SearchOutcome> {
   const scope = await resolveSearchScope(opts);
-  const resolved = await resolveRequestedEngine(opts);
+  const resolved = await resolveRequestedProvider(opts);
 
   if (!resolved.ok) {
     log.warn('unknown search engine requested; falling back to native', { engine: opts?.engine });
-    const hits = await nativeSearch(term, scope.searchable, opts?.wiki, scope.hideSystem, opts?.prefix);
-    return { hits, engine: 'native', fellBackToNative: true, error: resolved.error };
+    const hits = await runNativeFallback(term, scope, opts);
+    return { hits, engine: bm25SearchProvider.name, fellBackToNative: true, error: resolved.error };
   }
 
   log.debug('resolved search engine', {
-    engine: resolved.engine,
+    engine: resolved.provider.name,
     type: resolved.type ?? 'default',
     wikis: scope.searchable.length,
   });
 
-  if (resolved.engine === 'native') {
-    const hits = await nativeSearch(term, scope.searchable, opts?.wiki, scope.hideSystem, opts?.prefix);
-    return { hits, engine: 'native', fellBackToNative: false };
-  }
-
-  return executeExternalSearch(resolved.engine, resolved.type, term, scope, opts);
+  return executeProviderSearch(resolved.provider, resolved.type, term, scope, opts);
 }
 
 /** Convenience wrapper returning only ranked hits. */
@@ -146,10 +146,11 @@ export async function query(term: string, opts?: QueryOptions): Promise<QueryHit
   return (await search(term, opts)).hits;
 }
 
-/** Rebuild the index for index-backed engines (`qmd`). */
+/** Rebuild the index for index-backed providers (those implementing `index()`). */
 export async function indexWikis(opts: { embed?: boolean; engine?: SearchEngineName } = {}): Promise<IndexOutcome> {
   const engine = opts.engine ?? (await resolveDefaultSearchMode()).engine;
-  if (engine !== 'qmd') {
+  const provider = findProvider(engine);
+  if (!provider?.index) {
     return {
       engine,
       indexed: 0,
@@ -157,36 +158,55 @@ export async function indexWikis(opts: { embed?: boolean; engine?: SearchEngineN
     };
   }
   const wikis = await listWikis();
-  const { indexed } = await indexQmd(wikis, { embed: opts.embed });
-  return { engine: 'qmd', indexed };
+  const { indexed } = await provider.index(wikis, { embed: opts.embed });
+  return { engine: provider.name, indexed };
 }
 
-/** Collect health diagnostics for all built-in search engines and `defaultSearch`. */
+/** Collect health diagnostics across all `SEARCH_PROVIDERS` and validate `defaultSearch`. */
 export async function checkSearchHealth(): Promise<Diagnostic[]> {
-  const out: Diagnostic[] = [{ level: 'ok', message: 'search engine "native": built-in BM25 ready' }];
-  const [rgDiags, qmdDiags, config] = await Promise.all([checkRipgrepHealth(), checkQmdHealth(), readConfig()]);
-  out.push(...rgDiags, ...qmdDiags);
+  const [providerDiags, config] = await Promise.all([
+    Promise.all(SEARCH_PROVIDERS.map((p) => p.checkHealth())),
+    readConfig(),
+  ]);
+  const out: Diagnostic[] = providerDiags.flat();
 
   if (config.defaultSearch) {
-    const engine = normalizeEngineName(config.defaultSearch);
-    if (!engine) {
+    const provider = findProvider(config.defaultSearch);
+    if (!provider) {
       out.push({
         level: 'warn',
-        message: `defaultSearch "${config.defaultSearch}" is not a recognized engine (native, ripgrep, qmd) — using native`,
+        message: `defaultSearch "${config.defaultSearch}" is not a recognized engine (${supportedEngineNames()}) — using native`,
       });
-    } else if (engine === 'ripgrep' && !(await rgOnPath())) {
+    } else if (!(await provider.isAvailable())) {
       out.push({
         level: 'warn',
-        message: 'defaultSearch "ripgrep" is configured, but rg is not on PATH — using native',
+        message: `defaultSearch "${provider.name}" is configured, but ${provider.name} is not available — using native`,
       });
-    } else if (engine === 'qmd' && !(await qmdOnPath())) {
-      out.push({ level: 'warn', message: 'defaultSearch "qmd" is configured, but qmd is not on PATH — using native' });
     }
   }
   return out;
 }
 
 // helpers ---------------------------------------------------------------------
+
+const log = getLogger('search');
+
+function findProvider(raw?: string): BuiltinSearchProvider | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().toLowerCase().split(':')[0];
+  if (!cleaned) return undefined;
+  return SEARCH_PROVIDERS.find(
+    (p) => p.name.toLowerCase() === cleaned || (p.aliases?.some((a) => a.toLowerCase() === cleaned) ?? false),
+  );
+}
+
+function formatModeLabel(provider: SearchProvider, type: string): string {
+  return provider.modeLabels?.[type] ?? `${provider.name} · ${type}`;
+}
+
+function supportedEngineNames(): string {
+  return SEARCH_PROVIDERS.map((p) => p.name).join(', ');
+}
 
 async function resolveSearchScope(opts?: QueryOptions): Promise<SearchScope> {
   const wikis = await listWikis();
@@ -203,61 +223,63 @@ async function resolveSearchScope(opts?: QueryOptions): Promise<SearchScope> {
   return { wikis, wanted, hideSystem, searchable, systemWikis, normPrefix };
 }
 
-async function resolveRequestedEngine(opts?: QueryOptions): Promise<EngineResolution> {
-  const requested = opts?.engine ? normalizeEngineName(opts.engine) : undefined;
-  if (opts?.engine && !requested) {
-    return {
-      ok: false,
-      error: `unknown search engine "${opts.engine}" (supported: native, ripgrep, qmd)`,
-    };
+async function resolveRequestedProvider(opts?: QueryOptions): Promise<ProviderResolution> {
+  if (opts?.engine) {
+    const provider = findProvider(opts.engine);
+    if (!provider) {
+      return {
+        ok: false,
+        error: `unknown search engine "${opts.engine}" (supported: ${supportedEngineNames()})`,
+      };
+    }
+    return { ok: true, provider, type: opts.type };
   }
-  const resolvedDefault = requested ? undefined : await resolveDefaultSearchMode();
-  const engine: SearchEngineName = requested ?? resolvedDefault?.engine ?? 'native';
-  const type = opts?.type ?? resolvedDefault?.type;
-  return { ok: true, engine, type };
+
+  const resolvedDefault = await resolveDefaultSearchMode();
+  const provider = findProvider(resolvedDefault.engine) ?? bm25SearchProvider;
+  return { ok: true, provider, type: opts?.type ?? resolvedDefault.type };
 }
 
-async function executeExternalSearch(
-  engine: Exclude<SearchEngineName, 'native'>,
+async function runNativeFallback(term: string, scope: SearchScope, opts?: QueryOptions): Promise<QueryHit[]> {
+  return bm25SearchProvider.search(term, scope.searchable, {
+    ...opts,
+    showSystem: !scope.hideSystem,
+  });
+}
+
+async function executeProviderSearch(
+  provider: BuiltinSearchProvider,
   type: string | undefined,
   term: string,
   scope: SearchScope,
   opts?: QueryOptions,
 ): Promise<SearchOutcome> {
+  if (provider === bm25SearchProvider) {
+    const hits = await runNativeFallback(term, scope, opts);
+    return { hits, engine: provider.name, fellBackToNative: false };
+  }
+
   try {
-    const engineOpts: QueryOptions = {
+    if (!(await provider.isAvailable())) {
+      throw new Error(`${provider.name} is not available on PATH`);
+    }
+    const providerOpts: QueryOptions = {
       ...opts,
       type,
       wiki: scope.wanted.length === 1 ? scope.wanted[0] : undefined,
       prefix: scope.normPrefix || undefined,
+      showSystem: !scope.hideSystem,
     };
-    const raw =
-      engine === 'ripgrep'
-        ? await runRipgrepChecked(term, scope.searchable, engineOpts)
-        : await runQmdChecked(term, scope.searchable, engineOpts);
+    const raw = await provider.search(term, scope.searchable, providerOpts);
     const scoped = filterHits(raw, scope.wikis, scope.wanted, scope.normPrefix);
     const hits = scope.hideSystem ? await dropSystemHits(scoped.filter((h) => !scope.systemWikis.has(h.wiki))) : scoped;
-    return { hits, engine, fellBackToNative: false };
+    return { hits, engine: provider.name, fellBackToNative: false };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    log.warn('search engine failed; falling back to native BM25', { engine, error: message });
-    const hits = await nativeSearch(term, scope.searchable, opts?.wiki, scope.hideSystem, opts?.prefix);
-    return { hits, engine, fellBackToNative: true, error: message };
+    log.warn('search engine failed; falling back to native BM25', { engine: provider.name, error: message });
+    const hits = await runNativeFallback(term, scope, opts);
+    return { hits, engine: provider.name, fellBackToNative: true, error: message };
   }
-}
-
-async function runRipgrepChecked(term: string, wikis: WikiEntry[], opts: QueryOptions): Promise<QueryHit[]> {
-  if (!(await rgOnPath())) {
-    throw new Error('ripgrep (rg) not found on PATH');
-  }
-  return searchRipgrep(term, wikis, opts);
-}
-
-async function runQmdChecked(term: string, wikis: WikiEntry[], opts: QueryOptions): Promise<QueryHit[]> {
-  if (!(await qmdOnPath())) {
-    throw new Error('qmd not found on PATH');
-  }
-  return searchQmd(term, wikis, opts);
 }
 
 function normalizeWikis(wiki?: string | string[]): string[] {

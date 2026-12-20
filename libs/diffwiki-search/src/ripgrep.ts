@@ -12,8 +12,9 @@ import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { hasCommand } from '@diffwiki/tsutils/processx';
+import { hasCommand } from '@diffwiki/tsutils/server/processx';
 import type { Diagnostic, QueryHit, QueryOptions, WikiEntry } from 'diffwiki-core';
+import { defineSearchProvider } from './provider';
 import type { WikiTarget } from './types';
 
 // types -----------------------------------------------------------------------
@@ -199,6 +200,16 @@ export async function checkRipgrepHealth(deps: RipgrepDeps = {}): Promise<Diagno
       : { level: 'warn', message: 'search engine "ripgrep": fzf not found (using plain ripgrep order)' },
   ];
 }
+
+/** Direct ripgrep + optional fzf fuzzy search provider. */
+export const ripgrepSearchProvider = defineSearchProvider({
+  name: 'ripgrep',
+  types: ['fuzzy'],
+  aliases: ['diffwiki-ripgrep'],
+  isAvailable: () => rgOnPath(),
+  search: (term, wikis, opts) => searchRipgrep(term, wikis, opts),
+  checkHealth: () => checkRipgrepHealth(),
+});
 
 // helpers ---------------------------------------------------------------------
 

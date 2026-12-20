@@ -19,6 +19,7 @@ import {
   type WikiEntry,
 } from 'diffwiki-core';
 import { rankDocs, tokenize, type RankableFields, type SearchDoc } from './bm25';
+import { defineSearchProvider } from './provider';
 import type { PublishableSearchIndexOptions } from './types';
 
 // types -----------------------------------------------------------------------
@@ -125,6 +126,19 @@ export async function buildPublishableSearchIndex(opts: PublishableSearchIndexOp
   }
   return out;
 }
+
+/** Built-in BM25 search provider (always available, zero external binaries). */
+export const bm25SearchProvider = defineSearchProvider({
+  name: 'native',
+  types: ['basic'],
+  modeLabels: { basic: 'native · bm25' },
+  isAvailable: async () => true,
+  search: (term, wikis, opts) => nativeSearch(term, wikis, opts?.wiki, opts?.showSystem === false, opts?.prefix),
+  checkHealth: async () => [{ level: 'ok', message: 'search engine "native": built-in BM25 ready' }],
+});
+
+/** Alias for `bm25SearchProvider` matching its canonical `'native'` engine name. */
+export const nativeSearchProvider = bm25SearchProvider;
 
 // helpers ---------------------------------------------------------------------
 
