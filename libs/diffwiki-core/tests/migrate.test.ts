@@ -11,7 +11,6 @@ import {
   readConfig,
   runMigrations,
   sha256File,
-  type MigrationContext,
   type MigrationRunResult,
 } from '../src';
 
@@ -125,7 +124,7 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
     );
     beforeTree = await listFilesWithHashes(home);
 
-    const housekeeping = defineMigration<MigrationContext>({
+    const housekeeping = defineMigration({
       id: 'cache-housekeeping',
       fromVersion: '0.22.0',
       toVersion: '0.24.0',
@@ -137,7 +136,7 @@ describe('given a legacy home and a two-step pipeline mixing a copy-only layout 
       },
     });
 
-    const layoutCopy = defineMigration<MigrationContext>({
+    const layoutCopy = defineMigration({
       id: 'collections-to-wikis',
       fromVersion: '0.0.0',
       toVersion: '0.23.0',
@@ -222,7 +221,7 @@ describe('given a failing copy verification mid-pipeline', () => {
     await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.22.0' }, null, 2), 'utf8');
     beforeSource = await sha256File(srcFile);
 
-    const tamperedStep = defineMigration<MigrationContext>({
+    const tamperedStep = defineMigration({
       id: 'tampered-copy',
       fromVersion: '0.0.0',
       toVersion: '0.23.0',
@@ -282,7 +281,7 @@ describe('given isolated homes for dry-run and patch-bump checks', () => {
     // Arrange
     await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.22.0' }, null, 2), 'utf8');
     let sawDryRun = false;
-    const step = defineMigration<MigrationContext>({
+    const step = defineMigration({
       id: 'dry-run-step',
       fromVersion: '0.22.0',
       toVersion: '0.23.0',

@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { defineMigration, defineMigrationContext, runMigrationPipeline } from './migrations';
+import { defineMigration, defineMigrationContext, runMigrations } from './migrations';
 import { compareSemver } from './semver';
 
 describe('tsutils/migrations invariants', () => {
   it('orders prerelease SemVer below release and executes rollback in reverse order on failure', async () => {
     // Arrange
     const events: string[] = [];
-    const contextFactory = defineMigrationContext<{ tagPrefix: string }, { label: string }>((base) => ({
-      label: `${base.state.tagPrefix}:${base.fromVersion}->${base.toVersion}`,
+    const testCtx = defineMigrationContext((tagPrefix: string, base) => ({
+      ...base,
+      label: `${tagPrefix}:${base.fromVersion}->${base.toVersion}`,
     }));
-    const first = defineMigration<ReturnType<typeof contextFactory.build>>({
+    const first = defineMigration(testCtx, {
       id: 'pre-release-step',
       fromVersion: '0.1.0',
       toVersion: '0.2.0-rc.1',
@@ -20,7 +21,7 @@ describe('tsutils/migrations invariants', () => {
         events.push(`rollback:${ctx.label}`);
       },
     });
-    const second = defineMigration<ReturnType<typeof contextFactory.build>>({
+    const second = defineMigration(testCtx, {
       id: 'final-release-step',
       fromVersion: '0.1.0',
       toVersion: '0.2.0',
@@ -36,13 +37,12 @@ describe('tsutils/migrations invariants', () => {
     // Act & Assert
     expect(compareSemver('0.2.0-rc.1', '0.2.0')).toBeLessThan(0);
     await expect(
-      runMigrationPipeline({
+      runMigrations(testCtx, {
+        input: 'test',
         currentVersion: '0.1.0',
         targetVersion: '0.2.0',
         appliedIds: new Set(),
         migrations: [second, first],
-        state: { tagPrefix: 'test' },
-        contextFactory,
       }),
     ).rejects.toThrow('step-2 failed');
     expect(events).toEqual([

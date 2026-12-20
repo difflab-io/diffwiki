@@ -1,9 +1,9 @@
 /**
- * Generic SemVer-keyed migration pipeline primitives.
+ * Generic SemVer-keyed migration pipeline primitives using a context-token pattern.
  *
- * A migration step's `apply(ctx)` resolves on success or throws on failure.
- * Keeps version selection, context construction, sequential execution, and
- * optional rollback hooks decoupled from domain-specific storage details.
+ * `defineMigrationContext` creates a typed context token from a builder callback.
+ * Passing that token to `defineMigration(ctx, step)` and `runMigrations(ctx, opts)`
+ * infers `ctx` automatically with zero explicit generics at call sites.
  *
  * @module
  */
@@ -12,16 +12,15 @@ import { compareSemver, maxSemver, parseSemver } from './semver';
 
 // types -----------------------------------------------------------------------
 
-export interface MigrationContextBase<TState = unknown> {
-  state: TState;
+export interface MigrationBase {
   dryRun: boolean;
   fromVersion: string;
   toVersion: string;
   options?: Record<string, unknown>;
 }
 
-export interface MigrationContextFactory<TState, TExtra extends object = Record<string, never>> {
-  build(base: MigrationContextBase<TState>): MigrationContextBase<TState> & TExtra;
+export interface MigrationContextToken<TInput, TCtx> {
+  readonly build: (input: TInput, base: MigrationBase) => TCtx;
 }
 
 export interface MigrationStep<TCtx> {
@@ -40,16 +39,15 @@ export interface AppliedMigrationStep {
   appliedAt: string;
 }
 
-export interface RunMigrationPipelineOptions<TState, TExtra extends object> {
+export interface RunMigrationsPipelineOptions<TInput, TCtx> {
+  input: TInput;
   currentVersion: string;
   targetVersion: string;
   appliedIds: ReadonlySet<string>;
-  migrations: readonly MigrationStep<MigrationContextBase<TState> & TExtra>[];
-  state: TState;
+  migrations: readonly MigrationStep<TCtx>[];
   dryRun?: boolean;
   options?: Record<string, unknown>;
-  contextFactory: MigrationContextFactory<TState, TExtra>;
-  onStepStart?: (step: MigrationStep<MigrationContextBase<TState> & TExtra>, dryRun: boolean) => void;
+  onStepStart?: (step: MigrationStep<TCtx>, dryRun: boolean) => void;
   onStepApplied?: (step: AppliedMigrationStep, nextVersion: string) => Promise<void> | void;
 }
 
@@ -69,38 +67,21 @@ export class MigrationDefinitionError extends Error {
 // api -------------------------------------------------------------------------
 
 /**
- * Define a typed migration context factory that enriches generic migration
- * metadata (`state`, `dryRun`, `fromVersion`, `toVersion`) with domain helpers.
+ * Create a typed migration context token from a builder callback.
+ * Pass the returned token to `defineMigration(ctx, step)` and `runMigrations(ctx, opts)`.
  */
-export function defineMigrationContext<TState, TExtra extends object = Record<string, never>>(
-  extend: (base: MigrationContextBase<TState>) => TExtra,
-): MigrationContextFactory<TState, TExtra> {
-  return {
-    build(base: MigrationContextBase<TState>): MigrationContextBase<TState> & TExtra {
-      return { ...base, ...extend(base) };
-    },
-  };
+export function defineMigrationContext<TInput, TCtx>(
+  build: (input: TInput, base: MigrationBase) => TCtx,
+): MigrationContextToken<TInput, TCtx> {
+  return { build };
 }
 
-/** Define and validate a SemVer-keyed migration step (with optional rollback). */
-export function defineMigration<TCtx>(migration: MigrationStep<TCtx>): MigrationStep<TCtx> {
-  if (!migration.id || !migration.id.trim()) {
-    throw new MigrationDefinitionError('migration id must be a non-empty string');
-  }
-  if (!parseSemver(migration.fromVersion)) {
-    throw new MigrationDefinitionError(
-      `migration "${migration.id}" has invalid fromVersion "${migration.fromVersion}"`,
-    );
-  }
-  if (!parseSemver(migration.toVersion)) {
-    throw new MigrationDefinitionError(`migration "${migration.id}" has invalid toVersion "${migration.toVersion}"`);
-  }
-  if (compareSemver(migration.toVersion, migration.fromVersion) <= 0) {
-    throw new MigrationDefinitionError(
-      `migration "${migration.id}" must advance version (fromVersion=${migration.fromVersion}, toVersion=${migration.toVersion})`,
-    );
-  }
-  return migration;
+/** Define and validate a SemVer-keyed migration step bound to a context token. */
+export function defineMigration<TInput, TCtx>(
+  _context: MigrationContextToken<TInput, TCtx>,
+  step: MigrationStep<TCtx>,
+): MigrationStep<TCtx> {
+  return validateMigrationStep(step);
 }
 
 /**
@@ -129,28 +110,24 @@ export function selectPendingMigrations<TCtx>(
 
 /**
  * Execute all pending migrations in ascending SemVer order.
- * If a step throws during a non-dry-run execution, invokes `rollback` on the
- * failing step and any previously applied steps in this batch (reverse order),
- * then rethrows the original error.
+ * On non-dry-run failure, invokes optional `rollback(ctx, err)` hooks in reverse
+ * order before rethrowing the original error.
  */
-export async function runMigrationPipeline<TState, TExtra extends object>(
-  opts: RunMigrationPipelineOptions<TState, TExtra>,
+export async function runMigrations<TInput, TCtx>(
+  context: MigrationContextToken<TInput, TCtx>,
+  opts: RunMigrationsPipelineOptions<TInput, TCtx>,
 ): Promise<MigrationPipelineResult> {
   const dryRun = Boolean(opts.dryRun);
-  for (const m of opts.migrations) defineMigration(m);
+  for (const m of opts.migrations) validateMigrationStep(m);
 
   const pending = selectPendingMigrations(opts.currentVersion, opts.targetVersion, opts.appliedIds, opts.migrations);
   const steps: AppliedMigrationStep[] = [];
-  const rollbackStack: Array<{
-    step: MigrationStep<MigrationContextBase<TState> & TExtra>;
-    ctx: MigrationContextBase<TState> & TExtra;
-  }> = [];
+  const rollbackStack: Array<{ step: MigrationStep<TCtx>; ctx: TCtx }> = [];
   let currentVersion = opts.currentVersion;
 
   for (const step of pending) {
     opts.onStepStart?.(step, dryRun);
-    const ctx = opts.contextFactory.build({
-      state: opts.state,
+    const ctx = context.build(opts.input, {
       dryRun,
       fromVersion: currentVersion,
       toVersion: step.toVersion,
@@ -188,6 +165,26 @@ export async function runMigrationPipeline<TState, TExtra extends object>(
 }
 
 // helpers ---------------------------------------------------------------------
+
+function validateMigrationStep<TCtx>(migration: MigrationStep<TCtx>): MigrationStep<TCtx> {
+  if (!migration.id || !migration.id.trim()) {
+    throw new MigrationDefinitionError('migration id must be a non-empty string');
+  }
+  if (!parseSemver(migration.fromVersion)) {
+    throw new MigrationDefinitionError(
+      `migration "${migration.id}" has invalid fromVersion "${migration.fromVersion}"`,
+    );
+  }
+  if (!parseSemver(migration.toVersion)) {
+    throw new MigrationDefinitionError(`migration "${migration.id}" has invalid toVersion "${migration.toVersion}"`);
+  }
+  if (compareSemver(migration.toVersion, migration.fromVersion) <= 0) {
+    throw new MigrationDefinitionError(
+      `migration "${migration.id}" must advance version (fromVersion=${migration.fromVersion}, toVersion=${migration.toVersion})`,
+    );
+  }
+  return migration;
+}
 
 async function rollbackBatch<TCtx>(
   entries: ReadonlyArray<{ step: MigrationStep<TCtx>; ctx: TCtx }>,

@@ -27,11 +27,11 @@ import {
 } from '@diffwiki/tsutils/fsx';
 import {
   MigrationDefinitionError,
-  defineMigration,
+  defineMigration as tsDefineMigration,
   defineMigrationContext,
-  runMigrationPipeline,
+  runMigrations as tsRunMigrations,
   selectPendingMigrations,
-  type MigrationContextBase,
+  type MigrationBase,
   type MigrationStep,
 } from '@diffwiki/tsutils/migrations';
 import { compareSemver, maxSemver, parseSemver, type ParsedSemver } from '@diffwiki/tsutils/semver';
@@ -53,11 +53,7 @@ export interface HomeVersionStatus {
   legacySignals: string[];
 }
 
-export interface DiffwikiMigrationState {
-  home: string;
-}
-
-export interface DiffwikiMigrationHelpers {
+export interface MigrationContext extends MigrationBase {
   home: string;
   copyFileVerified: typeof copyFileVerified;
   copyTreeVerified: typeof copyTreeVerified;
@@ -66,7 +62,6 @@ export interface DiffwikiMigrationHelpers {
   atomicWriteFile: typeof atomicWriteFile;
 }
 
-export type MigrationContext = MigrationContextBase<DiffwikiMigrationState> & DiffwikiMigrationHelpers;
 export type Migration = MigrationStep<MigrationContext>;
 
 export interface DetectHomeVersionOptions {
@@ -102,7 +97,6 @@ export {
   compareSemver,
   copyFileVerified,
   copyTreeVerified,
-  defineMigration,
   defineMigrationContext,
   maxSemver,
   parseSemver,
@@ -112,23 +106,27 @@ export {
 
 const log = getLogger('migrate');
 
+/** Diffwiki migration context token built on `@diffwiki/tsutils/migrations`. */
+export const diffwikiMigrationContext = defineMigrationContext((home: string, base): MigrationContext => ({
+  ...base,
+  home,
+  copyFileVerified,
+  copyTreeVerified,
+  verifyCopies,
+  assertTargetFree,
+  atomicWriteFile,
+}));
+
+/** Define a diffwiki migration script with `ctx` inferred from `diffwikiMigrationContext`. */
+export function defineMigration(step: Migration): Migration {
+  return tsDefineMigration(diffwikiMigrationContext, step);
+}
+
 /** Registered built-in client migration scripts (DIFF-406 appends its script here). */
 export const MIGRATIONS: Migration[] = [];
 
 /** Default package version of diffwiki-core, read from package.json. */
 export const CORE_VERSION: string = readPackageVersion();
-
-/** Diffwiki migration context factory built on `@diffwiki/tsutils/migrations`. */
-export const diffwikiMigrationContext = defineMigrationContext<DiffwikiMigrationState, DiffwikiMigrationHelpers>(
-  (base) => ({
-    home: base.state.home,
-    copyFileVerified,
-    copyTreeVerified,
-    verifyCopies,
-    assertTargetFree,
-    atomicWriteFile,
-  }),
-);
 
 /**
  * Resolve the effective target version for this runtime:
@@ -239,15 +237,14 @@ export async function runMigrations(opts: RunMigrationsOptions = {}): Promise<Mi
     return { home, dryRun, fromVersion: startVersion, toVersion: targetVersion, status: 'up-to-date', steps: [] };
   }
 
-  const pipeline = await runMigrationPipeline({
+  const pipeline = await tsRunMigrations(diffwikiMigrationContext, {
+    input: home,
     currentVersion: startVersion,
     targetVersion,
     appliedIds,
     migrations,
-    state: { home },
     dryRun,
     options: opts.options,
-    contextFactory: diffwikiMigrationContext,
     onStepStart: (step, isDry) => {
       log.debug('running migration step', {
         id: step.id,
@@ -301,7 +298,7 @@ function getActiveMigrations(): Migration[] {
   if (!id || !parseSemver(fromVersion) || !parseSemver(toVersion)) return MIGRATIONS;
   return [
     ...MIGRATIONS,
-    defineMigration<MigrationContext>({
+    defineMigration({
       id,
       fromVersion,
       toVersion,
