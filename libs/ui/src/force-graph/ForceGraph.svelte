@@ -66,6 +66,7 @@
   let transform = $state<Transform>({ k: 1, x: 0, y: 0 });
   let userMoved = $state(false);
   let sim: ActiveSimulation | null = null;
+  let layoutEpoch = 0;
 
   $effect(() => {
     void recenterSignal;
@@ -83,6 +84,7 @@
 
   $effect(() => {
     let cancelled = false;
+    layoutEpoch += 1;
     userMoved = false;
     sim?.stop();
     sim = null;
@@ -114,6 +116,7 @@
       settled = true;
       return () => {
         cancelled = true;
+        layoutEpoch += 1;
         sim?.stop();
         sim = null;
       };
@@ -136,6 +139,7 @@
 
     return () => {
       cancelled = true;
+      layoutEpoch += 1;
       sim?.stop();
       sim = null;
     };
@@ -197,14 +201,17 @@
       });
   });
 
-  async function ensureDragSimulation(): Promise<ActiveSimulation | null> {
+  async function ensureDragSimulation(epoch: number): Promise<ActiveSimulation | null> {
+    if (epoch !== layoutEpoch) return null;
     if (sim) return sim;
     if (simNodes.length > MAX_DRAG_SIM_NODES) return null;
     const d3 = await import('d3-force');
+    if (epoch !== layoutEpoch) return null;
+    if (sim) return sim;
     const simulation = createSimulation(d3, simNodes, simEdges, labels)
       .alpha(0.3)
       .on('tick', () => {
-        tick += 1;
+        if (epoch === layoutEpoch) tick += 1;
       });
     sim = simulation as unknown as ActiveSimulation;
     return sim;
@@ -215,6 +222,7 @@
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const svg = svgEl;
     if (!svg) return;
+    const epoch = layoutEpoch;
     transform = { ...eff };
     userMoved = true;
     const toLocal = (clientX: number, clientY: number) => {
@@ -229,8 +237,8 @@
     node.fx = start.x;
     node.fy = start.y;
 
-    void ensureDragSimulation().then((activeSim) => {
-      if (!activeSim) return;
+    void ensureDragSimulation(epoch).then((activeSim) => {
+      if (!activeSim || epoch !== layoutEpoch) return;
       if (dragging) {
         activeSim.alphaTarget(0.3);
         activeSim.restart();

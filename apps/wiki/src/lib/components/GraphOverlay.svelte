@@ -59,10 +59,14 @@
   $effect(() => {
     const el = containerEl;
     if (!el) return;
+    let lastW = 0;
+    let lastH = 0;
     const measure = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
-      if (w > 0 && h > 0 && (w !== size.w || h !== size.h)) {
+      if (w > 0 && h > 0 && (w !== lastW || h !== lastH)) {
+        lastW = w;
+        lastH = h;
         size = { w, h };
       }
     };
