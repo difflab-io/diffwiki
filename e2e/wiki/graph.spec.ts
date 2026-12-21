@@ -42,25 +42,35 @@ test.describe('Knowledge graph', () => {
     // Arrange / Act
     const dialog = await openOverlay(page);
     const svg = dialog.getByRole('img', { name: /knowledge graph/i });
+    const historyGroup = dialog.getByRole('group', { name: /graph node history/i });
     const scopeGroup = dialog.getByRole('radiogroup', { name: /graph scope/i });
     const modeGroup = dialog.getByRole('radiogroup', { name: /graph mode/i });
     const recenterButton = dialog.getByRole('button', { name: /recenter on the current page/i });
     const closeButton = dialog.getByRole('button', { name: /close graph/i });
+    const introCircle = dialog.locator('circle[aria-label="Introduction to diffwiki"]').first();
 
     // Assert
     await expect(svg).toBeVisible();
+    await expect(historyGroup).toBeVisible();
     await expect(scopeGroup).toBeVisible();
     await expect(modeGroup).toBeVisible();
     await expect(recenterButton).toBeVisible();
     await expect(closeButton).toBeVisible();
+    await expect(introCircle).toBeVisible();
+
+    // Circular node buttons must suppress the browser's rectangular focus outline box.
+    const introOutlineStyle = await introCircle.evaluate((el) => getComputedStyle(el).outlineStyle);
+    expect(introOutlineStyle).toBe('none');
 
     const dialogBox = await dialog.boundingBox();
+    const historyBox = await historyGroup.boundingBox();
     const scopeBox = await scopeGroup.boundingBox();
     const modeBox = await modeGroup.boundingBox();
     const recenterBox = await recenterButton.boundingBox();
     const closeBox = await closeButton.boundingBox();
 
     expect(dialogBox).not.toBeNull();
+    expect(historyBox).not.toBeNull();
     expect(scopeBox).not.toBeNull();
     expect(modeBox).not.toBeNull();
     expect(recenterBox).not.toBeNull();
@@ -72,16 +82,21 @@ test.describe('Knowledge graph', () => {
     const recenterCenterY = recenterBox!.y + recenterBox!.height / 2;
     const modeCenterY = modeBox!.y + modeBox!.height / 2;
     const scopeCenterY = scopeBox!.y + scopeBox!.height / 2;
+    const historyCenterY = historyBox!.y + historyBox!.height / 2;
 
     expect(Math.abs(closeCenterY - recenterCenterY)).toBeLessThanOrEqual(4);
     expect(Math.abs(closeCenterY - modeCenterY)).toBeLessThanOrEqual(4);
     expect(Math.abs(closeCenterY - scopeCenterY)).toBeLessThanOrEqual(4);
+    expect(Math.abs(closeCenterY - historyCenterY)).toBeLessThanOrEqual(4);
+    expect(historyBox!.x - dialogBox!.x).toBeLessThanOrEqual(24);
+    expect(historyBox!.y - dialogBox!.y).toBeLessThanOrEqual(24);
     expect(closeBox!.x).toBeGreaterThanOrEqual(recenterBox!.x + recenterBox!.width);
     expect(dialogBox!.x + dialogBox!.width - (closeBox!.x + closeBox!.width)).toBeLessThanOrEqual(24);
     expect(closeBox!.y - dialogBox!.y).toBeLessThanOrEqual(24);
     expect(rectsOverlap(closeBox!, recenterBox!)).toBe(false);
     expect(rectsOverlap(closeBox!, modeBox!)).toBe(false);
     expect(rectsOverlap(closeBox!, scopeBox!)).toBe(false);
+    expect(rectsOverlap(closeBox!, historyBox!)).toBe(false);
 
     await page.screenshot({
       path: path.join(E2E_SCREENSHOTS_DIR, 'graph-overlay-alignment.png'),
@@ -164,16 +179,106 @@ test.describe('Knowledge graph', () => {
     expect(afterResize).toEqual(frame0);
   });
 
-  test('clicking a neighbour node in the overlay navigates to that page', async ({ page }) => {
+  test('hovering or clicking a neighbour node shows the popover with no below-node labels, reorients on click, and supports Back/Forward history', async ({
+    page,
+  }) => {
     // Arrange
     const dialog = await openOverlay(page);
-    const setupNode = dialog.locator('circle', { has: page.locator('title', { hasText: 'Setting Up' }) }).first();
+    const svg = dialog.locator('svg[aria-label="Knowledge graph"]');
+    const introNode = dialog.locator('circle[aria-label="Introduction to diffwiki"]').first();
+    const setupNode = dialog.locator('circle[aria-label="Setting Up"]').first();
+    const backButton = dialog.getByRole('button', { name: /previous graph node/i });
+    const nextButton = dialog.getByRole('button', { name: /next graph node/i });
+    const pinnedTooltip = dialog.getByTestId('graph-node-tooltip');
+    const hoverTooltip = dialog.getByTestId('graph-hover-tooltip');
+    await expect(introNode).toBeVisible({ timeout: 10_000 });
     await expect(setupNode).toBeVisible({ timeout: 10_000 });
+    await expect(backButton).toBeDisabled();
+    await expect(nextButton).toBeDisabled();
+    // Popover replaces all below-node SVG text labels.
+    await expect(svg.locator('text')).toHaveCount(0);
+    await expect(pinnedTooltip).toBeVisible();
+    await expect(pinnedTooltip).toContainText('Current page');
+    await expect(pinnedTooltip).toContainText('Introduction to diffwiki');
 
-    // Act
+    const expectNodeCentered = async (node: typeof setupNode) => {
+      const svgBox = await svg.boundingBox();
+      const nodeBox = await node.boundingBox();
+      expect(svgBox).not.toBeNull();
+      expect(nodeBox).not.toBeNull();
+      const svgCenterX = svgBox!.x + svgBox!.width / 2;
+      const svgCenterY = svgBox!.y + svgBox!.height / 2;
+      const nodeCenterX = nodeBox!.x + nodeBox!.width / 2;
+      const nodeCenterY = nodeBox!.y + nodeBox!.height / 2;
+      expect(Math.abs(nodeCenterX - svgCenterX)).toBeLessThanOrEqual(8);
+      expect(Math.abs(nodeCenterY - svgCenterY)).toBeLessThanOrEqual(8);
+    };
+
+    // Act — hover the neighbour node while Introduction is pinned (must not dismiss pinned popover)
+    await setupNode.hover();
+
+    // Assert — pinned popover stays visible AND hover popover previews Setting Up
+    await expect(pinnedTooltip).toBeVisible();
+    await expect(pinnedTooltip).toContainText('Introduction to diffwiki');
+    await expect(hoverTooltip).toBeVisible();
+    await expect(hoverTooltip).toContainText('Page');
+    await expect(hoverTooltip).toContainText('Setting Up');
+    await expect(hoverTooltip).not.toContainText('/notes/guide/setup');
+    await expect(hoverTooltip.getByRole('button', { name: /dismiss/i })).toHaveCount(0);
+    await expect(svg.locator('text')).toHaveCount(0);
+
+    // Act — click the neighbour node (must not redirect immediately; pins and reorients)
     await setupNode.click();
 
-    // Assert
+    // Assert — page URL stays on /notes/intro, dialog stays open, no square focus outline, node reoriented to center, Back enabled
+    await expect(page).toHaveURL(/\/notes\/intro$/);
+    await expect(dialog).toBeVisible();
+    expect(await setupNode.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
+    await expectNodeCentered(setupNode);
+    await expect(backButton).toBeEnabled();
+    await expect(nextButton).toBeDisabled();
+    await expect(pinnedTooltip).toContainText('Page');
+    await expect(pinnedTooltip).toContainText('Setting Up');
+    const newTabLink = pinnedTooltip.getByRole('link', { name: /new tab/i });
+    await expect(newTabLink).toHaveAttribute('href', '/notes/guide/setup');
+    await expect(newTabLink).toHaveAttribute('target', '_blank');
+
+    await page.screenshot({
+      path: path.join(E2E_SCREENSHOTS_DIR, 'graph-node-tooltip.png'),
+    });
+
+    // Act — hover Introduction while Setting Up is pinned (Setting Up's pinned popover must stay open)
+    await introNode.hover();
+    await expect(pinnedTooltip).toBeVisible();
+    await expect(pinnedTooltip).toContainText('Setting Up');
+    await expect(hoverTooltip).toBeVisible();
+    await expect(hoverTooltip).toContainText('Introduction to diffwiki');
+
+    // Act — navigate Back to the prior node (Introduction to diffwiki)
+    await backButton.click();
+
+    // Assert — graph reorients back to Introduction to diffwiki, Back disables, Forward enables
+    await expect(page).toHaveURL(/\/notes\/intro$/);
+    await expectNodeCentered(introNode);
+    await expect(pinnedTooltip).toContainText('Introduction to diffwiki');
+    await expect(pinnedTooltip).toContainText('Current page');
+    await expect(backButton).toBeDisabled();
+    await expect(nextButton).toBeEnabled();
+
+    // Act — navigate Forward back to Setting Up
+    await nextButton.click();
+
+    // Assert — graph reorients forward to Setting Up, Back enables, Forward disables
+    await expect(page).toHaveURL(/\/notes\/intro$/);
+    await expectNodeCentered(setupNode);
+    await expect(pinnedTooltip).toContainText('Setting Up');
+    await expect(backButton).toBeEnabled();
+    await expect(nextButton).toBeDisabled();
+
+    // Act — click the Setting Up title inside the popover to visit the page
+    await pinnedTooltip.getByRole('button', { name: 'Setting Up' }).click();
+
+    // Assert — router navigates to the target page and closes the overlay
     await expect(page).toHaveURL(/notes\/guide\/setup/);
     await expect(dialog).not.toBeVisible();
     await expect(page.getByRole('heading', { name: /setting up/i }).first()).toBeVisible({ timeout: 10_000 });

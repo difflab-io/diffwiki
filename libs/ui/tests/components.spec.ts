@@ -199,4 +199,104 @@ describe('given ForceGraph', () => {
     expect(container.querySelectorAll('rect')).toHaveLength(0);
     expect(container.querySelectorAll('line')).toHaveLength(0);
   });
+
+  it('when interactive and an article node is hovered or clicked, then it renders no below-node text labels, reorients on click, and tracks selected and hovered positions independently', async () => {
+    // Arrange
+    const onSelectNode = vi.fn();
+    const onHoverNode = vi.fn();
+    const onSelectedPositionChange = vi.fn();
+    const onHoveredPositionChange = vi.fn();
+    const nodes = [
+      { id: 'notes/intro', label: 'Introduction', kind: 'page' as const, x: 0, y: 0 },
+      { id: 'notes/setup', label: 'Setting Up', kind: 'page' as const, x: 100, y: 50 },
+    ];
+    const edges = [{ source: 'notes/intro', target: 'notes/setup', kind: 'link' as const, weight: 1, render: true }];
+    const { container, rerender } = render(ForceGraph, {
+      props: {
+        nodes,
+        edges,
+        focus: 'notes/intro',
+        selected: 'notes/intro',
+        hovered: null,
+        width: 800,
+        height: 600,
+        interactive: true,
+        onSelectNode,
+        onHoverNode,
+        onSelectedPositionChange,
+        onHoveredPositionChange,
+      },
+    });
+    const setupCircle = container.querySelector('circle[aria-label="Setting Up"]');
+    expect(setupCircle).toBeTruthy();
+
+    // Act — hover Setting Up while Introduction is selected
+    await fireEvent.pointerEnter(setupCircle!);
+    await rerender({
+      nodes,
+      edges,
+      focus: 'notes/intro',
+      selected: 'notes/intro',
+      hovered: 'notes/setup',
+      width: 800,
+      height: 600,
+      interactive: true,
+      onSelectNode,
+      onHoverNode,
+      onSelectedPositionChange,
+      onHoveredPositionChange,
+    });
+    const hoveredPt = onHoveredPositionChange.mock.calls.at(-1)?.[0] as { x: number; y: number } | null;
+
+    // Act — click Setting Up to reorient and pin it
+    await fireEvent.click(setupCircle!);
+    await rerender({
+      nodes,
+      edges,
+      focus: 'notes/intro',
+      selected: 'notes/setup',
+      hovered: null,
+      width: 800,
+      height: 600,
+      interactive: true,
+      onSelectNode,
+      onHoverNode,
+      onSelectedPositionChange,
+      onHoveredPositionChange,
+    });
+
+    // Assert
+    expect(container.querySelectorAll('text')).toHaveLength(0);
+    expect(hoveredPt).not.toBeNull();
+    expect(onHoverNode).toHaveBeenCalledWith(expect.objectContaining({ id: 'notes/setup' }));
+    expect(onSelectNode).toHaveBeenCalledWith(expect.objectContaining({ id: 'notes/setup' }));
+    expect((setupCircle as SVGElement).style.outline).toContain('none');
+    const lastPoint = onSelectedPositionChange.mock.calls.at(-1)?.[0] as { x: number; y: number } | null;
+    expect(lastPoint).not.toBeNull();
+    expect(Math.abs(lastPoint!.x - 400)).toBeLessThanOrEqual(1);
+    expect(Math.abs(lastPoint!.y - 300)).toBeLessThanOrEqual(1);
+
+    // Act — programmatically reorient back to the original node via reorientTarget
+    await rerender({
+      nodes,
+      edges,
+      focus: 'notes/intro',
+      selected: 'notes/intro',
+      hovered: null,
+      reorientTarget: { id: 'notes/intro', seq: 1 },
+      width: 800,
+      height: 600,
+      interactive: true,
+      onSelectNode,
+      onHoverNode,
+      onSelectedPositionChange,
+      onHoveredPositionChange,
+    });
+
+    // Assert — viewport reorients back onto notes/intro at SVG center
+    const backPoint = onSelectedPositionChange.mock.calls.at(-1)?.[0] as { x: number; y: number } | null;
+    expect(backPoint).not.toBeNull();
+    expect(Math.abs(backPoint!.x - 400)).toBeLessThanOrEqual(1);
+    expect(Math.abs(backPoint!.y - 300)).toBeLessThanOrEqual(1);
+  });
 });

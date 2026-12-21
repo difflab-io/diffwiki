@@ -11,7 +11,7 @@ The Knowledge Graph UI displays an Obsidian-style interactive graph in two place
 ```text
 Right Sidebar (desktop >= 1344px)          Full-Screen Overlay (Dialog)
 +-------------------------------+          +--------------------------------------------------+
-|                    [Expand]   |          |       [Local|Global] [Links|Tags] [Aim] [X]      |
+|                    [Expand]   |          | < >        [Local|Global] [Links|Tags] [Aim] [X]   |
 |       o --- (*) --- o         |  click   |                                                  |
 |            /                  | =======> |           o --- (*) --- o      #tag              |
 |           o                   |          |                /                                 |
@@ -38,9 +38,9 @@ flowchart LR
 
 - **Default:** Both the sidebar preview and the fullscreen overlay open in **Local** scope centred on `graph.focus` in `'proximity'` mode (hyperlinks visible; shared tags act as invisible O(E) bipartite anchors). Opening fullscreen makes zero `/api/graph` or `_data/graph.json` requests until the user selects **Global**.
 - **Scope and mode switching:** Users toggle **Local** vs **Global** (`aria-label="Graph scope"`) and **Links** (`proximity`) vs **Tags** (`hubs`, `aria-label="Graph mode"`). Global view reads precomputed `layouts` from `/api/graph` or `_data/graph.json` and renders settled immediately (`data-graph-settled="true"`) with zero startup animation.
-- **Resize and interaction:** Viewport resizes (`ResizeObserver`) only recompute the pure `autoFit` SVG transform and never restart a force simulation. Clicking a page node navigates to that article; users can pan, wheel-zoom, drag nodes, and recenter on the active page.
+- **Resize and interaction:** Viewport resizes (`ResizeObserver`) only recompute the pure `autoFit` SVG transform and never restart a force simulation. Clicking or hovering any node displays a floating popover above it (replacing below-node SVG text labels) with a node-type header (`Page` / `Current page` / `Topic`), a single borderless `Open in new tab` icon button on the far right, and a full wrapped title (clickable to visit for non-current pages). Hovering another node shows an independent hover popover without dismissing the pinned clicked node's popover. Clicking an article node reorients the viewport centered on that node (preserving zoom) and records it in top-left borderless Back/Forward node history (`Previous graph node` / `Next graph node`) instead of redirecting immediately; users can also pan, wheel-zoom, drag nodes, dismiss the pinned popover on background click, and recenter on the active page.
 - **Loading, empty, and error:** While `loadGraph()` resolves on first Global switch, the overlay shows `Loading graph…`. Empty graphs show `No links on this page yet.` (Local) or `No links between pages yet.` (Global). Fetch failures fall back to an empty graph cleanly.
-- **Accessibility:** The SVG uses `role="img"` with `aria-label="Knowledge graph"` and `data-graph-settled`. Article nodes are focusable `role="button"` circles supporting `Enter` and `Space`; tag hubs are diamond `<rect>` elements; hidden proximity anchors are excluded from rendered shapes and fit bounds. The overlay uses a semantic dialog with `radiogroup` controls for scope and mode and an aligned top-right `Close graph` button.
+- **Accessibility:** The SVG uses `role="img"` with `aria-label="Knowledge graph"` and `data-graph-settled`. Article nodes are focusable `role="button"` circles supporting `Enter` and `Space` with a circular SVG focus/selection ring (`outline: none` suppresses the browser's rectangular outline box); tag hubs are diamond `<rect>` elements; hidden proximity anchors are excluded from rendered shapes and fit bounds. The overlay uses a semantic dialog with node-history controls, `radiogroup` controls for scope and mode, and an aligned top-right `Close graph` button.
 
 ## Implementation
 
@@ -48,7 +48,7 @@ flowchart LR
 
 | Component / Export | Package | Signature / Key Props | Runtime |
 | --- | --- | --- | --- |
-| `ForceGraph` | `@diffwiki/ui` | `nodes: ForceGraphNode[]` (`x?`, `y?`, `hidden?`), `edges`, `focus?`, `width`, `height`, `labels?`, `interactive?`, `recenterSignal?`, `onSelectNode?`, `onLayoutSettled?` | Browser (Svelte 5) |
+| `ForceGraph` | `@diffwiki/ui` | `nodes: ForceGraphNode[]` (`x?`, `y?`, `hidden?`), `edges`, `focus?`, `selected?`, `hovered?`, `reorientTarget?`, `width`, `height`, `labels?`, `interactive?`, `recenterSignal?`, `onSelectNode?`, `onHoverNode?`, `onBackgroundClick?`, `onSelectedPositionChange?`, `onHoveredPositionChange?`, `onLayoutSettled?` | Browser (Svelte 5) |
 | `KnowledgeGraph` | `apps/wiki` | `graph: LocalGraph` | Browser / SSR (Svelte 5) |
 | `GraphOverlay` | `apps/wiki` | `open`, `onOpenChange`, `localGraph: LocalGraph`, `focus?`, `mode`, `onModeChange` | Browser / SSR (Svelte 5) |
 | `loadGraph` / `invalidateGraphCache` | `apps/wiki` | Cached `/api/graph` or `_data/graph.json` loader; invalidated on live-reload `/api/watch` events | Browser / SSR |
@@ -64,7 +64,7 @@ flowchart LR
 
 - `ForceGraph` reads CSS theme tokens (`--foreground`, `--muted-foreground`, `--primary`) from `document.documentElement` and watches class mutations so dark/light theme switches update colours live.
 - `d3-force` is dynamically imported only when coordinates are missing or when a user drags a small interactive graph, keeping precomputed Global views free of startup physics work and strict-CSP safe.
-- Labels render in a non-scaled SVG overlay layer so text remains crisp while zooming; all labels appear automatically when zoomed past `1.4x`.
+- Node labels are rendered exclusively via the HTML popover in `GraphOverlay` (on hover and click) with zero below-node SVG `<text>` elements.
 - `DialogDismiss` passes `static top-auto right-auto` to override `@cloudvoyant/helical-ui`'s `absolute right-4 top-4` base class so the close icon aligns inline at the right edge of the `top-3 right-3` dialog toolbar.
 
 ### Maintainer Notes

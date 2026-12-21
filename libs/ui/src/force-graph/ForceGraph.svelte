@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { cn } from '@cloudvoyant/helical-ui';
   import { forceGraphStyles } from './styles';
   import type { ForceGraphNode, ForceGraphPoint, ForceGraphProps } from './types';
@@ -46,12 +47,19 @@
     nodes,
     edges,
     focus,
+    selected = null,
+    hovered = null,
+    reorientTarget = null,
     width,
     height,
     labels = false,
     interactive = false,
     recenterSignal,
     onSelectNode,
+    onHoverNode,
+    onBackgroundClick,
+    onSelectedPositionChange,
+    onHoveredPositionChange,
     onLayoutSettled,
     class: className,
   }: ForceGraphProps = $props();
@@ -63,14 +71,33 @@
   let tick = $state(0);
   let colors = $state<Colors>(readColors());
   let hover = $state<string | null>(null);
+  let keyboardFocusId = $state<string | null>(null);
   let transform = $state<Transform>({ k: 1, x: 0, y: 0 });
   let userMoved = $state(false);
   let sim: ActiveSimulation | null = null;
   let layoutEpoch = 0;
+  let suppressNextNodeClick = false;
+  let prevRecenterSignal = untrack(() => recenterSignal);
+  let prevGraphKey = '';
 
   $effect(() => {
-    void recenterSignal;
+    const sig = recenterSignal;
+    if (sig === prevRecenterSignal) return;
+    prevRecenterSignal = sig;
     userMoved = false;
+  });
+
+  $effect(() => {
+    const target = reorientTarget;
+    if (!target) return;
+    const node = untrack(() => simNodes.find((n) => !n.hidden && n.id === target.id));
+    if (!node || node.x == null || node.y == null) return;
+    const cur = untrack(() => eff);
+    const w = untrack(() => width);
+    const h = untrack(() => height);
+    const k = cur.k;
+    userMoved = true;
+    transform = { k, x: w / 2 - k * node.x, y: h / 2 - k * node.y };
   });
 
   $effect(() => {
@@ -84,6 +111,9 @@
 
   $effect(() => {
     let cancelled = false;
+    const graphKey = `${labels ? 1 : 0}|${nodes.map((n) => `${n.id}:${n.x ?? ''},${n.y ?? ''}:${n.hidden ? 1 : 0}`).join(';')}|${edges.map((e) => `${e.source}->${e.target}:${e.render ? 1 : 0}`).join(';')}`;
+    if (graphKey === prevGraphKey) return;
+    prevGraphKey = graphKey;
     layoutEpoch += 1;
     userMoved = false;
     sim?.stop();
@@ -151,8 +181,6 @@
   });
 
   const eff = $derived(userMoved ? transform : autoFit);
-  const showAllLabels = $derived(interactive && userMoved && eff.k >= 1.4);
-  const labelSize = $derived(labels ? 10 : 8);
   const nodeZoom = $derived(Math.min(eff.k, labels ? 1.25 : 1.5));
 
   const nodeView = $derived.by(() => {
@@ -161,23 +189,45 @@
       .filter((n) => !n.hidden)
       .map((n) => {
         const isFocus = n.id === focus;
+        const isSelected = n.id === selected;
         const isTag = n.kind === 'tag';
-        const baseR = isTag ? (labels ? 5 : 3.5) : isFocus ? (labels ? 9 : 6) : labels ? 6 : 4;
+        const baseR = isTag ? (labels ? 5 : 3.5) : isFocus || isSelected ? (labels ? 9 : 6) : labels ? 6 : 4;
         const r = (baseR * nodeZoom) / eff.k;
         const x = n.x ?? 0;
         const y = n.y ?? 0;
         return {
           n,
           isFocus,
+          isSelected,
           isTag,
           r,
-          visualR: baseR * nodeZoom,
           x,
           y,
-          fill: isTag ? colors.tag : isFocus ? colors.focus : colors.node,
-          showLabel: n.id === hover || (interactive && isFocus) || showAllLabels,
+          fill: isTag ? colors.tag : isFocus || isSelected ? colors.focus : colors.node,
         };
       });
+  });
+
+  const selectedScreenPoint = $derived.by<ForceGraphPoint | null>(() => {
+    if (!selected) return null;
+    const item = nodeView.find((v) => v.n.id === selected);
+    if (!item) return null;
+    return { x: eff.x + item.x * eff.k, y: eff.y + item.y * eff.k };
+  });
+
+  const hoveredScreenPoint = $derived.by<ForceGraphPoint | null>(() => {
+    if (!hovered || hovered === selected) return null;
+    const item = nodeView.find((v) => v.n.id === hovered);
+    if (!item) return null;
+    return { x: eff.x + item.x * eff.k, y: eff.y + item.y * eff.k };
+  });
+
+  $effect(() => {
+    onSelectedPositionChange?.(selectedScreenPoint);
+  });
+
+  $effect(() => {
+    onHoveredPositionChange?.(hoveredScreenPoint);
   });
 
   const renderedEdges = $derived.by(() => {
@@ -188,6 +238,7 @@
         const s = e.source as SimNode;
         const t = e.target as SimNode;
         const isTag = e.kind === 'tag';
+        const touchesSelected = selected != null && (s.id === selected || t.id === selected);
         return {
           key: i,
           x1: s.x ?? 0,
@@ -195,8 +246,8 @@
           x2: t.x ?? 0,
           y2: t.y ?? 0,
           isTag,
-          sw: Math.min(4, 1.1 + 0.8 * (e.weight - 1)),
-          opacity: isTag ? Math.min(0.75, 0.35 + 0.12 * e.weight) : 0.45,
+          sw: Math.min(4, 1.1 + 0.8 * (e.weight - 1)) * (touchesSelected ? 1.35 : 1),
+          opacity: touchesSelected ? 0.85 : isTag ? Math.min(0.75, 0.35 + 0.12 * e.weight) : 0.45,
         };
       });
   });
@@ -218,13 +269,16 @@
   }
 
   function onNodePointerDown(e: PointerEvent, node: SimNode) {
+    if (!interactive) return;
     e.stopPropagation();
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const svg = svgEl;
     if (!svg) return;
     const epoch = layoutEpoch;
-    transform = { ...eff };
-    userMoved = true;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    let dragged = false;
+    suppressNextNodeClick = false;
     const toLocal = (clientX: number, clientY: number) => {
       const rect = svg.getBoundingClientRect();
       const t = eff;
@@ -232,22 +286,29 @@
       const sy = ((clientY - rect.top) / rect.height) * height;
       return { x: (sx - t.x) / t.k, y: (sy - t.y) / t.k };
     };
-    const start = toLocal(e.clientX, e.clientY);
-    let dragging = true;
-    node.fx = start.x;
-    node.fy = start.y;
-
-    void ensureDragSimulation(epoch).then((activeSim) => {
-      if (!activeSim || epoch !== layoutEpoch) return;
-      if (dragging) {
-        activeSim.alphaTarget(0.3);
-        activeSim.restart();
-      } else {
-        activeSim.alphaTarget(0);
-      }
-    });
+    let dragging = false;
 
     const move = (ev: PointerEvent) => {
+      if (!dragged) {
+        if (Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) <= 4) return;
+        dragged = true;
+        dragging = true;
+        suppressNextNodeClick = true;
+        transform = { ...eff };
+        userMoved = true;
+        const start = toLocal(startClientX, startClientY);
+        node.fx = start.x;
+        node.fy = start.y;
+        void ensureDragSimulation(epoch).then((activeSim) => {
+          if (!activeSim || epoch !== layoutEpoch) return;
+          if (dragging) {
+            activeSim.alphaTarget(0.3);
+            activeSim.restart();
+          } else {
+            activeSim.alphaTarget(0);
+          }
+        });
+      }
       const p = toLocal(ev.clientX, ev.clientY);
       node.fx = p.x;
       node.fy = p.y;
@@ -258,10 +319,12 @@
       }
     };
     const up = () => {
-      dragging = false;
-      node.fx = null;
-      node.fy = null;
-      sim?.alphaTarget(0);
+      if (dragging) {
+        dragging = false;
+        node.fx = null;
+        node.fy = null;
+        sim?.alphaTarget(0);
+      }
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
     };
@@ -269,8 +332,21 @@
     window.addEventListener('pointerup', up);
   }
 
+  function centerOnNode(node: SimNode) {
+    if (node.x == null || node.y == null) return;
+    const cur = eff;
+    const k = cur.k;
+    userMoved = true;
+    transform = { k, x: width / 2 - k * node.x, y: height / 2 - k * node.y };
+  }
+
   function onNodeClick(node: SimNode) {
+    if (suppressNextNodeClick) {
+      suppressNextNodeClick = false;
+      return;
+    }
     if (node.kind === 'tag') return;
+    if (interactive) centerOnNode(node);
     onSelectNode?.(node);
   }
 
@@ -300,7 +376,12 @@
     const startX = e.clientX;
     const startY = e.clientY;
     const t0 = { ...eff };
+    let moved = false;
     const move = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 4) {
+        moved = true;
+      }
+      if (!moved) return;
       userMoved = true;
       transform = {
         k: t0.k,
@@ -311,6 +392,7 @@
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      if (!moved) onBackgroundClick?.();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -478,25 +560,50 @@
             vector-effect="non-scaling-stroke"
             style="cursor: default"
             onpointerdown={(ev) => onNodePointerDown(ev, item.n)}
-            onpointerenter={() => (hover = item.n.id)}
+            onpointerenter={() => {
+              hover = item.n.id;
+              onHoverNode?.(item.n);
+            }}
             onpointerleave={() => {
-              if (hover === item.n.id) hover = null;
+              if (hover === item.n.id) {
+                hover = null;
+                onHoverNode?.(null);
+              }
             }}
           >
             <title>{item.n.label}</title>
           </rect>
         {:else}
+          {#if item.isSelected || item.n.id === keyboardFocusId}
+            <circle
+              r={item.r * 1.6}
+              fill="none"
+              stroke={colors.focus}
+              stroke-width={1.5}
+              opacity={0.55}
+              vector-effect="non-scaling-stroke"
+              style="pointer-events: none"
+            />
+          {/if}
           <circle
             r={item.r}
             role="button"
             tabindex={0}
             aria-label={item.n.label}
             fill={item.fill}
-            opacity={item.n.id === hover || item.isFocus ? 1 : 0.85}
+            opacity={item.n.id === hover || item.isFocus || item.isSelected ? 1 : 0.85}
             stroke={colors.text}
             stroke-width={0.75}
             vector-effect="non-scaling-stroke"
-            style="cursor: pointer"
+            style="cursor: pointer; outline: none"
+            onfocus={(ev) => {
+              if ((ev.currentTarget as Element).matches(':focus-visible')) {
+                keyboardFocusId = item.n.id;
+              }
+            }}
+            onblur={() => {
+              if (keyboardFocusId === item.n.id) keyboardFocusId = null;
+            }}
             onpointerdown={(ev) => onNodePointerDown(ev, item.n)}
             onclick={() => onNodeClick(item.n)}
             onkeydown={(ev) => {
@@ -505,29 +612,21 @@
                 onNodeClick(item.n);
               }
             }}
-            onpointerenter={() => (hover = item.n.id)}
+            onpointerenter={() => {
+              hover = item.n.id;
+              onHoverNode?.(item.n);
+            }}
             onpointerleave={() => {
-              if (hover === item.n.id) hover = null;
+              if (hover === item.n.id) {
+                hover = null;
+                onHoverNode?.(null);
+              }
             }}
           >
             <title>{item.n.label}</title>
           </circle>
         {/if}
       </g>
-    {/each}
-  </g>
-  <g>
-    {#each nodeView.filter((v) => v.showLabel) as item (item.n.id)}
-      <text
-        x={eff.x + item.x * eff.k}
-        y={eff.y + item.y * eff.k + item.visualR + labelSize + 1}
-        text-anchor="middle"
-        font-size={labelSize}
-        fill={item.isTag ? colors.tag : colors.text}
-        style="pointer-events: none"
-      >
-        {item.n.label}
-      </text>
     {/each}
   </g>
 </svg>

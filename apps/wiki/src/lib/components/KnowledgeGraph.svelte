@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
   import { Maximize2 } from 'lucide-svelte';
   import { ForceGraph, type ForceGraphNode, type ForceGraphPoint } from '@diffwiki/ui';
   import {
@@ -10,7 +9,6 @@
     toGraphMode,
     type GraphMode,
   } from 'diffwiki-graph/client';
-  import { withBase } from '$lib/paths';
   import type { LocalGraph } from '$lib/types';
   import GraphOverlay from './GraphOverlay.svelte';
 
@@ -33,7 +31,6 @@
   const view = $derived(
     deriveGraphView({ nodes: graph.nodes, edges: graph.edges, revision: graphRevision, layouts: graph.layouts }, mode),
   );
-  const nodeMap = $derived(new Map(view.nodes.map((n) => [n.id, n])));
   const uiNodes = $derived<ForceGraphNode[]>([
     ...view.nodes.map((n) => ({
       id: n.id,
@@ -51,13 +48,6 @@
       hidden: true,
     })),
   ]);
-
-  function handleSelectNode(node: ForceGraphNode) {
-    const target = nodeMap.get(node.id);
-    if (!target || target.kind === 'tag') return;
-    const dest = target.slug ? `/${target.wiki}/${target.slug}` : `/${target.wiki}`;
-    void goto(withBase(dest));
-  }
 
   function handleLayoutSettled(positions: Record<string, ForceGraphPoint>) {
     if (graphRevision) setCachedGraphLayout(graphRevision, mode, positions);
@@ -87,7 +77,6 @@
         focus={graph.focus}
         width={256}
         height={180}
-        onSelectNode={handleSelectNode}
         onLayoutSettled={handleLayoutSettled}
       />
     {:else}
