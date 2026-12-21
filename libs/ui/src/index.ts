@@ -8,4 +8,4 @@ export type { BreadcrumbItem, BreadcrumbLinkProps, BreadcrumbsProps } from './br
 export { default as NavTree } from './nav-tree/NavTree.svelte';
 export type { NavTreeLinkProps, NavTreeNode, NavTreeProps } from './nav-tree/types';
 export { default as ForceGraph } from './force-graph/ForceGraph.svelte';
-export type { ForceGraphEdge, ForceGraphNode, ForceGraphProps } from './force-graph/types';
+export type { ForceGraphEdge, ForceGraphNode, ForceGraphPoint, ForceGraphProps } from './force-graph/types';

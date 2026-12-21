@@ -1,8 +1,15 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { Maximize2 } from 'lucide-svelte';
-  import { ForceGraph, type ForceGraphNode } from '@diffwiki/ui';
-  import { DEFAULT_GRAPH_MODE, deriveGraphView, toGraphMode, type GraphMode } from 'diffwiki-graph/client';
+  import { ForceGraph, type ForceGraphNode, type ForceGraphPoint } from '@diffwiki/ui';
+  import {
+    computeGraphRevision,
+    DEFAULT_GRAPH_MODE,
+    deriveGraphView,
+    setCachedGraphLayout,
+    toGraphMode,
+    type GraphMode,
+  } from 'diffwiki-graph/client';
   import { withBase } from '$lib/paths';
   import type { LocalGraph } from '$lib/types';
   import GraphOverlay from './GraphOverlay.svelte';
@@ -22,17 +29,38 @@
     }
   });
 
-  const view = $derived(deriveGraphView({ nodes: graph.nodes, edges: graph.edges }, mode));
-  const nodeMap = $derived(new Map(view.nodes.map((n) => [n.id, n])));
-  const uiNodes = $derived<ForceGraphNode[]>(
-    view.nodes.map((n) => ({ id: n.id, label: n.title, kind: n.kind === 'tag' ? 'tag' : 'page' })),
+  const graphRevision = $derived(graph.revision ?? (graph.nodes.length > 0 ? computeGraphRevision(graph) : undefined));
+  const view = $derived(
+    deriveGraphView({ nodes: graph.nodes, edges: graph.edges, revision: graphRevision, layouts: graph.layouts }, mode),
   );
+  const nodeMap = $derived(new Map(view.nodes.map((n) => [n.id, n])));
+  const uiNodes = $derived<ForceGraphNode[]>([
+    ...view.nodes.map((n) => ({
+      id: n.id,
+      label: n.title,
+      kind: (n.kind === 'tag' ? 'tag' : 'page') as 'tag' | 'page',
+      x: n.x,
+      y: n.y,
+    })),
+    ...view.anchors.map((a) => ({
+      id: a.id,
+      label: a.id,
+      kind: 'tag' as const,
+      x: a.x,
+      y: a.y,
+      hidden: true,
+    })),
+  ]);
 
   function handleSelectNode(node: ForceGraphNode) {
     const target = nodeMap.get(node.id);
     if (!target || target.kind === 'tag') return;
     const dest = target.slug ? `/${target.wiki}/${target.slug}` : `/${target.wiki}`;
     void goto(withBase(dest));
+  }
+
+  function handleLayoutSettled(positions: Record<string, ForceGraphPoint>) {
+    if (graphRevision) setCachedGraphLayout(graphRevision, mode, positions);
   }
 
   function readStoredMode(): GraphMode {
@@ -52,7 +80,7 @@
     aria-label="Open knowledge graph"
     class="block w-full overflow-hidden rounded-lg border border-border bg-background transition-colors hover:bg-muted/40"
   >
-    {#if uiNodes.length > 0}
+    {#if view.nodes.length > 0}
       <ForceGraph
         nodes={uiNodes}
         edges={view.edges}
@@ -60,6 +88,7 @@
         width={256}
         height={180}
         onSelectNode={handleSelectNode}
+        onLayoutSettled={handleLayoutSettled}
       />
     {:else}
       <div class="flex h-[180px] items-center justify-center px-3 text-center text-xs text-muted-foreground">
@@ -78,6 +107,7 @@
   <GraphOverlay
     {open}
     onOpenChange={(next) => (open = next)}
+    localGraph={graph}
     focus={graph.focus}
     {mode}
     onModeChange={(next) => (mode = next)}

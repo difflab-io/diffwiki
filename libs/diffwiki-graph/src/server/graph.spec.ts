@@ -2,7 +2,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildLinkGraph, buildPublishableGraph, invalidateLinkGraph, localGraph } from './index';
+import {
+  buildLinkGraph,
+  buildPublishableGraph,
+  clearServerLayoutCache,
+  computeGraphLayout,
+  computeGraphLayouts,
+  invalidateLinkGraph,
+  localGraph,
+  type LinkGraph,
+} from './index';
 
 let home: string;
 
@@ -304,9 +313,92 @@ describe('given buildPublishableGraph with private, draft, and system content', 
       expect(nodeIds).not.toContain('tag:folder-secret');
       expect(nodeIds).not.toContain('tag:sys-only');
       expect(graph.edges.every((e) => nodeIds.includes(e.source) && nodeIds.includes(e.target))).toBe(true);
+      expect(graph.revision).toMatch(/^[0-9a-f]{16}$/);
+      expect(graph.layouts).toBeDefined();
+      expect(Object.keys(graph.layouts!.proximity)).toEqual(['notes/public-doc']);
+      expect(Object.keys(graph.layouts!.hubs).sort()).toEqual(nodeIds.sort());
     } finally {
       process.env.DIFFWIKI_HOME = prevHome;
       await fs.rm(pubHome, { recursive: true, force: true });
     }
+  });
+});
+
+describe('given precomputed server layouts', () => {
+  it('when buildLinkGraph runs, then revision and deterministic finite layouts for proximity and hubs are attached', async () => {
+    // Arrange
+    invalidateLinkGraph();
+
+    // Act
+    const first = await buildLinkGraph();
+    invalidateLinkGraph();
+    const second = await buildLinkGraph();
+
+    // Assert
+    expect(first.revision).toMatch(/^[0-9a-f]{16}$/);
+    expect(second.revision).toBe(first.revision);
+    expect(first.layouts).toBeDefined();
+    expect(second.layouts).toEqual(first.layouts);
+    for (const node of first.nodes.filter((n) => n.kind === 'article')) {
+      const pt = first.layouts!.proximity[node.id];
+      expect(pt, `proximity coord missing for ${node.id}`).toBeDefined();
+      expect(Number.isFinite(pt.x)).toBe(true);
+      expect(Number.isFinite(pt.y)).toBe(true);
+    }
+    for (const node of first.nodes) {
+      const pt = first.layouts!.hubs[node.id];
+      expect(pt, `hubs coord missing for ${node.id}`).toBeDefined();
+      expect(Number.isFinite(pt.x)).toBe(true);
+      expect(Number.isFinite(pt.y)).toBe(true);
+    }
+  });
+
+  it('when computeGraphLayouts runs twice for the same revision, then it reuses the cached layouts until cleared', async () => {
+    // Arrange
+    clearServerLayoutCache();
+    const g = await buildLinkGraph();
+    const input: LinkGraph = { nodes: g.nodes, edges: g.edges, revision: g.revision };
+
+    // Act
+    const first = computeGraphLayouts(input);
+    const second = computeGraphLayouts(input);
+    clearServerLayoutCache();
+    const third = computeGraphLayouts(input);
+
+    // Assert
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+    expect(third).toEqual(first);
+  });
+
+  it('when laying out a 500-article graph with dense shared tags, then computation is deterministic and completes fast', () => {
+    // Arrange
+    const articleCount = 500;
+    const tagCount = 10;
+    const nodes: LinkGraph['nodes'] = [];
+    const edges: LinkGraph['edges'] = [];
+    for (let t = 0; t < tagCount; t++) {
+      nodes.push({ id: `tag:t${t}`, kind: 'tag', wiki: '', slug: '', title: `#t${t}` });
+    }
+    for (let i = 0; i < articleCount; i++) {
+      const id = `w/doc-${i}`;
+      nodes.push({ id, kind: 'article', wiki: 'w', slug: `doc-${i}`, title: `Doc ${i}` });
+      if (i > 0) edges.push({ source: id, target: `w/doc-${i - 1}`, kind: 'link' });
+      edges.push({ source: id, target: `tag:t${i % tagCount}`, kind: 'tag' });
+      edges.push({ source: id, target: `tag:t${(i * 3) % tagCount}`, kind: 'tag' });
+    }
+    const large: LinkGraph = { nodes, edges };
+    const shuffled: LinkGraph = { nodes: [...nodes].reverse(), edges: [...edges].reverse() };
+
+    // Act
+    const startedAt = performance.now();
+    const layoutA = computeGraphLayout(large, 'proximity');
+    const elapsedMs = performance.now() - startedAt;
+    const layoutB = computeGraphLayout(shuffled, 'proximity');
+
+    // Assert
+    expect(Object.keys(layoutA)).toHaveLength(articleCount);
+    expect(layoutB).toEqual(layoutA);
+    expect(elapsedMs, `500-article proximity layout took ${Math.round(elapsedMs)}ms`).toBeLessThan(3_000);
   });
 });

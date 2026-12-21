@@ -1,9 +1,18 @@
 // types -----------------------------------------------------------------------
 
+export interface ForceGraphPoint {
+  x: number;
+  y: number;
+}
+
 export interface ForceGraphNode {
   id: string;
   label: string;
   kind?: 'page' | 'tag';
+  x?: number;
+  y?: number;
+  /** Participate in force simulation without rendering an SVG shape or affecting fit bounds. */
+  hidden?: boolean;
 }
 
 export interface ForceGraphEdge {
@@ -24,5 +33,6 @@ export interface ForceGraphProps {
   interactive?: boolean;
   recenterSignal?: number;
   onSelectNode?: (node: ForceGraphNode) => void;
+  onLayoutSettled?: (positions: Record<string, ForceGraphPoint>) => void;
   class?: string;
 }

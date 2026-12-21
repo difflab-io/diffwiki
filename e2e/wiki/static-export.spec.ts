@@ -59,19 +59,39 @@ test.describe('static export — HTTP smoke (search-index + nav-tree + wikis)', 
     expect(data.title).toBe('Setting Up');
   });
 
-  test('_data/graph.json is reachable with nodes + the intro→setup edge', async () => {
+  test('_data/graph.json is reachable with nodes, edges, revision, and precomputed settled layouts', async () => {
     // Arrange
     const ctx = await request.newContext({ baseURL: STATIC_URL });
 
     // Act
     const res = await ctx.get('/_data/graph.json');
-    const g = (await res.json()) as { nodes: { id: string }[]; edges: { source: string; target: string }[] };
+    const g = (await res.json()) as {
+      nodes: { id: string; kind: string }[];
+      edges: { source: string; target: string }[];
+      revision?: string;
+      layouts?: {
+        proximity: Record<string, { x: number; y: number }>;
+        hubs: Record<string, { x: number; y: number }>;
+      };
+    };
     await ctx.dispose();
 
     // Assert
     expect(res.status(), '_data/graph.json must be 200').toBe(200);
     expect(g.nodes.some((n) => n.id === 'notes/intro')).toBe(true);
     expect(g.edges.some((e) => e.source === 'notes/intro' && e.target === 'notes/guide/setup')).toBe(true);
+    expect(g.revision).toMatch(/^[0-9a-f]{16}$/);
+    expect(g.layouts).toBeDefined();
+    for (const node of g.nodes.filter((n) => n.kind === 'article')) {
+      const pt = g.layouts!.proximity[node.id];
+      expect(pt, `missing proximity layout for ${node.id}`).toBeDefined();
+      expect(Number.isFinite(pt.x) && Number.isFinite(pt.y)).toBe(true);
+    }
+    for (const node of g.nodes) {
+      const pt = g.layouts!.hubs[node.id];
+      expect(pt, `missing hubs layout for ${node.id}`).toBeDefined();
+      expect(Number.isFinite(pt.x) && Number.isFinite(pt.y)).toBe(true);
+    }
   });
 
   test('per-doc graph preview only references pages that were emitted (no dangling links)', async () => {
@@ -190,7 +210,7 @@ test.describe('static export — browser hydration and search', () => {
     await expect(results.getByRole('link', { name: /introduction/i }).first()).toBeVisible({ timeout: 5_000 });
   });
 
-  test('knowledge graph overlay hydrates fast from precomputed _data/graph.json with zero /api/* calls', async ({
+  test('knowledge graph overlay defaults to Local and switches fast to precomputed Global _data/graph.json with zero /api/* calls', async ({
     page,
   }) => {
     // Arrange — right-hand aside (graph + TOC) renders at desktop breakpoint (>= 1344px)
@@ -202,29 +222,36 @@ test.describe('static export — browser hydration and search', () => {
     await page.goto(`${STATIC_URL}/notes/intro`, { waitUntil: 'load' });
     const expandBtn = page.getByRole('button', { name: /expand knowledge graph/i });
     await expect(expandBtn).toBeAttached({ timeout: PRECOMPUTED_LATENCY_MS });
-    // Sidebar preview nodes render only after client hydration attaches d3-force effects.
     await expect(page.locator('svg[aria-label="Knowledge graph"] circle').first()).toBeVisible({
       timeout: PRECOMPUTED_LATENCY_MS,
     });
     const dialog = page.getByRole('dialog');
 
-    // Act
-    const startedAt = performance.now();
+    // Act — open overlay (Local default) then switch to Global
     await expandBtn.click();
     await expect(dialog).toBeVisible({ timeout: PRECOMPUTED_LATENCY_MS });
-    await expect(dialog.getByRole('img', { name: /knowledge graph/i })).toBeVisible({
+    await expect(dialog.getByRole('radio', { name: 'Local' })).toHaveAttribute('aria-checked', 'true');
+    await expect(dialog.locator('svg[aria-label="Knowledge graph"]')).toHaveAttribute('data-graph-settled', 'true', {
       timeout: PRECOMPUTED_LATENCY_MS,
     });
-    await expect(dialog.locator('svg circle').first()).toBeVisible({ timeout: PRECOMPUTED_LATENCY_MS });
+
+    const startedAt = performance.now();
+    await dialog.getByRole('radio', { name: 'Global' }).click();
+    await expect(dialog.locator('svg[aria-label="Knowledge graph"]')).toHaveAttribute('data-graph-settled', 'true', {
+      timeout: PRECOMPUTED_LATENCY_MS,
+    });
+    await expect(
+      dialog.locator('circle', { has: page.locator('title', { hasText: 'Svelte Runes in diffwiki' }) }).first(),
+    ).toBeVisible({ timeout: PRECOMPUTED_LATENCY_MS });
     const elapsedMs = performance.now() - startedAt;
 
     // Assert
-    expect(elapsedMs, `graph overlay hydrated in ${Math.round(elapsedMs)}ms`).toBeLessThanOrEqual(
+    expect(elapsedMs, `global graph overlay hydrated in ${Math.round(elapsedMs)}ms`).toBeLessThanOrEqual(
       PRECOMPUTED_LATENCY_MS,
     );
     expect(
       requests.some((u) => new URL(u).pathname.endsWith('/_data/graph.json')),
-      'overlay must fetch precomputed _data/graph.json',
+      'global overlay must fetch precomputed _data/graph.json',
     ).toBe(true);
     expect(
       requests.filter((u) => new URL(u).pathname.startsWith('/api/')),
