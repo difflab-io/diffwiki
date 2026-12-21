@@ -322,14 +322,16 @@
       {/if}
     </div>
     {#if card.href && !card.isCurrent}
-      <button
-        type="button"
-        onclick={() => handleVisit(card.href)}
-        title={`Visit ${card.title}`}
-        class="mt-1 block w-full cursor-pointer text-left break-words text-xs font-semibold leading-snug text-foreground hover:underline focus:underline focus:outline-none"
-      >
-        {card.title}
-      </button>
+      <p class="mt-1 break-words text-xs font-semibold leading-snug text-foreground">
+        <button
+          type="button"
+          onclick={() => handleVisit(card.href)}
+          title={`Visit ${card.title}`}
+          class="inline cursor-pointer text-left hover:underline focus:underline focus:outline-none"
+        >
+          {card.title}
+        </button>
+      </p>
     {:else}
       <p class="mt-1 break-words text-xs font-semibold leading-snug text-foreground">{card.title}</p>
     {/if}
