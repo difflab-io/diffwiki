@@ -273,10 +273,37 @@ node -e '
       if (changed) fs.writeFileSync(wikisFile, JSON.stringify(wikisReg, null, 2) + "\n", "utf8");
     }
   }
+  const qmdDir = path.join(dest, "qmd");
+  if (fs.existsSync(qmdDir)) {
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== "models") walk(full);
+          continue;
+        }
+        if (entry.name === "mcp.pid" || entry.name === "mcp.log") {
+          fs.rmSync(full, { force: true });
+          continue;
+        }
+        if (entry.name.endsWith(".yml") || entry.name.endsWith(".yaml")) {
+          let content = fs.readFileSync(full, "utf8");
+          let next = content;
+          for (const prefix of [srcReal, srcRaw]) {
+            if (prefix && next.includes(prefix)) {
+              next = next.split(prefix).join(dest);
+            }
+          }
+          if (next !== content) fs.writeFileSync(full, next, "utf8");
+        }
+      }
+    };
+    walk(qmdDir);
+  }
 ' "$src" "$src_real" "$dest"
 
 count="$(find "$dest" -type f | wc -l | tr -d ' ')"
-echo "Imported $count file(s) from $src_real -> $dest (skipped ui.json)"
+echo "Imported $count file(s) from $src_real -> $dest (skipped ui.json and qmd runtime pid/log files; rewrote paths to isolated store)"
 '''
 
 [tasks."store:reset"]
@@ -332,6 +359,13 @@ if [ "${1:-}" = "live" ]; then
   export DIFFWIKI_HOME="$HOME/.diffwiki"
 else
   export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+  export DIFFWIKI_QMD_MCP_PORT="${DIFFWIKI_QMD_MCP_PORT:-18191}"
+fi
+if [ -z "${DIFFWIKI_TARGET_VERSION:-}" ]; then
+  latest_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+  if [ -n "$latest_tag" ]; then
+    export DIFFWIKI_TARGET_VERSION="${latest_tag#v}"
+  fi
 fi
 exec node apps/diffwiki/dist/bin.js "$@"
 '''
@@ -346,6 +380,13 @@ if [ "${1:-}" = "live" ]; then
   export DIFFWIKI_HOME="$HOME/.diffwiki"
 else
   export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+  export DIFFWIKI_QMD_MCP_PORT="${DIFFWIKI_QMD_MCP_PORT:-18191}"
+fi
+if [ -z "${DIFFWIKI_TARGET_VERSION:-}" ]; then
+  latest_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+  if [ -n "$latest_tag" ]; then
+    export DIFFWIKI_TARGET_VERSION="${latest_tag#v}"
+  fi
 fi
 exec bun run --cwd apps/wiki dev
 '''
@@ -360,6 +401,13 @@ if [ "${1:-}" = "live" ]; then
   export DIFFWIKI_HOME="$HOME/.diffwiki"
 else
   export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+  export DIFFWIKI_QMD_MCP_PORT="${DIFFWIKI_QMD_MCP_PORT:-18191}"
+fi
+if [ -z "${DIFFWIKI_TARGET_VERSION:-}" ]; then
+  latest_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+  if [ -n "$latest_tag" ]; then
+    export DIFFWIKI_TARGET_VERSION="${latest_tag#v}"
+  fi
 fi
 exec node apps/wiki/bin/wiki-server.mjs --port "${PORT:-4322}"
 '''
@@ -371,18 +419,49 @@ run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+export DIFFWIKI_QMD_MCP_PORT="${DIFFWIKI_QMD_MCP_PORT:-18191}"
+if [ -z "${DIFFWIKI_TARGET_VERSION:-}" ]; then
+  latest_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+  if [ -n "$latest_tag" ]; then
+    export DIFFWIKI_TARGET_VERSION="${latest_tag#v}"
+  fi
+fi
 exec node apps/diffwiki/dist/bin.js migrate "$@"
 '''
 
 [tasks.dev]
 description = "Start local dev server for the wiki app (isolated .tmp/diffwiki-home)"
 depends = ["//libs/diffwiki-core:build", "//libs/diffwiki-graph:build", "//libs/diffwiki-search:build"]
-run = "bun run --cwd apps/wiki dev"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+export DIFFWIKI_QMD_MCP_PORT="${DIFFWIKI_QMD_MCP_PORT:-18191}"
+if [ -z "${DIFFWIKI_TARGET_VERSION:-}" ]; then
+  latest_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+  if [ -n "$latest_tag" ]; then
+    export DIFFWIKI_TARGET_VERSION="${latest_tag#v}"
+  fi
+fi
+exec bun run --cwd apps/wiki dev
+'''
 
 [tasks.run]
 description = "Run the local diffwiki CLI (isolated .tmp/diffwiki-home)"
 depends = ["//apps/diffwiki:build"]
-run = 'node apps/diffwiki/dist/bin.js "$@"'
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+export DIFFWIKI_HOME="${MISE_PROJECT_ROOT:-$PWD}/.tmp/diffwiki-home"
+export DIFFWIKI_QMD_MCP_PORT="${DIFFWIKI_QMD_MCP_PORT:-18191}"
+if [ -z "${DIFFWIKI_TARGET_VERSION:-}" ]; then
+  latest_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+  if [ -n "$latest_tag" ]; then
+    export DIFFWIKI_TARGET_VERSION="${latest_tag#v}"
+  fi
+fi
+exec node apps/diffwiki/dist/bin.js "$@"
+'''
 
 [tasks."build:pages"]
 description = "Build the diffwiki showcase site for GitHub Pages (from diffwiki.yaml)"

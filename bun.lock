@@ -133,9 +133,11 @@
       "name": "diffwiki-graph",
       "version": "0.20.0",
       "dependencies": {
+        "d3-force": "^3.0.0",
         "diffwiki-core": "workspace:*",
       },
       "devDependencies": {
+        "@types/d3-force": "^3.0.10",
         "@types/node": "^22.0.0",
       },
     },

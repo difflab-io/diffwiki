@@ -9,7 +9,9 @@ import {
   type Audience,
   type PublishStatus,
 } from 'diffwiki-core';
+import { computeGraphRevision } from '../client/cache';
 import type { GraphEdge, GraphNode, LinkGraph } from '../client/types';
+import { clearServerLayoutCache, computeGraphLayouts } from './layout';
 
 // types -----------------------------------------------------------------------
 
@@ -36,9 +38,10 @@ interface RawGraphData {
 
 // api -------------------------------------------------------------------------
 
-/** Clear the memoised whole-wiki graph (tests; live-reload invalidation). */
+/** Clear the memoised whole-wiki graph and server layout cache (tests; live-reload invalidation). */
 export function invalidateLinkGraph(): void {
   cached = undefined;
+  clearServerLayoutCache();
 }
 
 /**
@@ -129,7 +132,9 @@ function assembleGraph(raw: RawGraphData): LinkGraph {
     edges.push({ source, target: id, kind: 'tag' });
   }
 
-  return { nodes, edges };
+  const revision = computeGraphRevision({ nodes, edges });
+  const layouts = computeGraphLayouts({ nodes, edges, revision });
+  return { nodes, edges, revision, layouts };
 }
 
 async function collectArticle(

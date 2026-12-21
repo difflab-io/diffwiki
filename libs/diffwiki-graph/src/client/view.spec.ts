@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { DEFAULT_GRAPH_MODE, deriveGraphView, localGraph, toGraphMode, type LinkGraph } from './index';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  clearGraphLayoutCache,
+  computeGraphRevision,
+  DEFAULT_GRAPH_MODE,
+  deriveGraphView,
+  getCachedGraphLayout,
+  localGraph,
+  setCachedGraphLayout,
+  toGraphMode,
+  type LinkGraph,
+} from './index';
 
 const base: LinkGraph = {
   nodes: [
@@ -20,9 +30,9 @@ const base: LinkGraph = {
   ],
 };
 
-function canonicalPair(e: { source: string; target: string }): string {
-  return e.source < e.target ? `${e.source}|${e.target}` : `${e.target}|${e.source}`;
-}
+afterEach(() => {
+  clearGraphLayoutCache();
+});
 
 describe('given toGraphMode', () => {
   it('when passed hubs or unknown legacy values, then it normalizes safely to GraphMode', () => {
@@ -48,12 +58,14 @@ describe('given a link graph with articles, hyperlinks, and shared tags', () => 
 
     // Assert
     expect(view.nodes).toHaveLength(6);
+    expect(view.anchors).toEqual([]);
     expect(view.nodes.some((n) => n.id === 'tag:shared')).toBe(true);
     expect(view.edges).toHaveLength(6);
     expect(view.edges.every((e) => e.weight === 1 && e.render)).toBe(true);
+    expect(view.settled).toBe(false);
   });
 
-  it('when projecting in proximity mode, then only hyperlinks render and shared tags become invisible force edges', () => {
+  it('when projecting in proximity mode, then shared tags emit O(E) invisible bipartite anchors with bounded weights', () => {
     // Arrange
     const graph = base;
 
@@ -63,6 +75,7 @@ describe('given a link graph with articles, hyperlinks, and shared tags', () => 
     // Assert
     expect(view.nodes.map((n) => n.id).sort()).toEqual(['n/a', 'n/b', 'n/c', 'r/spec']);
     expect(view.nodes.every((n) => n.kind === 'article')).toBe(true);
+    expect(view.anchors).toEqual([{ id: 'tag:shared' }]);
     const rendered = view.edges.filter((e) => e.render);
     const forceOnly = view.edges.filter((e) => !e.render);
     expect(rendered).toEqual([
@@ -70,8 +83,68 @@ describe('given a link graph with articles, hyperlinks, and shared tags', () => 
       { source: 'n/a', target: 'r/spec', kind: 'link', weight: 1, render: true },
     ]);
     expect(forceOnly).toHaveLength(3);
-    expect(forceOnly.every((e) => e.kind === 'tag' && !e.render && e.weight === 1)).toBe(true);
-    expect(forceOnly.map((e) => canonicalPair(e)).sort()).toEqual(['n/a|n/b', 'n/a|n/c', 'n/b|n/c']);
+    expect(
+      forceOnly.every(
+        (e) => e.kind === 'tag' && !e.render && e.target === 'tag:shared' && e.weight === 1 / Math.sqrt(3),
+      ),
+    ).toBe(true);
+    expect(forceOnly.map((e) => e.source).sort()).toEqual(['n/a', 'n/b', 'n/c']);
+  });
+
+  it('when a tag covers 500 articles, then proximity edge count stays linear O(E) instead of O(k^2)', () => {
+    // Arrange
+    const count = 500;
+    const nodes: LinkGraph['nodes'] = [{ id: 'tag:common', kind: 'tag', wiki: '', slug: '', title: '#common' }];
+    const edges: LinkGraph['edges'] = [];
+    for (let i = 0; i < count; i++) {
+      const id = `n/doc-${i}`;
+      nodes.push({ id, kind: 'article', wiki: 'n', slug: `doc-${i}`, title: `Doc ${i}` });
+      edges.push({ source: id, target: 'tag:common', kind: 'tag' });
+    }
+
+    // Act
+    const view = deriveGraphView({ nodes, edges }, 'proximity');
+
+    // Assert
+    expect(view.nodes).toHaveLength(count);
+    expect(view.anchors).toHaveLength(1);
+    expect(view.edges).toHaveLength(count);
+    expect(view.edges.every((e) => !e.render && e.weight === 1 / Math.sqrt(count))).toBe(true);
+  });
+
+  it('when precomputed layouts exist on the graph, then deriveGraphView hydrates coordinates and sets settled=true', () => {
+    // Arrange
+    const graphWithLayouts: LinkGraph = {
+      ...base,
+      revision: computeGraphRevision(base),
+      layouts: {
+        proximity: {
+          'n/a': { x: 10, y: 20 },
+          'n/b': { x: 30, y: 40 },
+          'n/c': { x: 50, y: 60 },
+          'r/spec': { x: -10, y: -20 },
+        },
+        hubs: {
+          'n/a': { x: 1, y: 2 },
+          'n/b': { x: 3, y: 4 },
+          'n/c': { x: 5, y: 6 },
+          'r/spec': { x: 7, y: 8 },
+          'tag:shared': { x: 9, y: 10 },
+          'tag:solo': { x: 11, y: 12 },
+        },
+      },
+    };
+
+    // Act
+    const proximityView = deriveGraphView(graphWithLayouts, 'proximity');
+    const hubsView = deriveGraphView(graphWithLayouts, 'hubs');
+
+    // Assert
+    expect(proximityView.settled).toBe(true);
+    expect(proximityView.nodes.find((n) => n.id === 'n/a')).toMatchObject({ x: 10, y: 20 });
+    expect(proximityView.anchors).toEqual([{ id: 'tag:shared', x: 30, y: 40 }]);
+    expect(hubsView.settled).toBe(true);
+    expect(hubsView.nodes.find((n) => n.id === 'tag:shared')).toMatchObject({ x: 9, y: 10 });
   });
 
   it('when slicing localGraph with an unknown focus, then it returns an empty focused graph', () => {
@@ -109,5 +182,47 @@ describe('given a link graph with articles, hyperlinks, and shared tags', () => 
     const ids = local.nodes.map((n) => n.id).sort();
     expect(ids).toEqual(['n/a', 'n/b', 'tag:shared']);
     expect(ids).not.toContain('n/c');
+  });
+});
+
+describe('given computeGraphRevision and the client layout cache', () => {
+  it('when nodes and edges are reordered, then computeGraphRevision returns the same revision hash', () => {
+    // Arrange
+    const reversed: LinkGraph = {
+      nodes: [...base.nodes].reverse(),
+      edges: [...base.edges].reverse(),
+    };
+
+    // Act
+    const revA = computeGraphRevision(base);
+    const revB = computeGraphRevision(reversed);
+
+    // Assert
+    expect(revA).toMatch(/^[0-9a-f]{16}$/);
+    expect(revB).toBe(revA);
+  });
+
+  it('when cached by revision and mode, then deriveGraphView hydrates from client cache until cleared', () => {
+    // Arrange
+    const rev = computeGraphRevision(base);
+    const points = {
+      'n/a': { x: 12, y: -4 },
+      'n/b': { x: 24, y: 8 },
+      'n/c': { x: -16, y: 18 },
+      'r/spec': { x: 40, y: 0 },
+    };
+
+    // Act
+    setCachedGraphLayout(rev, 'proximity', points);
+    const cachedHit = getCachedGraphLayout(rev, 'proximity');
+    const hydrated = deriveGraphView(base, 'proximity');
+    clearGraphLayoutCache();
+    const afterClear = getCachedGraphLayout(rev, 'proximity');
+
+    // Assert
+    expect(cachedHit).toEqual(points);
+    expect(hydrated.settled).toBe(true);
+    expect(hydrated.nodes.find((n) => n.id === 'n/b')).toMatchObject({ x: 24, y: 8 });
+    expect(afterClear).toBeUndefined();
   });
 });

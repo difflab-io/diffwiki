@@ -11,5 +11,12 @@
 // api -------------------------------------------------------------------------
 
 export * from './client';
-export { buildLinkGraph, buildPublishableGraph, invalidateLinkGraph } from './server';
+export {
+  buildLinkGraph,
+  buildPublishableGraph,
+  clearServerLayoutCache,
+  computeGraphLayout,
+  computeGraphLayouts,
+  invalidateLinkGraph,
+} from './server';
 export type { PublishableGraphOptions } from './server';

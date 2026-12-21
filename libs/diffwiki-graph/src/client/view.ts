@@ -1,14 +1,27 @@
-import type { GraphNode, LinkGraph } from './types';
+import { computeGraphRevision, getCachedGraphLayout, setCachedGraphLayout } from './cache';
+import type { GraphNode, GraphPoint, LinkGraph } from './types';
 
 // types -----------------------------------------------------------------------
 
 /**
  * How the knowledge graph treats tags:
  * - `proximity` (default) -- only hyperlinks are drawn as edges; shared tags exert an
- *   invisible force so pages that share tags sit nearer, without adding visible lines.
+ *   invisible O(E) bipartite anchor force so pages that share tags sit nearer, without
+ *   adding visible lines or O(k^2) pairwise springs.
  * - `hubs` -- tags become their own hub nodes; each page links to its tag hubs.
  */
 export type GraphMode = 'proximity' | 'hubs';
+
+export interface GraphViewNode extends GraphNode {
+  x?: number;
+  y?: number;
+}
+
+export interface GraphAnchor {
+  id: string;
+  x?: number;
+  y?: number;
+}
 
 export interface GraphViewEdge {
   source: string;
@@ -23,8 +36,11 @@ export interface GraphViewEdge {
 export type ViewEdge = GraphViewEdge;
 
 export interface GraphView {
-  nodes: GraphNode[];
+  nodes: GraphViewNode[];
+  anchors: GraphAnchor[];
   edges: GraphViewEdge[];
+  /** True when every visible node carries finite settled (x, y) coordinates. */
+  settled: boolean;
 }
 
 // api -------------------------------------------------------------------------
@@ -38,30 +54,75 @@ export function toGraphMode(value: unknown): GraphMode {
 
 /**
  * Project the base link graph (articles + tag hubs + link/tag edges) into the view
- * for `mode`. Pure -- switching modes never requires re-fetching.
+ * for `mode`. Pure -- switching modes never requires re-fetching. Hydrates node
+ * coordinates from precomputed `graph.layouts` or the client layout cache when present.
  */
 export function deriveGraphView(graph: LinkGraph, mode: GraphMode): GraphView {
+  const revision = graph.revision ?? (graph.nodes.length > 0 ? computeGraphRevision(graph) : undefined);
+  const points = resolvePoints(graph, mode, revision);
+
   if (mode === 'hubs') {
-    return { nodes: graph.nodes, edges: graph.edges.map((e) => ({ ...e, weight: 1, render: true })) };
+    const nodes = hydrateNodes(graph.nodes, points);
+    const edges = graph.edges.map((e) => ({ ...e, weight: 1, render: true }));
+    return { nodes, anchors: [], edges, settled: allSettled(nodes) };
   }
 
-  const nodes = graph.nodes.filter((n) => n.kind === 'article');
-  const ids = new Set(nodes.map((n) => n.id));
+  const articleNodes = graph.nodes.filter((n) => n.kind === 'article');
+  const nodes = hydrateNodes(articleNodes, points);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges: GraphViewEdge[] = graph.edges
-    .filter((e) => e.kind === 'link' && ids.has(e.source) && ids.has(e.target))
+    .filter((e) => e.kind === 'link' && byId.has(e.source) && byId.has(e.target))
     .map((e) => ({ source: e.source, target: e.target, kind: 'link', weight: 1, render: true }));
-  for (const { a, b, count } of sharedTagPairs(graph)) {
-    edges.push({ source: a, target: b, kind: 'tag', weight: count, render: false });
+
+  const anchors: GraphAnchor[] = [];
+  for (const [tagId, members] of articlesByTag(graph, byId)) {
+    if (members.size < 2) continue;
+    const weight = 1 / Math.sqrt(members.size);
+    anchors.push(buildAnchor(tagId, members, byId));
+    for (const articleId of members) {
+      edges.push({ source: articleId, target: tagId, kind: 'tag', weight, render: false });
+    }
   }
-  return { nodes, edges };
+
+  return { nodes, anchors, edges, settled: allSettled(nodes) };
 }
 
 // helpers ---------------------------------------------------------------------
 
-function articlesByTag(graph: LinkGraph): Map<string, Set<string>> {
+function resolvePoints(
+  graph: LinkGraph,
+  mode: GraphMode,
+  revision: string | undefined,
+): Record<string, GraphPoint> | undefined {
+  const precomputed = graph.layouts?.[mode];
+  if (precomputed) {
+    if (revision) setCachedGraphLayout(revision, mode, precomputed);
+    return precomputed;
+  }
+  return revision ? getCachedGraphLayout(revision, mode) : undefined;
+}
+
+function hydrateNodes(nodes: GraphNode[], points: Record<string, GraphPoint> | undefined): GraphViewNode[] {
+  if (!points) return nodes.map((n) => ({ ...n }));
+  return nodes.map((n) => {
+    const pt = points[n.id];
+    if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      return { ...n, x: pt.x, y: pt.y };
+    }
+    return { ...n };
+  });
+}
+
+function allSettled(nodes: GraphViewNode[]): boolean {
+  return nodes.every(
+    (n) => typeof n.x === 'number' && Number.isFinite(n.x) && typeof n.y === 'number' && Number.isFinite(n.y),
+  );
+}
+
+function articlesByTag(graph: LinkGraph, validArticles: Map<string, GraphViewNode>): Map<string, Set<string>> {
   const map = new Map<string, Set<string>>();
   for (const e of graph.edges) {
-    if (e.kind !== 'tag') continue;
+    if (e.kind !== 'tag' || !validArticles.has(e.source)) continue;
     let members = map.get(e.target);
     if (!members) {
       members = new Set();
@@ -72,19 +133,17 @@ function articlesByTag(graph: LinkGraph): Map<string, Set<string>> {
   return map;
 }
 
-function sharedTagPairs(graph: LinkGraph): Array<{ a: string; b: string; count: number }> {
-  const counts = new Map<string, { a: string; b: string; count: number }>();
-  for (const set of articlesByTag(graph).values()) {
-    const members = [...set];
-    for (let i = 0; i < members.length; i++) {
-      for (let j = i + 1; j < members.length; j++) {
-        const [a, b] = members[i] < members[j] ? [members[i], members[j]] : [members[j], members[i]];
-        const key = `${a} ${b}`;
-        const entry = counts.get(key);
-        if (entry) entry.count++;
-        else counts.set(key, { a, b, count: 1 });
-      }
+function buildAnchor(tagId: string, members: Set<string>, byId: Map<string, GraphViewNode>): GraphAnchor {
+  let sx = 0;
+  let sy = 0;
+  let count = 0;
+  for (const id of members) {
+    const node = byId.get(id);
+    if (node && typeof node.x === 'number' && typeof node.y === 'number') {
+      sx += node.x;
+      sy += node.y;
+      count += 1;
     }
   }
-  return [...counts.values()];
+  return count > 0 ? { id: tagId, x: sx / count, y: sy / count } : { id: tagId };
 }

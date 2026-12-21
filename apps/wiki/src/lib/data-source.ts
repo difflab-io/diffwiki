@@ -1,4 +1,5 @@
 import { base } from '$app/paths';
+import { clearGraphLayoutCache } from 'diffwiki-graph/client';
 import { rankDocs, type SearchDoc } from 'diffwiki-search/bm25';
 import type { SearchMode } from 'diffwiki-search';
 import type { AppHealthResponse, LinkGraph, PageData, SearchResultItem, SiteConfig, WikiInfo, WikiTree } from './types';
@@ -101,7 +102,23 @@ export async function refreshWikiRemote(slug: string, fetchFn: typeof fetch = fe
 }
 
 export function loadGraph(fetchFn: typeof fetch = fetch): Promise<LinkGraph> {
-  return IS_STATIC ? readStaticJson<LinkGraph>('graph.json', fetchFn) : readApiJson('/api/graph', fetchFn);
+  if (typeof window === 'undefined' || fetchFn !== fetch) {
+    return IS_STATIC ? readStaticJson<LinkGraph>('graph.json', fetchFn) : readApiJson('/api/graph', fetchFn);
+  }
+  if (!cachedGraphPromise) {
+    cachedGraphPromise = (
+      IS_STATIC ? readStaticJson<LinkGraph>('graph.json', fetchFn) : readApiJson<LinkGraph>('/api/graph', fetchFn)
+    ).catch((err: unknown) => {
+      cachedGraphPromise = undefined;
+      throw err;
+    });
+  }
+  return cachedGraphPromise;
+}
+
+export function invalidateGraphCache(): void {
+  cachedGraphPromise = undefined;
+  clearGraphLayoutCache();
 }
 
 export function loadSite(fetchFn: typeof fetch = fetch): Promise<SiteConfig> {
@@ -166,6 +183,7 @@ export function loadSearchModes(fetchFn: typeof fetch = fetch): Promise<SearchMo
 // helpers ---------------------------------------------------------------------
 
 let staticIndex: Promise<SearchDoc[]> | undefined;
+let cachedGraphPromise: Promise<LinkGraph> | undefined;
 
 function basePrefix(): string {
   return base ? `${base.replace(/\/+$/, '')}/` : '/';

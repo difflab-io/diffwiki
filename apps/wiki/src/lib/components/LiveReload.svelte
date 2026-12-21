@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invalidateAll } from '$app/navigation';
-  import { IS_STATIC } from '$lib/data-source';
+  import { invalidateGraphCache, IS_STATIC } from '$lib/data-source';
   import { withBase } from '$lib/paths';
 
   $effect(() => {
@@ -13,6 +13,7 @@
 
     const es = new EventSource(withBase('/api/watch'));
     es.onmessage = () => {
+      invalidateGraphCache();
       void invalidateAll();
     };
     es.onerror = () => {
