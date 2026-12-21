@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { ChecksumVerificationError, TargetConflictError, pathExists } from '@diffwiki/tsutils/server/fsx';
 import { defaultCommandRunner, type CommandRunner } from '../forge';
@@ -884,28 +885,31 @@ function normalizePosixDir(dir: string): string {
 }
 
 async function captureTrackedGitPaths(repoRoot: string, runner: CommandRunner): Promise<Set<string>> {
-  const res = await runner('git', ['ls-files'], { cwd: repoRoot });
+  const res = await runner('git', ['ls-files', '-z'], { cwd: repoRoot });
   const tracked = new Set<string>();
   if (res.exitCode !== 0) return tracked;
-  for (const rawLine of res.stdout.split(/\r?\n/)) {
-    const cleaned = rawLine.trim().replace(/^"|"$/g, '').replace(/\\/g, '/');
+  for (const rawEntry of res.stdout.split('\0')) {
+    const cleaned = rawEntry.replace(/\\/g, '/');
     if (cleaned) tracked.add(cleaned);
   }
   return tracked;
 }
 
 async function captureDirtyGitPaths(repoRoot: string, runner: CommandRunner): Promise<Set<string>> {
-  const res = await runner('git', ['status', '--porcelain', '-uall'], { cwd: repoRoot });
+  const res = await runner('git', ['status', '--porcelain', '-uall', '-z'], { cwd: repoRoot });
   const dirty = new Set<string>();
   if (res.exitCode !== 0) return dirty;
-  for (const rawLine of res.stdout.split(/\r?\n/)) {
-    if (rawLine.length < 4) continue;
-    const payload = rawLine.slice(3).trim();
-    if (!payload) continue;
-    // Handle rename format `old -> new`
-    for (const part of payload.split(' -> ')) {
-      const cleaned = part.replace(/^"|"$/g, '').replace(/\\/g, '/');
-      if (cleaned) dirty.add(cleaned);
+  const entries = res.stdout.split('\0');
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (entry.length < 4) continue;
+    const statusCode = entry.slice(0, 2);
+    const filePath = entry.slice(3).replace(/\\/g, '/');
+    if (filePath) dirty.add(filePath);
+    if (statusCode.includes('R') || statusCode.includes('C')) {
+      const origPath = entries[i + 1]?.replace(/\\/g, '/');
+      if (origPath) dirty.add(origPath);
+      i += 1;
     }
   }
   return dirty;
@@ -941,8 +945,9 @@ async function commitCleanManagedMoves(args: {
 
   if (stagePaths.length === 0) return;
 
-  // Stage in chunks to avoid hitting ARG_MAX on large wikis.
+  // Stage and check staged diff in chunks to avoid hitting ARG_MAX on large wikis.
   const CHUNK_SIZE = 200;
+  let hasStagedChanges = false;
   for (let i = 0; i < stagePaths.length; i += CHUNK_SIZE) {
     const chunk = stagePaths.slice(i, i + CHUNK_SIZE);
     const addRes = await runner('git', ['add', '-A', '--', ...chunk], { cwd: repoRoot });
@@ -953,28 +958,38 @@ async function commitCleanManagedMoves(args: {
       });
       return;
     }
+    if (!hasStagedChanges) {
+      const diffCheck = await runner('git', ['diff', '--cached', '--quiet', '--', ...chunk], { cwd: repoRoot });
+      if (diffCheck.exitCode !== 0) hasStagedChanges = true;
+    }
   }
 
-  const diffCheck = await runner('git', ['diff', '--cached', '--quiet', '--', ...stagePaths], { cwd: repoRoot });
-  if (diffCheck.exitCode === 0) return;
+  if (!hasStagedChanges) return;
 
   const hasUserName = (await runner('git', ['config', '--get', 'user.name'], { cwd: repoRoot })).exitCode === 0;
   const hasUserEmail = (await runner('git', ['config', '--get', 'user.email'], { cwd: repoRoot })).exitCode === 0;
-  const commitArgs = [
-    ...(hasUserName ? [] : ['-c', 'user.name=diffwiki']),
-    ...(hasUserEmail ? [] : ['-c', 'user.email=diffwiki@local']),
-    'commit',
-    '-m',
-    'chore(migrate): convert articles to directory layout with colocated metadata',
-    '--',
-    ...stagePaths,
-  ];
-  const commitRes = await runner('git', commitArgs, { cwd: repoRoot });
-  if (commitRes.exitCode !== 0) {
-    log.warn('managed wiki migration commit skipped', {
-      wikiRoot,
-      stderr: (commitRes.stderr || commitRes.stdout).trim(),
-    });
+  const pathspecDir = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-pathspec-'));
+  const pathspecFile = path.join(pathspecDir, 'paths.nul');
+  try {
+    await fs.writeFile(pathspecFile, `${stagePaths.join('\0')}\0`, 'utf8');
+    const commitArgs = [
+      ...(hasUserName ? [] : ['-c', 'user.name=diffwiki']),
+      ...(hasUserEmail ? [] : ['-c', 'user.email=diffwiki@local']),
+      'commit',
+      '-m',
+      'chore(migrate): convert articles to directory layout with colocated metadata',
+      `--pathspec-from-file=${pathspecFile}`,
+      '--pathspec-file-nul',
+    ];
+    const commitRes = await runner('git', commitArgs, { cwd: repoRoot });
+    if (commitRes.exitCode !== 0) {
+      log.warn('managed wiki migration commit skipped', {
+        wikiRoot,
+        stderr: (commitRes.stderr || commitRes.stdout).trim(),
+      });
+    }
+  } finally {
+    await fs.rm(pathspecDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
