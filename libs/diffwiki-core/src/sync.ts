@@ -169,6 +169,7 @@ export interface BatchSyncResult {
 const log = getLogger('sync');
 
 export const SYNC_GITIGNORE_ENTRIES = [
+  '.meta/',
   '/meta/',
   '/qmd/',
   '/stripped/',

@@ -120,8 +120,8 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         expect(res.code, res.stderr).toBe(0);
         expect(parsed.dryRun).toBe(true);
         expect(parsed.status).toBe('planned');
-        expect(parsed.toVersion).toBe('0.24.0');
-        expect(parsed.steps.map((s) => s.id)).toEqual(['first-class-wikis']);
+        expect(parsed.toVersion).toBe('0.27.0');
+        expect(parsed.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'article-dirs-and-colocated-meta']);
         await expect(fs.access(path.join(homeDir, 'wikis.json'))).rejects.toThrow();
         await expect(fs.access(path.join(homeDir, 'wikis'))).rejects.toThrow();
       });
@@ -314,7 +314,8 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
 
         // Assert
         expect(manifest.status).toBe('migrated');
-        expect(manifest.toVersion).toBe('0.24.0');
+        expect(manifest.toVersion).toBe('0.27.0');
+        expect(manifest.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'article-dirs-and-colocated-meta']);
         expect(migratedRegistry.version).toBe(2);
         expect(slugs).toEqual(['personal', 'ext-proj']);
         expect(personal?.path).toBe(path.join(homeDir, 'wikis', 'personal', 'repo'));
@@ -331,15 +332,20 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         };
 
         // Assert
-        expect(config.version).toBe('0.24.0');
+        expect(config.version).toBe('0.27.0');
         expect(config.defaultWiki).toBe('personal');
         expect(config.editor).toBe('hx');
-        expect(config.appliedMigrations?.map((m) => m.id)).toContain('first-class-wikis');
+        expect(config.appliedMigrations?.map((m) => m.id)).toEqual([
+          'first-class-wikis',
+          'article-dirs-and-colocated-meta',
+        ]);
         await expect(fs.access(path.join(homeDir, 'schema.json'))).rejects.toThrow();
       });
 
       it('then every copied file matches its source SHA-256 checksum byte-for-byte', async () => {
         // Arrange
+        // Note: personal has a local bare remote without a forge adapter, so first-class-wikis
+        // marks it read-only and article-dirs-and-colocated-meta skips it while converting writable ext-proj.
         const personalRepo = path.join(homeDir, 'wikis', 'personal', 'repo');
         const pairs: Array<[string, string]> = [
           ['collections/svelte/runes.md', path.join(personalRepo, 'svelte/runes.md')],
@@ -355,6 +361,7 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         for (const [key, dst] of pairs) {
           expect(await sha256File(dst)).toBe(sourceHashes[key]);
         }
+        await expect(fs.access(path.join(externalRepo, 'wiki', 'api', 'index.md'))).resolves.toBeUndefined();
       });
 
       it('then preserves git commit history, branches, and origin remote', async () => {
@@ -450,6 +457,319 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
       } finally {
         await fs.rm(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
       }
+    });
+  });
+
+  describe('given a 0.24.0 home with managed, local writable, and read-only wikis plus legacy wikis/<slug>/meta records', () => {
+    let tmpRoot: string;
+    let homeDir: string;
+    let managedRepo: string;
+    let localRepo: string;
+    let readonlyRepo: string;
+    let env: NodeJS.ProcessEnv;
+    let guardRes: CliOutput;
+    let dryRunRes: CliOutput;
+    let migrateRes: CliOutput;
+    let secondRunRes: CliOutput;
+    let legacyMetaHash: string;
+    let legacyAttachmentHash: string;
+
+    beforeAll(async () => {
+      tmpRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-mig-027-')));
+      homeDir = path.join(tmpRoot, 'home');
+      managedRepo = path.join(homeDir, 'wikis', 'personal', 'repo');
+      localRepo = path.join(tmpRoot, 'local-project');
+      readonlyRepo = path.join(homeDir, 'wikis', 'upstream', 'repo');
+
+      await fs.mkdir(path.join(managedRepo, 'guide'), { recursive: true });
+      await fs.mkdir(path.join(localRepo, 'docs'), { recursive: true });
+      await fs.mkdir(readonlyRepo, { recursive: true });
+
+      // Managed repo with committed articles + one dirty untracked draft.
+      await git(managedRepo, ['init', '-b', 'main']);
+      await git(managedRepo, ['config', 'user.email', 'test@example.com']);
+      await git(managedRepo, ['config', 'user.name', 'Test']);
+      await fs.writeFile(
+        path.join(managedRepo, 'intro.md'),
+        '---\ntitle: Intro\n---\n\nSee [setup](./guide/setup.md) and [external](https://example.com).\n\n```md\n[code](./guide/setup.md)\n```\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(managedRepo, 'guide', 'setup.md'),
+        '---\ntitle: Setup\n---\n\nBack to [intro](../intro.md).\n',
+        'utf8',
+      );
+      await git(managedRepo, ['add', '.']);
+      await git(managedRepo, ['commit', '-m', 'seed flat articles']);
+      await fs.writeFile(path.join(managedRepo, 'wip.md'), '---\ntitle: WIP\nstatus: draft\n---\n# WIP\n', 'utf8');
+
+      // Local writable unmanaged repo.
+      await git(localRepo, ['init', '-b', 'main']);
+      await git(localRepo, ['config', 'user.email', 'test@example.com']);
+      await git(localRepo, ['config', 'user.name', 'Test']);
+      await fs.writeFile(path.join(localRepo, 'docs', 'api.md'), '---\ntitle: API\n---\n# API\n', 'utf8');
+      await git(localRepo, ['add', '.']);
+      await git(localRepo, ['commit', '-m', 'seed local docs']);
+
+      // Read-only repo (must stay untouched).
+      await fs.writeFile(path.join(readonlyRepo, 'readme-note.md'), '---\ntitle: Upstream\n---\n# Upstream\n', 'utf8');
+
+      // Legacy wikis/personal/meta records and attachments.
+      const legacyRecDir = path.join(homeDir, 'wikis', 'personal', 'meta', '.meta', 'records');
+      const legacyAttDir = path.join(homeDir, 'wikis', 'personal', 'meta', '.meta', 'attachments', '20261201-note');
+      await fs.mkdir(legacyRecDir, { recursive: true });
+      await fs.mkdir(legacyAttDir, { recursive: true });
+      const legacyRecFile = path.join(legacyRecDir, '20261201-note.md');
+      const legacyAttFile = path.join(legacyAttDir, 'evidence.txt');
+      await fs.writeFile(
+        legacyRecFile,
+        '---\nkind: history\ncollection: personal\narticle_path: guide/setup.md\ncaptured_at: "2026-12-01T00:00:00.000Z"\n---\n\nVerbatim evidence.\n',
+        'utf8',
+      );
+      await fs.writeFile(legacyAttFile, 'raw-evidence-bytes\n', 'utf8');
+      legacyMetaHash = await sha256File(legacyRecFile);
+      legacyAttachmentHash = await sha256File(legacyAttFile);
+
+      const now = new Date().toISOString();
+      await fs.writeFile(
+        path.join(homeDir, 'wikis.json'),
+        JSON.stringify(
+          {
+            version: 2,
+            wikis: [
+              {
+                id: `local:${managedRepo}:.`,
+                slug: 'personal',
+                title: 'Personal',
+                source: { kind: 'local' },
+                path: managedRepo,
+                repoRoot: managedRepo,
+                subPath: '.',
+                managed: true,
+                writable: true,
+                createdAt: now,
+              },
+              {
+                id: `local:${localRepo}:docs`,
+                slug: 'local-proj',
+                title: 'Local Project',
+                source: { kind: 'local' },
+                path: path.join(localRepo, 'docs'),
+                repoRoot: localRepo,
+                subPath: 'docs',
+                managed: false,
+                writable: true,
+                createdAt: now,
+              },
+              {
+                id: 'github.com/org/upstream:.',
+                slug: 'upstream',
+                title: 'Upstream',
+                source: { kind: 'remote', remoteUrl: 'https://github.com/org/upstream.git' },
+                path: readonlyRepo,
+                repoRoot: readonlyRepo,
+                subPath: '.',
+                managed: true,
+                writable: false,
+                createdAt: now,
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(homeDir, 'config.json'),
+        JSON.stringify({ version: '0.24.0', defaultWiki: 'personal' }, null, 2),
+        'utf8',
+      );
+
+      env = { ...process.env, DIFFWIKI_HOME: homeDir };
+      guardRes = await runCli(['list'], env);
+      dryRunRes = await runCli(['migrate', '--dry-run', '--json'], env);
+      migrateRes = await runCli(['--log', 'debug', 'migrate', '--json'], env);
+      secondRunRes = await runCli(['migrate', '--json'], env);
+    });
+
+    afterAll(async () => {
+      await fs.rm(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    });
+
+    describe('when running a normal CLI command before migrating', () => {
+      it('then startup guard exits with LegacyMigrationRequiredError', () => {
+        // Assert
+        expect(guardRes.code).not.toBe(0);
+        expect(guardRes.stderr).toContain('LegacyMigrationRequiredError');
+        expect(guardRes.stderr).toContain('diffwiki migrate');
+      });
+    });
+
+    describe('when running diffwiki migrate --dry-run --json', () => {
+      it('then it plans article-dirs-and-colocated-meta without mutating config before live run', () => {
+        // Arrange & Act
+        const parsed = JSON.parse(dryRunRes.stdout) as {
+          dryRun: boolean;
+          status: string;
+          toVersion: string;
+          steps: Array<{ id: string }>;
+        };
+
+        // Assert
+        expect(dryRunRes.code, dryRunRes.stderr).toBe(0);
+        expect(parsed.dryRun).toBe(true);
+        expect(parsed.status).toBe('planned');
+        expect(parsed.toVersion).toBe('0.27.0');
+        expect(parsed.steps.map((s) => s.id)).toEqual(['article-dirs-and-colocated-meta']);
+      });
+    });
+
+    describe('when running diffwiki migrate --json', () => {
+      it('then flat articles in managed wikis move to <slug>/index.md and keep dirty drafts uncommitted', async () => {
+        // Assert
+        expect(migrateRes.code, migrateRes.stderr).toBe(0);
+        await expect(fs.access(path.join(managedRepo, 'intro', 'index.md'))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(managedRepo, 'guide', 'setup', 'index.md'))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(managedRepo, 'wip', 'index.md'))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(managedRepo, 'intro.md'))).rejects.toThrow();
+        const status = await git(managedRepo, ['status', '--porcelain', '-uall']);
+        expect(status).toContain('wip/index.md');
+        expect(status).not.toContain('.meta');
+        const gitLog = await git(managedRepo, ['log', '-1', '--pretty=%s']);
+        expect(gitLog).toContain('chore(migrate)');
+      });
+
+      it('then flat articles in local writable wikis move to <slug>/index.md without auto-committing', async () => {
+        // Assert
+        await expect(fs.access(path.join(localRepo, 'docs', 'api', 'index.md'))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(localRepo, 'docs', 'api.md'))).rejects.toThrow();
+        const commitCount = await git(localRepo, ['rev-list', '--count', 'HEAD']);
+        expect(commitCount).toBe('1');
+      });
+
+      it('then relative sibling links rewrite for relocated leaves while preserving fenced code blocks', async () => {
+        // Assert
+        const intro = await fs.readFile(path.join(managedRepo, 'intro', 'index.md'), 'utf8');
+        const setup = await fs.readFile(path.join(managedRepo, 'guide', 'setup', 'index.md'), 'utf8');
+        expect(intro).toContain('[setup](../guide/setup/index.md)');
+        expect(intro).toContain('[external](https://example.com)');
+        expect(intro).toContain('[code](./guide/setup.md)');
+        expect(setup).toContain('[intro](../../intro/index.md)');
+      });
+
+      it('then legacy meta records and attachments copy into colocated <slug>/.meta/ with updated article_path', async () => {
+        // Assert
+        const colocatedRec = path.join(managedRepo, 'guide', 'setup', '.meta', 'records', '20261201-note.md');
+        const colocatedAtt = path.join(
+          managedRepo,
+          'guide',
+          'setup',
+          '.meta',
+          'attachments',
+          '20261201-note',
+          'evidence.txt',
+        );
+        const recContent = await fs.readFile(colocatedRec, 'utf8');
+        expect(recContent).toContain('article_path: guide/setup/index.md');
+        expect(recContent).toContain('wiki: personal');
+        expect(recContent).toContain('Verbatim evidence.');
+        expect(await sha256File(colocatedAtt)).toBe(legacyAttachmentHash);
+        const manifestText = await fs.readFile(path.join(managedRepo, 'guide', 'setup', '.meta', 'META.md'), 'utf8');
+        expect(manifestText).toContain('20261201-note');
+      });
+
+      it('then legacy wikis/<slug>/meta remains byte-for-byte intact on disk', async () => {
+        // Assert
+        const legacyRecFile = path.join(homeDir, 'wikis', 'personal', 'meta', '.meta', 'records', '20261201-note.md');
+        const legacyAttFile = path.join(
+          homeDir,
+          'wikis',
+          'personal',
+          'meta',
+          '.meta',
+          'attachments',
+          '20261201-note',
+          'evidence.txt',
+        );
+        expect(await sha256File(legacyRecFile)).toBe(legacyMetaHash);
+        expect(await sha256File(legacyAttFile)).toBe(legacyAttachmentHash);
+      });
+
+      it('then read-only wikis are skipped untouched', async () => {
+        // Assert
+        await expect(fs.access(path.join(readonlyRepo, 'readme-note.md'))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(readonlyRepo, 'readme-note', 'index.md'))).rejects.toThrow();
+      });
+
+      it('then config.json records version 0.27.0 and appliedMigrations', async () => {
+        // Assert
+        const cfg = JSON.parse(await fs.readFile(path.join(homeDir, 'config.json'), 'utf8')) as {
+          version?: string;
+          appliedMigrations?: Array<{ id: string }>;
+        };
+        expect(cfg.version).toBe('0.27.0');
+        expect(cfg.appliedMigrations?.map((m) => m.id)).toEqual(['article-dirs-and-colocated-meta']);
+      });
+
+      it('when running diffwiki migrate a second time, then it reports up-to-date', () => {
+        // Arrange & Act
+        const parsed = JSON.parse(secondRunRes.stdout) as { status: string; steps: unknown[] };
+
+        // Assert
+        expect(secondRunRes.code, secondRunRes.stderr).toBe(0);
+        expect(parsed.status).toBe('up-to-date');
+        expect(parsed.steps).toEqual([]);
+      });
+    });
+  });
+
+  describe('given a legacy 0.0.0 home with local collections/', () => {
+    let tmpRoot: string;
+    let homeDir: string;
+    let res: CliOutput;
+    let parsed: { status: string; toVersion: string; steps: Array<{ id: string }> };
+
+    beforeAll(async () => {
+      tmpRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-mig-chain-')));
+      homeDir = path.join(tmpRoot, 'home');
+      await fs.mkdir(path.join(homeDir, 'collections', 'svelte'), { recursive: true });
+      await fs.writeFile(
+        path.join(homeDir, 'collections', 'svelte', 'runes.md'),
+        '---\ntitle: Runes\n---\n# Runes\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(homeDir, 'registry.json'),
+        JSON.stringify({
+          version: 1,
+          collections: [{ name: 'svelte', type: 'global', path: path.join(homeDir, 'collections', 'svelte') }],
+        }),
+        'utf8',
+      );
+      res = await runCli(['migrate', '--json'], { ...process.env, DIFFWIKI_HOME: homeDir });
+      parsed = JSON.parse(res.stdout) as typeof parsed;
+    });
+
+    afterAll(async () => {
+      await fs.rm(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    });
+
+    describe('when running diffwiki migrate --json', () => {
+      it('then first-class-wikis runs first and article-dirs-and-colocated-meta runs next to reach 0.27.0', () => {
+        // Assert
+        expect(res.code, res.stderr).toBe(0);
+        expect(parsed.status).toBe('migrated');
+        expect(parsed.toVersion).toBe('0.27.0');
+        expect(parsed.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'article-dirs-and-colocated-meta']);
+      });
+
+      it('then converted articles live at <slug>/index.md with colocated .meta/', async () => {
+        // Assert
+        const personalRepo = path.join(homeDir, 'wikis', 'personal', 'repo');
+        await expect(fs.access(path.join(personalRepo, 'svelte', 'runes', 'index.md'))).resolves.toBeUndefined();
+        await expect(fs.access(path.join(personalRepo, '.meta', 'META.md'))).resolves.toBeUndefined();
+      });
     });
   });
 });

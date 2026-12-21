@@ -54,8 +54,10 @@ export async function createArticle(opts: {
 }): Promise<Article> {
   const { wiki, title: rawTitle } = parseAddTarget(opts.target);
   const entry = await resolveWritableWiki(wiki, 'create');
+  validateRawSegments(rawTitle, opts.target);
   const title = entry.slug === 'transcripts' ? rawTitle : leafTitle(rawTitle);
-  const filePath = path.join(entry.path, validateMetaArticlePath(`${slugifyPath(rawTitle)}.md`));
+  const relPath = resolveCreateRelPath(rawTitle, opts.target);
+  const filePath = path.join(entry.path, validateMetaArticlePath(relPath));
   const body = opts.body ?? `# ${title}\n`;
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(
@@ -113,6 +115,7 @@ export async function setArticleMeta(
   return updateArticle(target, meta);
 }
 
+/** Delete an article's index file while preserving its colocated `.meta/` directory. */
 export async function removeArticle(target: string): Promise<string> {
   const { filePath } = await loadArticle(target, true, 'remove');
   await fs.rm(filePath);
@@ -120,6 +123,8 @@ export async function removeArticle(target: string): Promise<string> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+const INDEX_FILE_RE = /^(?:(.+)\/)?(index|readme)\.(mdx?)$/i;
 
 function splitNestedTarget(wiki: string | undefined, title: string): { wiki?: string; title: string } {
   if (!wiki) return { title };
@@ -139,6 +144,29 @@ function leafTitle(rawTitle: string): string {
   return parts[parts.length - 1] ?? rawTitle;
 }
 
+/** Reject dot-prefixed segments (including `.meta`, `.`, `..`), absolute paths, and backslashes before slugifying. */
+function validateRawSegments(raw: string, originalTarget: string): void {
+  if (!raw || path.isAbsolute(raw) || /[\\\0]/.test(raw)) {
+    throw new InvalidTargetError(originalTarget, 'invalid article path');
+  }
+  const parts = raw.split('/').map((p) => p.trim());
+  if (parts.some((part) => !part || part === '.' || part === '..' || part.startsWith('.'))) {
+    throw new InvalidTargetError(originalTarget, 'article path segments cannot be empty or start with "."');
+  }
+}
+
+function resolveCreateRelPath(rawTitle: string, originalTarget: string): string {
+  const idxMatch = INDEX_FILE_RE.exec(rawTitle.trim());
+  if (idxMatch) {
+    const dir = idxMatch[1] ? slugifyPath(idxMatch[1]) : '';
+    const fileName = `${idxMatch[2].toLowerCase()}.${idxMatch[3].toLowerCase()}`;
+    return dir ? `${dir}/${fileName}` : fileName;
+  }
+  const slug = slugifyPath(rawTitle);
+  if (!slug) throw new InvalidTargetError(originalTarget, 'title must contain at least one letter or digit');
+  return `${slug}/index.md`;
+}
+
 async function resolveWritableWiki(slug: string | undefined, action: string): Promise<WikiEntry> {
   let targetSlug = slug;
   if (!targetSlug) {
@@ -151,9 +179,24 @@ async function resolveWritableWiki(slug: string | undefined, action: string): Pr
   return entry;
 }
 
-function ensureMdPath(file: string): string {
-  if (/\.mdx?$/.test(file)) return file;
-  return `${slugifyPath(file)}.md`;
+function resolveCandidatePaths(file: string, originalTarget: string): string[] {
+  validateRawSegments(file, originalTarget);
+  const trimmed = file.trim().replace(/\/+$/, '');
+  const idxMatch = INDEX_FILE_RE.exec(trimmed);
+  if (idxMatch) {
+    return [validateMetaArticlePath(trimmed)];
+  }
+  if (/\.mdx?$/i.test(trimmed)) {
+    throw new ArticleNotFoundError(originalTarget);
+  }
+  const slug = slugifyPath(trimmed);
+  if (!slug) throw new InvalidTargetError(originalTarget, 'expected a valid article slug');
+  return [
+    validateMetaArticlePath(`${slug}/index.mdx`),
+    validateMetaArticlePath(`${slug}/index.md`),
+    validateMetaArticlePath(`${slug}/README.mdx`),
+    validateMetaArticlePath(`${slug}/README.md`),
+  ];
 }
 
 async function loadArticle(
@@ -168,13 +211,17 @@ async function loadArticle(
       })()
     : parsePathTarget(target);
   const entry = await resolveWritableWiki(wiki, action);
-  const filePath = path.join(entry.path, validateMetaArticlePath(ensureMdPath(file)));
-  try {
-    return { filePath, entry, raw: await fs.readFile(filePath, 'utf8') };
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new ArticleNotFoundError(target);
-    throw err;
+  const candidates = resolveCandidatePaths(file, target);
+  for (const rel of candidates) {
+    const filePath = path.join(entry.path, rel);
+    try {
+      return { filePath, entry, raw: await fs.readFile(filePath, 'utf8') };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw err;
+    }
   }
+  throw new ArticleNotFoundError(target);
 }
 
 async function mutateTags(target: string, fn: (tags: string[]) => string[]): Promise<Article> {

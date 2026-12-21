@@ -30,6 +30,12 @@ const listeners = new Set<Listener>();
 const debounce = new Map<string, ReturnType<typeof setTimeout>>();
 let dirs: { slug: string; dir: string }[] = [];
 
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
+function isDotPath(relPath: string): boolean {
+  return relPath.split('/').some((seg) => seg.startsWith('.'));
+}
+
 async function ensureWatching(): Promise<void> {
   if (watcher) return;
   if (starting) return starting;
@@ -43,15 +49,26 @@ async function ensureWatching(): Promise<void> {
     dirs = entries.map((e) => ({ slug: e.slug, dir: path.resolve(e.path) }));
     watcher = chokidar.watch(
       dirs.map((d) => d.dir),
-      { ignoreInitial: true, depth: 99 },
+      {
+        ignoreInitial: true,
+        depth: 99,
+        ignored: (targetPath: string) => {
+          const abs = path.resolve(targetPath);
+          const match = dirs.find((d) => abs === d.dir || abs.startsWith(d.dir + path.sep));
+          if (!match) return false;
+          const rel = path.relative(match.dir, abs).replace(/\\/g, '/');
+          return rel.length > 0 && isDotPath(rel);
+        },
+      },
     );
     const emit = (type: ArticleChange['type']) => (file: string) => {
-      if (!/\.(mdx?)$/.test(file)) return;
       const abs = path.resolve(file);
       const match = dirs.find((d) => abs === d.dir || abs.startsWith(d.dir + path.sep));
       if (!match) return;
       const rel = path.relative(match.dir, abs).replace(/\\/g, '/');
-      const slug = rel.replace(/\.(mdx?)$/, '');
+      if (!rel || isDotPath(rel)) return;
+      if (!INDEX_RE.test(path.basename(rel))) return;
+      const slug = rel.replace(/(?:^|\/)(?:index|readme)\.mdx?$/i, '');
       const key = `${match.slug}:${slug}:${type}`;
       clearTimeout(debounce.get(key));
       debounce.set(

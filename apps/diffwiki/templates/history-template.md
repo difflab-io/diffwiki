@@ -4,34 +4,29 @@ category: meta
 purpose: Preserve original user requests, verbatim harness sessions, human review feedback, session outputs, and source code.
 ---
 
-## Raw harness session and artifacts
+<!-- Keep this raw log concise and terse. Store full transcripts or large diffs under .meta/attachments/YYYYMMDD-<slug>/ and link them in ## References. Never paraphrase human quotes. -->
 
-Not captured. Record the harness name, raw session transcript path, and relative links to verbatim session logs or artifacts stored under `.meta/attachments/<record-id>/`.
+## Summary
 
-## Raw user requests
+One to two lines stating the captured session or event.
 
-Not captured. Include exact quotations, speaker, original time, and session/message location when known.
+## Context
 
-## Stated rationale
+### Raw user requests
 
-Not captured. Quote the user's explanation. Do not infer a reason.
+> Exact quotation with original timestamp and session/message location (never paraphrased).
 
-## Human review and plan feedback (.difflab & forge PR/MR comments)
+### Human review and plan feedback
 
-Not captured. Include verbatim human reviewer comments from `.difflab/plans/*/revisions/*.md` (`## Feedback`), `.difflab/reviews/*/REVIEW.md`, and directly on the forge (`gh`/`glab` PR/MR review comments when not in local `.difflab` files) with file/revision/thread locators. Exclude AI-generated review comments.
+> Verbatim human comments from `.difflab/plans/*/revisions/*.md`, `.difflab/reviews/*/REVIEW.md`, or forge PR/MR threads. Exclude AI comments.
 
-## Raw session/tool outputs
+### Raw session outputs and source snippets
 
-Not captured. Include the command, output, exit status, and source location. Label assistant text as generated and unverified.
+```text
+Exact relevant command, stdout/stderr, exit status, or source snippet with whitespace preserved.
+```
 
-## Source snippets
+## References
 
-Not captured. Preserve code and whitespace. Include repository, file, symbol/lines, commit when known, and local changes.
-
-## Source record links
-
-None captured. Link any shared collection evidence, attachments, or earlier records.
-
-## Change and result
-
-Not captured. Name affected files and the observed result. Keep capture time separate from the original event time.
+- [Raw harness transcript or attachment](../attachments/YYYYMMDD-slug/session.log)
+- [Related PR, commit, or shared meta record](https://example.com)

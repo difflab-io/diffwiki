@@ -35,6 +35,7 @@ export * from './registry';
 export * from './frontmatter';
 export * from './wikis';
 export * from './migrations/first-class-wikis';
+export * from './migrations/article-dirs-and-colocated-meta';
 export * from './articles';
 export * from './repo';
 export * from './project';

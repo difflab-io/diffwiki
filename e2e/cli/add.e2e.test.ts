@@ -21,8 +21,8 @@ beforeEach(async () => {
   await g(repo, ['init']);
   await g(repo, ['config', 'user.email', 't@t.dev']);
   await g(repo, ['config', 'user.name', 'T']);
-  await fs.mkdir(path.join(repo, 'docs'), { recursive: true });
-  await fs.writeFile(path.join(repo, 'docs', 'intro.md'), '---\ntitle: Intro\n---\n# Intro\n', 'utf8');
+  await fs.mkdir(path.join(repo, 'docs', 'intro'), { recursive: true });
+  await fs.writeFile(path.join(repo, 'docs', 'intro', 'index.md'), '---\ntitle: Intro\n---\n# Intro\n', 'utf8');
   await g(repo, ['add', '.']);
   await g(repo, ['commit', '-m', 'init']);
   process.chdir(repo);

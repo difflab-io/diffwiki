@@ -11,7 +11,7 @@ Maintain the whole wiki in a bounded pass. Read `references/cycle.md`, `referenc
 
 1. **Scope + budget.** Default to `-w all` (writable wikis only); allow a single wiki. Cap the pass (e.g. up to N improvements + N merges); report anything skipped (including read-only wikis). If `--dry-run` is passed, write all proposals to `~/.diffwiki/dream/<YYYYMMDD-HHMMSS>-proposal.md` instead of calling the CLI — print the path and stop after reporting.
 
-2. **Gather signal.** Outside dry-run mode, optionally run `/dw-learn` first. Read the page/wiki metadata under `~/.diffwiki/wikis/<slug>/meta/` and its original evidence, then:
+2. **Gather signal.** Outside dry-run mode, optionally run `/dw-learn` first. Read the colocated `<wiki-root>/.meta/` and `<article-dir>/.meta/` records and their original evidence (ignoring `status: deprecated` records as active authority), then:
    ```bash
    diffwiki lint -w <scope>                      # structural debt: budgets, refs, drafts, leaks
    diffwiki search query "" -w transcripts       # recent captured transcripts (hidden wiki)
@@ -28,7 +28,7 @@ Maintain the whole wiki in a bounded pass. Read `references/cycle.md`, `referenc
 
 5. **Prune.** Entries that are wrong or obsolete → set `--status deprecated` with a pointer to the replacement (or a note). NEVER `diffwiki article remove` in dream.
 
-6. **Record and report.** For each actual change, preserve newly used raw sources and allocate a `dream-learning` record for the affected page. Fill its raw requests, outputs, snippets, source links, and exact change/result. Link both original source histories when merging. Reindex (`diffwiki meta reindex <wiki>`) and report article/record paths, partial failures, and skipped work. No learning record is needed for a no-op check. A dry run writes only its proposal, including the proposed record content.
+6. **Record and report.** For each actual change, preserve newly used raw sources and allocate a `dream-learning` record with `--title` in the affected article's colocated `<slug>/.meta/`. Fill its verbatim `## Context` (with Before/After snippets), conceptual `## Implication`, and readable bottom `## References`. Link both original source histories via carryover `.meta/` links when merging, and call `diffwiki meta deprecate` on any earlier metadata record overturned by the change. Reindex (`diffwiki meta reindex <wiki>`) and report article/record paths, partial failures, and skipped work. No learning record is needed for a no-op check. A dry run writes only its proposal, including the proposed record content.
 
 ## Rules
 - Reversible only: drafts + deprecations. No deletes, no publishes, no destructive edits without a pointer.

@@ -96,7 +96,13 @@ export async function runRg(spawnFn: SpawnRgFn, query: string, roots: string[], 
     '--max-count',
     String(maxCount),
     '--glob',
-    '*.{md,mdx}',
+    '!**/.meta/**',
+    '--glob',
+    '!**/.*',
+    '--iglob',
+    'index.{md,mdx}',
+    '--iglob',
+    'readme.{md,mdx}',
     '-e',
     pattern,
     '--',
@@ -140,7 +146,7 @@ export async function cheapTitle(absPath: string, readFn: ReadFileFn = readFileL
   try {
     lines = await readFn(absPath);
   } catch {
-    return path.basename(absPath, path.extname(absPath));
+    return fallbackTitle(absPath);
   }
   if (lines.length > 0 && lines[0].trim() === '---') {
     for (let i = 1; i < lines.length; i++) {
@@ -154,7 +160,7 @@ export async function cheapTitle(absPath: string, readFn: ReadFileFn = readFileL
     const m = line.match(/^#{1,6}\s+(.+)/);
     if (m) return m[1].trim();
   }
-  return path.basename(absPath, path.extname(absPath));
+  return fallbackTitle(absPath);
 }
 
 /** Run bundled ripgrep candidate scan + in-process fzf fuzzy ranking across `wikis`. */
@@ -217,6 +223,25 @@ export const ripgrepSearchProvider = defineSearchProvider({
 });
 
 // helpers ---------------------------------------------------------------------
+
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
+function isEligibleArticleRelPath(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, '/');
+  const segs = norm.split('/').filter(Boolean);
+  if (segs.length === 0) return false;
+  if (segs.some((seg) => seg.startsWith('.'))) return false;
+  return INDEX_RE.test(segs[segs.length - 1]);
+}
+
+function fallbackTitle(absPath: string): string {
+  const base = path.basename(absPath);
+  if (INDEX_RE.test(base)) {
+    const parent = path.basename(path.dirname(absPath));
+    if (parent && parent !== '.' && parent !== path.sep) return parent;
+  }
+  return path.basename(absPath, path.extname(absPath));
+}
 
 function createRgSpawner(resolveDeps?: ResolveRgDeps): SpawnRgFn {
   return async (args) => {
@@ -316,6 +341,7 @@ async function collectHits(
 
     const matched = matchWiki(parsed.path, activeWikis);
     if (!matched) continue;
+    if (!isEligibleArticleRelPath(matched.relPath)) continue;
     if (pathPrefix && matched.relPath !== pathPrefix && !matched.relPath.startsWith(`${pathPrefix}/`)) continue;
 
     const title = await cheapTitle(parsed.path, readFn);

@@ -20,7 +20,7 @@ export function registerArticleCommands(program: Command): void {
 
   article
     .command('create')
-    .description('Add an article to a writable wiki')
+    .description('Add a directory article (<slug>/index.md + .meta/) to a writable wiki')
     .argument('<target>', '"[wiki[/folder]:]title"')
     .option('-b, --body <markdown>', 'article body (default: a "# <title>" heading)')
     .option('-t, --tag <tag>', 'tag (repeatable, comma-separated)', collect, [])

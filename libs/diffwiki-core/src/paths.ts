@@ -30,7 +30,7 @@ export function wikiRepoDir(slug: string, home = resolveHome()): string {
   return path.join(wikiDir(slug, home), 'repo');
 }
 
-/** Source evidence mirrors and records for one wiki (`~/.diffwiki/wikis/<slug>/meta`). */
+/** Legacy pre-0.27.0 centralized metadata mirror (`~/.diffwiki/wikis/<slug>/meta`); used only by migration. */
 export function wikiMetaDir(slug: string, home = resolveHome()): string {
   return path.join(wikiDir(slug, home), 'meta');
 }

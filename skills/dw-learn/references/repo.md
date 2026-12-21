@@ -18,7 +18,7 @@ Learn durable knowledge from a code repository (this repo, another local path, o
 - Respect `.gitignore`. Never read or echo secrets (`.env`, key files) — redact anything sensitive.
 
 ## 3. Capture source snippets
-Follow `source-capture.md`. Save the actual relevant code/document excerpts with repository, file, line range, commit, and any local changes before mining. Retain enough context to interpret the snippet. A short inventory can guide routing, but cannot substitute for the source or establish a cause, preference, or general rule. Keep this packet until the drafted articles' metadata captures it. It is not a session transcript.
+Follow `source-capture.md`. Save the verbatim relevant code/document excerpts with repository, file, line range, commit, and any local changes before mining (stored in colocated `.meta/` via `--template codebase-learning` with `--title` once articles are drafted). Retain enough context to interpret the snippet. A short inventory can guide routing, but cannot substitute for the source or establish a cause, preference, or general rule. Keep this packet until the drafted articles' colocated metadata captures it. It is not a session transcript.
 
 ## 4. Route
 See `skills/dw-remember/references/routing.md` — route to a writable wiki and topic folder by subject; don't assume a fixed structure.

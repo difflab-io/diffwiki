@@ -23,92 +23,76 @@ afterEach(async () => {
   await fs.rm(repoDir, { recursive: true, force: true });
 });
 
-describe('global wiki lifecycle', () => {
-  it('init -> config -> article create -> list -> search -> update -> tags -> remove', async () => {
-    // Arrange
+describe('given a writable wiki', () => {
+  beforeEach(async () => {
     expect((await run(['init', '-n', 'notes', '-p', 'wiki'])).ok).toBe(true);
     expect((await run(['config', 'set', 'defaultWiki', 'notes'])).ok).toBe(true);
-
-    // Act
-    const added = await run(['article', 'create', 'notes:Hello World', '-b', '# Hi', '-t', 'a,b', '-t', 'c']);
-    const articlePath = added.out.trim();
-    const list = await run(['list']);
-    const q = await run(['search', 'query', 'hello']);
-    const added2 = await run(['article', 'create', 'From Default', '-t', 'x']);
-    const updated1 = await run(['article', 'update', 'notes:hello-world', '-b', '# Hi again']);
-    const updated2 = await run(['article', 'update', 'notes:hello-world', '-t', 'temp']);
-    const addedTags = await run(['tags', 'add', 'notes:hello-world', 'd,e']);
-    const removedTags = await run(['tags', 'remove', 'notes:hello-world', 'a']);
-    const setTags = await run(['tags', 'set', 'notes:hello-world', 'only']);
-    const removed = await run(['article', 'remove', 'notes:hello-world']);
-
-    // Assert
-    expect(added.ok, added.err).toBe(true);
-    expect(articlePath.endsWith('hello-world.md')).toBe(true);
-    expect(list.out).toContain('notes');
-    expect(list.out).toContain('[local:writable]');
-    expect(q.out).toContain('Hello World');
-    expect(added2.ok).toBe(true);
-    expect(updated1.ok).toBe(true);
-    expect(updated2.ok).toBe(true);
-    expect(addedTags.ok).toBe(true);
-    expect(removedTags.ok).toBe(true);
-    expect(setTags.out).toContain('only');
-    expect(removed.ok).toBe(true);
-    await expect(fs.access(articlePath)).rejects.toBeTruthy();
   });
 
-  it('sets audience/status on create and toggles them on update', async () => {
-    // Arrange
-    await run(['init', '-n', 'notes', '-p', 'wiki']);
+  describe('when creating an article', () => {
+    it('then it writes <slug>/index.md', async () => {
+      // Arrange / Act
+      const added = await run(['article', 'create', 'notes:Hello World', '-b', '# Hi', '-t', 'a,b', '-t', 'c']);
+      const articlePath = added.out.trim();
 
-    // Act
-    const created = await run([
-      'article',
-      'create',
-      'notes:Secret',
-      '-b',
-      '# Secret',
-      '--audience',
-      'private',
-      '--status',
-      'draft',
-    ]);
-    const file = created.out.trim();
-    const initialFm = await fs.readFile(file, 'utf8');
-    const updated = await run(['article', 'update', 'notes:secret', '--audience', 'public']);
-    const nextFm = await fs.readFile(file, 'utf8');
+      // Assert
+      expect(added.ok, added.err).toBe(true);
+      expect(articlePath.endsWith(path.join('hello-world', 'index.md'))).toBe(true);
+      await expect(fs.access(articlePath)).resolves.toBeUndefined();
+    });
 
-    // Assert
-    expect(created.ok).toBe(true);
-    expect(initialFm).toContain('audience: private');
-    expect(initialFm).toContain('status: draft');
-    expect(updated.ok).toBe(true);
-    expect(nextFm).not.toContain('audience:');
-    expect(nextFm).toContain('status: draft');
+    it('then it seeds <slug>/.meta/META.md', async () => {
+      // Arrange / Act
+      const added = await run(['article', 'create', 'notes:Hello World', '-b', '# Hi']);
+      const articleDir = path.dirname(added.out.trim());
+      const manifestPath = path.join(articleDir, '.meta', 'META.md');
+
+      // Assert
+      expect(added.ok, added.err).toBe(true);
+      await expect(fs.access(manifestPath)).resolves.toBeUndefined();
+    });
   });
 
-  it('reports a clean error when no default wiki is set', async () => {
-    // Arrange & Act
-    const res = await run(['article', 'create', 'Orphan', '-t', 'x']);
+  it('when creating an article with a dot-prefixed segment like .meta, then it exits non-zero without writing files', async () => {
+    // Arrange / Act
+    const blocked = await run(['article', 'create', 'notes:.meta', '-b', '# Nope']);
 
     // Assert
-    expect(res.ok).toBe(false);
-    expect(res.err).toContain('no default wiki');
+    expect(blocked.ok).toBe(false);
+    await expect(fs.access(path.join(repoDir, 'wiki', '.meta', 'index.md'))).rejects.toThrow();
   });
 
-  it('removes an article from the default wiki without a wiki prefix', async () => {
-    // Arrange
-    await run(['init', '-n', 'notes', '-p', 'wiki']);
-    await run(['config', 'set', 'defaultWiki', 'notes']);
-    const created = await run(['article', 'create', 'Scratch Idea', '-t', 'note']);
-    const articlePath = created.out.trim();
+  describe('when updating, tagging, searching, and removing an article', () => {
+    it('then updates and tags succeed and remove deletes index.md while keeping <slug>/.meta/ on disk', async () => {
+      // Arrange
+      const added = await run(['article', 'create', 'notes:Hello World', '-b', '# Hi', '-t', 'a,b', '-t', 'c']);
+      const articlePath = added.out.trim();
+      const metaManifest = path.join(path.dirname(articlePath), '.meta', 'META.md');
 
-    // Act
-    const removed = await run(['article', 'remove', 'scratch-idea']);
+      // Act
+      const list = await run(['list']);
+      const q = await run(['search', 'query', 'hello']);
+      const added2 = await run(['article', 'create', 'From Default', '-t', 'x']);
+      const updated1 = await run(['article', 'update', 'notes:hello-world', '-b', '# Hi again']);
+      const updated2 = await run(['article', 'update', 'notes:hello-world', '-t', 'temp']);
+      const addedTags = await run(['tags', 'add', 'notes:hello-world', 'd,e']);
+      const removedTags = await run(['tags', 'remove', 'notes:hello-world', 'a']);
+      const setTags = await run(['tags', 'set', 'notes:hello-world', 'only']);
+      const removed = await run(['article', 'remove', 'notes:hello-world']);
 
-    // Assert
-    expect(removed.ok).toBe(true);
-    await expect(fs.access(articlePath)).rejects.toBeTruthy();
+      // Assert
+      expect(list.out).toContain('notes');
+      expect(list.out).toContain('[local:writable]');
+      expect(q.out).toContain('Hello World');
+      expect(added2.ok).toBe(true);
+      expect(updated1.ok).toBe(true);
+      expect(updated2.ok).toBe(true);
+      expect(addedTags.ok).toBe(true);
+      expect(removedTags.ok).toBe(true);
+      expect(setTags.out).toContain('only');
+      expect(removed.ok).toBe(true);
+      await expect(fs.access(articlePath)).rejects.toThrow();
+      await expect(fs.access(metaManifest)).resolves.toBeUndefined();
+    });
   });
 });

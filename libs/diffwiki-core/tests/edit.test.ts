@@ -52,10 +52,11 @@ describe('resolveEditTarget', () => {
 
   it('opens a single article file for "wiki:slug"', async () => {
     const w = await seedWiki('notes');
-    await fs.writeFile(path.join(w.path, 'hello.md'), '---\ntitle: Hello\n---\n# Hello\n');
+    await fs.mkdir(path.join(w.path, 'hello'), { recursive: true });
+    await fs.writeFile(path.join(w.path, 'hello', 'index.md'), '---\ntitle: Hello\n---\n# Hello\n');
     const t = await resolveEditTarget('notes:hello', '/tmp');
     expect(t.kind).toBe('article');
-    expect(t.path).toBe(path.join(w.path, 'hello.md'));
+    expect(t.path).toBe(path.join(w.path, 'hello', 'index.md'));
   });
 
   it('rejects editing a read-only wiki with WikiReadOnlyError', async () => {

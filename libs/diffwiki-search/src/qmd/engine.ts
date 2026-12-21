@@ -63,6 +63,8 @@ export const realStatMtime: StatMtimeFn = async (filePath) => {
   }
 };
 
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
 export async function newestMdMtime(dirs: string[], statFn: StatMtimeFn = realStatMtime): Promise<number> {
   let newest = 0;
   const walk = async (dir: string): Promise<void> => {
@@ -73,9 +75,10 @@ export async function newestMdMtime(dirs: string[], statFn: StatMtimeFn = realSt
       return;
     }
     for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && /\.mdx?$/.test(entry.name)) {
+      else if (entry.isFile() && INDEX_RE.test(entry.name)) {
         const mt = await statFn(full);
         if (mt > newest) newest = mt;
       }

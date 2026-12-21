@@ -85,7 +85,8 @@ export function defineMigration<TInput, TCtx>(
 }
 
 /**
- * Select unapplied migrations where `fromVersion <= currentVersion < toVersion <= targetVersion`,
+ * Select unapplied migrations reachable by chaining forward from `currentVersion`
+ * to `targetVersion` (`fromVersion <= effectiveVersion < toVersion <= targetVersion`),
  * ordered by ascending `toVersion` (preserving declaration order on ties).
  */
 export function selectPendingMigrations<TCtx>(
@@ -94,18 +95,33 @@ export function selectPendingMigrations<TCtx>(
   appliedIds: ReadonlySet<string>,
   migrations: readonly MigrationStep<TCtx>[],
 ): MigrationStep<TCtx>[] {
-  return migrations
+  const remaining = migrations
     .map((m, index) => ({ m, index }))
-    .filter(({ m }) => {
-      if (appliedIds.has(m.id)) return false;
-      return (
-        compareSemver(currentVersion, m.fromVersion) >= 0 &&
-        compareSemver(currentVersion, m.toVersion) < 0 &&
-        compareSemver(m.toVersion, targetVersion) <= 0
-      );
-    })
-    .sort((a, b) => compareSemver(a.m.toVersion, b.m.toVersion) || a.index - b.index)
-    .map(({ m }) => m);
+    .filter(({ m }) => !appliedIds.has(m.id) && compareSemver(m.toVersion, targetVersion) <= 0)
+    .sort((a, b) => compareSemver(a.m.toVersion, b.m.toVersion) || a.index - b.index);
+
+  const selected: MigrationStep<TCtx>[] = [];
+  const picked = new Set<number>();
+  let effectiveVersion = currentVersion;
+
+  while (true) {
+    const eligible = remaining.filter(
+      ({ m, index }) =>
+        !picked.has(index) &&
+        compareSemver(effectiveVersion, m.fromVersion) >= 0 &&
+        compareSemver(effectiveVersion, m.toVersion) < 0,
+    );
+    if (eligible.length === 0) break;
+    const minToVersion = eligible[0].m.toVersion;
+    for (const item of eligible) {
+      if (compareSemver(item.m.toVersion, minToVersion) !== 0) break;
+      picked.add(item.index);
+      selected.push(item.m);
+    }
+    effectiveVersion = maxSemver(effectiveVersion, minToVersion);
+  }
+
+  return selected;
 }
 
 /**

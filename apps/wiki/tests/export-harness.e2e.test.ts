@@ -73,14 +73,20 @@ function ensureDistStatic(): Promise<void> {
  */
 async function seedHome(homeDir: string): Promise<string> {
   const notesDir = path.join(homeDir, 'wikis', 'notes', 'repo');
-  const guideDir = path.join(notesDir, 'guide');
+  const introDir = path.join(notesDir, 'intro');
+  const setupDir = path.join(notesDir, 'guide', 'setup');
+  const draftDir = path.join(notesDir, 'secret-draft');
+  const privateDir = path.join(notesDir, 'private-note');
   const emptyDir = path.join(notesDir, 'empty-folder');
 
-  await fs.mkdir(guideDir, { recursive: true });
+  await fs.mkdir(path.join(introDir, '.meta', 'records'), { recursive: true });
+  await fs.mkdir(setupDir, { recursive: true });
+  await fs.mkdir(draftDir, { recursive: true });
+  await fs.mkdir(privateDir, { recursive: true });
   await fs.mkdir(emptyDir, { recursive: true });
 
   await fs.writeFile(
-    path.join(notesDir, 'intro.md'),
+    path.join(introDir, 'index.md'),
     `---
 title: Introduction
 tags:
@@ -102,7 +108,13 @@ const x: number = 42;
   );
 
   await fs.writeFile(
-    path.join(guideDir, 'setup.md'),
+    path.join(introDir, '.meta', 'records', '20261221-note.md'),
+    `---\ntitle: Colocated Meta Note\n---\n\nMETAONLYSENTINEL should never leak to static exports.\n`,
+    'utf8',
+  );
+
+  await fs.writeFile(
+    path.join(setupDir, 'index.md'),
     `---
 title: Setting Up
 tags:
@@ -117,7 +129,7 @@ Run \`mise run dev\` to start the UI.
   );
 
   await fs.writeFile(
-    path.join(notesDir, 'secret-draft.md'),
+    path.join(draftDir, 'index.md'),
     `---
 title: Secret Draft
 status: draft
@@ -133,7 +145,7 @@ Links back to [intro](/notes/intro) but must never appear in static graph or sea
   );
 
   await fs.writeFile(
-    path.join(notesDir, 'private-note.md'),
+    path.join(privateDir, 'index.md'),
     `---
 title: Private Note
 audience: private
@@ -173,7 +185,7 @@ Must never appear in static graph or search.
   await fs.writeFile(path.join(homeDir, 'wikis.json'), JSON.stringify(registry), 'utf8');
   await fs.writeFile(
     path.join(homeDir, 'config.json'),
-    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.27.0' }),
     'utf8',
   );
 
@@ -227,6 +239,8 @@ describe('static export harness — on-disk bundle', () => {
     const setup = idx.find((d) => d.slug === 'guide/setup');
     expect(setup).toBeDefined();
     expect(setup!.tags).toContain('setup');
+    expect(raw).not.toContain('METAONLYSENTINEL');
+    expect(idx.some((d) => d.slug.includes('.meta'))).toBe(false);
   });
 
   it('emits _data/nav-tree.json', async () => {
@@ -235,6 +249,7 @@ describe('static export harness — on-disk bundle', () => {
     expect(Array.isArray(nav)).toBe(true);
     const notesWiki = nav.find((w) => w.wiki.slug === 'notes');
     expect(notesWiki).toBeDefined();
+    expect(raw).not.toContain('.meta');
   });
 
   it('emits _data/graph.json with nodes, the intro→setup edge, and tag hubs', async () => {
@@ -444,17 +459,17 @@ beforeAll(async () => {
 
   const notesDir = path.join(subHome, 'wikis', 'notes', 'repo');
   const refsDir = path.join(subHome, 'wikis', 'refs', 'repo');
-  await fs.mkdir(notesDir, { recursive: true });
-  await fs.mkdir(refsDir, { recursive: true });
+  await fs.mkdir(path.join(notesDir, 'intro'), { recursive: true });
+  await fs.mkdir(path.join(refsDir, 'spec'), { recursive: true });
 
   // notes/intro links cross-wiki to refs/spec (which will be excluded).
   await fs.writeFile(
-    path.join(notesDir, 'intro.md'),
+    path.join(notesDir, 'intro', 'index.md'),
     `---\ntitle: Introduction\n---\n\n# Introduction\n\nSee the [spec](/refs/spec).\n`,
     'utf8',
   );
   await fs.writeFile(
-    path.join(refsDir, 'spec.md'),
+    path.join(refsDir, 'spec', 'index.md'),
     `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-wiki reference.\n`,
     'utf8',
   );
@@ -492,7 +507,7 @@ beforeAll(async () => {
   await fs.writeFile(path.join(subHome, 'wikis.json'), JSON.stringify(registry), 'utf8');
   await fs.writeFile(
     path.join(subHome, 'config.json'),
-    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.27.0' }),
     'utf8',
   );
 

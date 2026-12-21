@@ -7,55 +7,56 @@ import { findWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
 
-type Trie = { [seg: string]: Trie | null };
+interface DirTrie {
+  hasIndex: boolean;
+  children: Map<string, DirTrie>;
+}
 
 // api -------------------------------------------------------------------------
 
 /**
- * Build a nested ArticleNode[] from a flat list of relative file paths.
- * Pure — no I/O. Directories become branches; files become leaves whose `slug`
- * is the relative path without extension. Dirs-first, then alpha (case-insensitive).
+ * Build a nested ArticleNode[] from relative index file paths (`<slug>/index.md`).
+ * Pure — no I/O. Directories with child article directories become branches;
+ * directories with an index file and no child article directories become leaves.
+ * Branches sort first, then leaves, case-insensitive alphabetical.
  */
 export function buildArticleTree(relPaths: string[]): ArticleNode[] {
-  const root: Trie = {};
+  const root: DirTrie = { hasIndex: false, children: new Map() };
   for (const raw of relPaths) {
     const rel = raw.replace(/\\/g, '/').replace(/^\/+/, '');
     if (!rel) continue;
     const segs = rel.split('/');
-    let cur: Trie = root;
-    segs.forEach((seg, i) => {
-      if (i === segs.length - 1) {
-        if (!(seg in cur)) cur[seg] = null;
-      } else {
-        if (cur[seg] === null || !(seg in cur)) cur[seg] = {};
-        cur = cur[seg] as Trie;
+    if (segs.some((seg) => !seg || seg.startsWith('.'))) continue;
+    const file = segs[segs.length - 1];
+    if (!INDEX_RE.test(file)) continue;
+    let cur = root;
+    for (let i = 0; i < segs.length - 1; i++) {
+      const seg = segs[i];
+      let next = cur.children.get(seg);
+      if (!next) {
+        next = { hasIndex: false, children: new Map() };
+        cur.children.set(seg, next);
       }
-    });
+      cur = next;
+    }
+    cur.hasIndex = true;
   }
 
-  const stripExt = (f: string) => f.replace(/\.(mdx?)$/, '');
-
-  const walk = (trie: Trie, parents: string[]): ArticleNode[] => {
-    const entries = Object.entries(trie);
-    const branches = entries.filter(([, v]) => v !== null) as [string, Trie][];
-    const leaves = entries
-      .filter(([, v]) => v === null)
-      .map(([k]) => k)
-      .filter((f) => !INDEX_RE.test(f));
-    branches.sort(([a], [b]) => a.toLowerCase().localeCompare(b.toLowerCase()));
-    leaves.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-
-    const branchNodes: ArticleNode[] = branches.map(([seg, sub]) => ({
-      name: seg,
-      title: seg,
-      slug: [...parents, seg].join('/'),
-      children: walk(sub, [...parents, seg]),
-    }));
-    const leafNodes: ArticleNode[] = leaves.map((file) => {
-      const nameNoExt = stripExt(file);
-      return { name: nameNoExt, title: nameNoExt, slug: [...parents, nameNoExt].join('/') };
-    });
-    return [...branchNodes, ...leafNodes];
+  const walk = (node: DirTrie, parents: string[]): ArticleNode[] => {
+    const branches: ArticleNode[] = [];
+    const leaves: ArticleNode[] = [];
+    for (const [seg, child] of node.children.entries()) {
+      const slug = [...parents, seg].join('/');
+      const grandchildren = walk(child, [...parents, seg]);
+      if (grandchildren.length > 0) {
+        branches.push({ name: seg, title: seg, slug, children: grandchildren });
+      } else if (child.hasIndex) {
+        leaves.push({ name: seg, title: seg, slug });
+      }
+    }
+    branches.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    leaves.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    return [...branches, ...leaves];
   };
 
   return walk(root, []);
@@ -87,9 +88,10 @@ export async function listArticleTree(wiki: string, prefix?: string): Promise<Ar
 }
 
 /**
- * Read and resolve a single article by wiki slug + article slug (relative path
- * without extension). Tries `.mdx` then `.md`, then folder index, guards against
- * path traversal, and splits frontmatter.
+ * Read and resolve a single directory article by wiki slug + article slug.
+ * Resolves only `<slug>/index.mdx`, `<slug>/index.md`, `<slug>/README.mdx`, or
+ * `<slug>/README.md` (no flat-file fallback), guards against traversal and
+ * dot-prefixed segments, and splits frontmatter.
  */
 export async function readArticle(wiki: string, slug: string): Promise<ArticleContent> {
   const entry = await findWiki(wiki);
@@ -97,41 +99,19 @@ export async function readArticle(wiki: string, slug: string): Promise<ArticleCo
   const wikiRoot = path.resolve(entry.path);
 
   const normalized = slug.replace(/\\/g, '/');
-  if (normalized.split('/').some((s) => s === '..')) {
-    throw new InvalidTargetError(slug, 'path traversal detected');
+  const rawSegs = normalized.split('/').filter((s) => s !== '');
+  if (rawSegs.some((s) => s === '..' || s === '.' || s.startsWith('.'))) {
+    throw new InvalidTargetError(slug, 'path traversal or dot-prefixed segment detected');
   }
-  const safeSlug = normalized
-    .split('/')
-    .filter((s) => s !== '' && s !== '.')
-    .join('/');
+  const safeSlug = rawSegs.join('/');
 
   const inJail = (p: string) => p === wikiRoot || p.startsWith(wikiRoot + path.sep);
+  const dir = path.resolve(wikiRoot, safeSlug);
+  if (!inJail(dir)) throw new InvalidTargetError(slug, 'path traversal detected');
 
-  let abs: string | undefined;
-  let isIndex = false;
-  for (const rel of safeSlug ? [`${safeSlug}.mdx`, `${safeSlug}.md`] : []) {
-    const candidate = path.resolve(wikiRoot, rel);
-    if (!inJail(candidate)) throw new InvalidTargetError(slug, 'path traversal detected');
-    try {
-      await fs.access(candidate);
-      abs = candidate;
-      break;
-    } catch {
-      /* try next candidate */
-    }
-  }
-
-  if (!abs) {
-    const dir = path.resolve(wikiRoot, safeSlug);
-    if (inJail(dir)) {
-      const idx = pickIndexFile(await readdirSafe(dir));
-      if (idx) {
-        abs = path.join(dir, idx);
-        isIndex = true;
-      }
-    }
-  }
-  if (!abs) throw new ArticleNotFoundError(`${wiki}/${safeSlug}`);
+  const idx = pickIndexFile(await readdirSafe(dir));
+  if (!idx) throw new ArticleNotFoundError(`${wiki}/${safeSlug}`);
+  const abs = path.join(dir, idx);
 
   const parsed = parseArticle(await fs.readFile(abs, 'utf8'));
   const title = parsed.title?.trim() || (safeSlug ? (safeSlug.split('/').pop() ?? safeSlug) : (entry.title ?? wiki));
@@ -144,7 +124,7 @@ export async function readArticle(wiki: string, slug: string): Promise<ArticleCo
     status: parsed.status,
     body: parsed.body,
     path: abs,
-    isIndex,
+    isIndex: true,
   };
 }
 
@@ -166,7 +146,7 @@ async function collectRelPaths(dir: string, rel = ''): Promise<string[]> {
     const childRel = rel ? `${rel}/${d.name}` : d.name;
     if (d.isDirectory()) {
       out.push(...(await collectRelPaths(path.join(dir, d.name), childRel)));
-    } else if (/\.(mdx?)$/.test(d.name)) {
+    } else if (d.isFile() && INDEX_RE.test(d.name)) {
       out.push(childRel);
     }
   }
@@ -209,13 +189,16 @@ async function cheapMeta(
     const statusM = /^status:\s*(.+)$/m.exec(inner);
     const orderM = /^order:\s*(.+)$/m.exec(inner);
     const title = titleM ? clean(titleM[1]) : undefined;
-    const audience = audienceM && clean(audienceM[1]) === 'private' ? ('private' as const) : undefined;
+    const audience =
+      audienceM && (clean(audienceM[1]) === 'private' || clean(audienceM[1]) === 'system')
+        ? (clean(audienceM[1]) as Audience)
+        : undefined;
     const status = statusM && clean(statusM[1]) === 'draft' ? ('draft' as const) : undefined;
     const orderNum = orderM ? Number(clean(orderM[1])) : NaN;
     const order = Number.isFinite(orderNum) ? orderNum : undefined;
     return { title, audience, status, order };
   } catch {
-    /* unreadable — fall back to filename */
+    /* unreadable — fall back to dirname */
   } finally {
     await handle?.close();
   }
@@ -225,38 +208,25 @@ async function cheapMeta(
 async function enrichTitles(nodes: ArticleNode[], wikiRoot: string): Promise<ArticleNode[]> {
   const enriched = await Promise.all(
     nodes.map(async (node): Promise<ArticleNode> => {
-      if (node.children) {
-        const children = await enrichTitles(node.children, wikiRoot);
-        let title = node.title;
-        let audience = node.audience;
-        let status = node.status;
-        let order = node.order;
-        if (node.slug) {
-          const dir = path.join(wikiRoot, node.slug);
-          const idx = pickIndexFile(await readdirSafe(dir));
-          if (idx) {
-            const meta = await cheapMeta(path.join(dir, idx));
-            title = meta.title ?? title;
-            audience = meta.audience ?? audience;
-            status = meta.status ?? status;
-            order = meta.order ?? order;
-          }
-        }
-        return { ...node, title, audience, status, order, children };
-      }
-      for (const ext of ['.mdx', '.md']) {
-        const meta = await cheapMeta(path.join(wikiRoot, `${node.slug}${ext}`));
-        if (meta.title || meta.audience || meta.status || meta.order != null) {
-          return {
-            ...node,
-            title: meta.title ?? node.title,
-            audience: meta.audience ?? node.audience,
-            status: meta.status ?? node.status,
-            order: meta.order ?? node.order,
-          };
+      const children = node.children ? await enrichTitles(node.children, wikiRoot) : undefined;
+      let title = node.title;
+      let audience = node.audience;
+      let status = node.status;
+      let order = node.order;
+      if (node.slug) {
+        const dir = path.join(wikiRoot, node.slug);
+        const idx = pickIndexFile(await readdirSafe(dir));
+        if (idx) {
+          const meta = await cheapMeta(path.join(dir, idx));
+          title = meta.title ?? title;
+          audience = meta.audience ?? audience;
+          status = meta.status ?? status;
+          order = meta.order ?? order;
         }
       }
-      return node;
+      return children
+        ? { ...node, title, audience, status, order, children }
+        : { ...node, title, audience, status, order };
     }),
   );
   return enriched.sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER));

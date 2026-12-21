@@ -41,19 +41,19 @@ Use the `session-transcript` template (`diffwiki templates list --json`) to writ
 diffwiki article create "transcripts:<project>/<YYYY-MM-DD>-<shortid>" \
   -b "$(cat /tmp/dw-transcript.md)" -t "transcript,<tool>,<project>" --audience system
 ```
-Note the exact relative article path returned (e.g. `<project>/<YYYY-MM-DD>-<shortid>.md`).
+Note the exact relative article path returned (e.g. `<project>/<YYYY-MM-DD>-<shortid>/index.md`).
 
-## 5. Capture verbatim raw session, artifacts, and `.difflab` feedback in `transcripts` metadata
-Read `references/source-capture.md`. Allocate a `history` metadata record attached to the transcript article:
+## 5. Capture verbatim raw session, artifacts, and `.difflab` feedback in colocated `.meta/`
+Read `references/source-capture.md`. Allocate a `session-summary` (or `history`) metadata record attached to the transcript article:
 ```bash
-diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>.md" --template history --json
+diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>" --template session-summary --title "<short session title>" --json
 ```
-1. **Copy or attach the literal raw harness session and session artifacts** into `~/.diffwiki/wikis/transcripts/meta/.meta/attachments/<record-id>/` (redacting any secrets/tokens first) and link them from the metadata record.
-2. **Fill the returned metadata record** (`~/.diffwiki/wikis/transcripts/meta/.meta/records/<record-id>.md`) with:
-   - Exact verbatim user requests and stated rationale from the session,
-   - Verbatim human reviewer comments and `.difflab/plans/*/revisions/*.md` `## Feedback` + `.difflab/reviews/*/REVIEW.md` excerpts,
-   - Key raw tool/command outputs and source snippets with file/line locators, and
-   - Relative links to the attached raw harness session file(s) and session artifacts.
+1. **Copy or attach the literal raw harness session and session artifacts** into `<transcript-article-dir>/.meta/attachments/<record-id>/` (redacting any secrets/tokens first) and link them in bottom `## References` with readable Markdown link titles.
+2. **Fill the returned metadata record** (`<transcript-article-dir>/.meta/records/YYYYMMDD-<slug>.md`) using the four-section structure (`## Summary`, `## Context`, `## Implication`, `## References`):
+   - Exact **verbatim** (zero paraphrasing) user requests and stated rationale from the session,
+   - Verbatim human reviewer comments and `.difflab/plans/*/revisions/*.md` `## Feedback` + `.difflab/reviews/*/REVIEW.md` excerpts with clear Before/After snippets from real commits or plan revisions,
+   - Conceptual takeaways in `## Implication` (diagrams/generalized code where helpful, never an article list; link multi-article captures via carryover `.meta/` links), and
+   - Bottom `## References` linking attached raw harness session files, PRs, commits, and artifacts with readable titles.
 3. Reindex the `transcripts` metadata store:
    ```bash
    diffwiki meta reindex transcripts --json

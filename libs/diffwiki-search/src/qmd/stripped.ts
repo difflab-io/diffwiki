@@ -62,13 +62,22 @@ export async function syncStrippedFile(srcFile: string, mirrorFile: string): Pro
 
 export async function syncStrippedContent(srcRoot: string, mirror: string, statMtime: StatMtimeFn): Promise<void> {
   const files = await walkMarkdown(srcRoot);
+  const expectedRel = new Set<string>();
   for (const srcFile of files) {
     const rel = relative(srcRoot, srcFile);
+    expectedRel.add(rel);
     const mirrorFile = join(mirror, rel);
     const srcMt = await statMtime(srcFile);
     const mirMt = await statMtime(mirrorFile);
     if (mirMt === 0 || mirMt < srcMt) {
       await syncStrippedFile(srcFile, mirrorFile);
+    }
+  }
+  const existingMirrorFiles = await walkAllMarkdown(mirror);
+  for (const mirrorFile of existingMirrorFiles) {
+    const rel = relative(mirror, mirrorFile);
+    if (!expectedRel.has(rel)) {
+      await rm(mirrorFile, { force: true });
     }
   }
 }
@@ -98,6 +107,8 @@ function countNewlines(s: string): number {
   return (s.match(/\n/g) ?? []).length;
 }
 
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
 async function walkMarkdown(root: string): Promise<string[]> {
   const out: string[] = [];
   const walk = async (dir: string): Promise<void> => {
@@ -108,9 +119,30 @@ async function walkMarkdown(root: string): Promise<string[]> {
       return;
     }
     for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && /\.mdx?$/.test(entry.name)) out.push(full);
+      else if (entry.isFile() && INDEX_RE.test(entry.name)) out.push(full);
+    }
+  };
+  await walk(root);
+  return out;
+}
+
+async function walkAllMarkdown(root: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.isFile() && /\.mdx?$/i.test(entry.name)) out.push(full);
     }
   };
   await walk(root);

@@ -35,7 +35,7 @@ Remove obsolete articles with `diffwiki article remove`, or unregister a wiki wi
      diffwiki article remove "<wiki>:<slug>"
      diffwiki article remove "<slug>"
      ```
-   - Report the removed path. Note that `~/.diffwiki/wikis/<wiki>/meta/` stays intact.
+   - Report the removed path (`<slug>/index.md`). Note that colocated `<slug>/.meta/` stays intact on disk so source history is never lost.
 
 ## Wiki Removal Steps
 
@@ -49,7 +49,7 @@ Remove obsolete articles with `diffwiki article remove`, or unregister a wiki wi
    diffwiki remove "<slug>" --delete-clone --json
    diffwiki remove "<slug>" --delete-clone --force --json
    ```
-4. Report the result. `diffwiki remove` never deletes user-managed local checkouts, never deletes `personal`, and always preserves `~/.diffwiki/wikis/<slug>/meta/`.
+4. Report the result. `diffwiki remove` never deletes user-managed local checkouts or `personal`, and leaves wiki files and colocated `.meta/` intact unless `--delete-clone` is explicitly confirmed on a managed clone.
 
 ## Rules
 

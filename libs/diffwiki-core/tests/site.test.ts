@@ -30,17 +30,18 @@ beforeEach(async () => {
   process.env.DIFFWIKI_HOME = home;
   const w = await seedWiki('demo');
   demoPath = w.path;
+  await fs.mkdir(path.join(w.path, 'intro'), { recursive: true });
   await fs.writeFile(
-    path.join(w.path, 'intro.md'),
+    path.join(w.path, 'intro', 'index.md'),
     '---\ntitle: Intro\ntags:\n  - overview\n  - getting-started\n---\n# Intro\n\nHello world.\n',
   );
-  await fs.mkdir(path.join(w.path, 'a', 'b'), { recursive: true });
+  await fs.mkdir(path.join(w.path, 'a', 'b', 'deep'), { recursive: true });
   await fs.writeFile(
-    path.join(w.path, 'a', 'b', 'deep.md'),
+    path.join(w.path, 'a', 'b', 'deep', 'index.md'),
     '---\ntitle: Deep\ntags:\n  - nested\n---\n# Deep\n\nDeep content.\n',
   );
-  await fs.mkdir(path.join(w.path, 'folder'), { recursive: true });
-  await fs.writeFile(path.join(w.path, 'folder', 'child.md'), '---\ntitle: Child\n---\n# Child\n');
+  await fs.mkdir(path.join(w.path, 'folder', 'child'), { recursive: true });
+  await fs.writeFile(path.join(w.path, 'folder', 'child', 'index.md'), '---\ntitle: Child\n---\n# Child\n');
   await fs.writeFile(path.join(w.path, 'index.md'), '---\ntitle: Demo Wiki\n---\n# Demo Wiki\n');
 });
 
@@ -59,8 +60,10 @@ describe('site builders (exporter data)', () => {
 
   it('sorts sibling articles by frontmatter `order` (overriding alphabetical)', async () => {
     const g = await seedWiki('guide');
-    await fs.writeFile(path.join(g.path, 'zeta.md'), '---\ntitle: Zeta\norder: 1\n---\n# Zeta\n');
-    await fs.writeFile(path.join(g.path, 'alpha.md'), '---\ntitle: Alpha\norder: 2\n---\n# Alpha\n');
+    await fs.mkdir(path.join(g.path, 'zeta'), { recursive: true });
+    await fs.mkdir(path.join(g.path, 'alpha'), { recursive: true });
+    await fs.writeFile(path.join(g.path, 'zeta', 'index.md'), '---\ntitle: Zeta\norder: 1\n---\n# Zeta\n');
+    await fs.writeFile(path.join(g.path, 'alpha', 'index.md'), '---\ntitle: Alpha\norder: 2\n---\n# Alpha\n');
     const nav = await buildNavTree();
     const guide = nav.find((w) => w.wiki.slug === 'guide')!;
     expect(guide.nodes.map((n) => n.path)).toEqual(['/guide/zeta', '/guide/alpha']);

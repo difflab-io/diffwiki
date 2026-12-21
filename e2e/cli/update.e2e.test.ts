@@ -186,7 +186,11 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       it('then the JSON report records the upgraded version and applied migration IDs', async () => {
         // Assert
         expect(report.migrations?.toVersion).toBe('0.99.0');
-        expect(report.migrations?.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'collections-to-wikis']);
+        expect(report.migrations?.steps.map((s) => s.id)).toEqual([
+          'first-class-wikis',
+          'article-dirs-and-colocated-meta',
+          'collections-to-wikis',
+        ]);
         expect((await readConfig(home)).version).toBe('0.99.0');
       });
     });
@@ -478,7 +482,11 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       // Assert
       expect(res.ok, res.stderr).toBe(true);
       expect(parsed.status).toBe('planned');
-      expect(parsed.steps.map((s) => s.id)).toEqual(['first-class-wikis', 'collections-to-wikis']);
+      expect(parsed.steps.map((s) => s.id)).toEqual([
+        'first-class-wikis',
+        'article-dirs-and-colocated-meta',
+        'collections-to-wikis',
+      ]);
       expect(await fs.readFile(path.join(home, 'config.json'), 'utf8')).toBe(beforeCfg);
       expect(existsSync(path.join(home, 'migrated'))).toBe(false);
     });
@@ -520,6 +528,66 @@ describe.skipIf(!built)('diffwiki update and migrate CLI e2e', () => {
       expect(res.ok).toBe(false);
       expect(res.stderr).toContain('HomeVersionTooNewError');
       expect(res.stderr).toContain('diffwiki update');
+    });
+  });
+
+  describe('given a 0.26.x home needing migration', () => {
+    let home: string;
+    let wikiDir: string;
+
+    beforeEach(async () => {
+      home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-upd-026-')));
+      wikiDir = path.join(home, 'wikis', 'notes', 'repo');
+      await fs.mkdir(wikiDir, { recursive: true });
+      await fs.writeFile(path.join(wikiDir, 'guide.md'), '---\ntitle: Guide\n---\n# Guide\n', 'utf8');
+      await fs.writeFile(
+        path.join(home, 'wikis.json'),
+        JSON.stringify({
+          version: 2,
+          wikis: [
+            {
+              id: `local:${wikiDir}:.`,
+              slug: 'notes',
+              title: 'Notes',
+              source: { kind: 'local' },
+              path: wikiDir,
+              repoRoot: wikiDir,
+              subPath: '.',
+              managed: true,
+              writable: true,
+              createdAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        }),
+        'utf8',
+      );
+      await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.26.2' }, null, 2), 'utf8');
+    });
+
+    afterEach(async () => {
+      await fs.rm(home, { recursive: true, force: true });
+    });
+
+    describe('when running diffwiki update --migrate-only --json', () => {
+      it('then it applies article-dirs-and-colocated-meta and subsequent CLI commands pass the startup guard', async () => {
+        // Act
+        const migRes = await runPackagedCli(home, ['update', '--migrate-only', '--json']);
+        const parsed = JSON.parse(migRes.stdout) as {
+          mode: string;
+          migrations: { status: string; toVersion: string; steps: Array<{ id: string }> };
+        };
+        const listRes = await runPackagedCli(home, ['list']);
+
+        // Assert
+        expect(migRes.ok, migRes.stderr).toBe(true);
+        expect(parsed.mode).toBe('migrate-only');
+        expect(parsed.migrations.status).toBe('migrated');
+        expect(parsed.migrations.toVersion).toBe('0.27.0');
+        expect(parsed.migrations.steps.map((s) => s.id)).toEqual(['article-dirs-and-colocated-meta']);
+        expect(existsSync(path.join(wikiDir, 'guide', 'index.md'))).toBe(true);
+        expect(listRes.ok, listRes.stderr).toBe(true);
+        expect(listRes.stdout).toContain('notes');
+      });
     });
   });
 });

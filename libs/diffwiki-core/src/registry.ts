@@ -36,6 +36,12 @@ export async function registerWiki(entry: WikiEntry, home = resolveHome()): Prom
     registry.wikis.push(entry);
   }
   await writeRegistry(registry, home);
+  if (!entry.writable) return;
+  try {
+    await fs.access(entry.path);
+  } catch {
+    return;
+  }
   try {
     await ensureWikiMeta(entry);
   } catch (err) {

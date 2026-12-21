@@ -2,9 +2,9 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Content route (/[wiki]/[...slug])', () => {
-  test.describe('intro.md — markdown with code block + mermaid', () => {
+  test.describe('intro/index.md — markdown with code block + mermaid', () => {
     test.beforeEach(async ({ page }) => {
-      // The fixture article is at notes/intro.md → route /notes/intro
+      // The fixture article is at notes/intro/index.md → route /notes/intro
       await page.goto('/notes/intro');
     });
 
@@ -52,9 +52,9 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
     });
   });
 
-  test.describe('guide/setup.mdx — nested file', () => {
+  test.describe('guide/setup/index.mdx — nested article directory', () => {
     test.beforeEach(async ({ page }) => {
-      // Nested article at notes/guide/setup.mdx → route /notes/guide/setup
+      // Nested article at notes/guide/setup/index.mdx → route /notes/guide/setup
       await page.goto('/notes/guide/setup');
     });
 
@@ -89,5 +89,46 @@ test.describe('article status badge (local serve)', () => {
     await page.goto('/notes/intro');
     await expect(page.getByRole('heading', { level: 1, name: /introduction to diffwiki/i }).first()).toBeVisible();
     await expect(page.getByRole('main').getByText('Public', { exact: true })).toBeVisible();
+  });
+});
+
+test.describe('given articles with colocated .meta directories', () => {
+  test.describe('when browsing sidebar, search, and graph in the UI', () => {
+    test('then sidebar navigation omits .meta directories', async ({ page }) => {
+      // Arrange / Act
+      await page.goto('/notes/intro');
+
+      // Assert
+      const navList = page.getByRole('list').first();
+      await expect(navList.getByRole('link', { name: /introduction to diffwiki/i })).toBeVisible();
+      await expect(navList.getByText(/\.meta/i)).toHaveCount(0);
+    });
+
+    test('then search returns the article and excludes .meta sentinel content', async ({ page }) => {
+      // Arrange / Act
+      await page.goto('/search?q=METAONLYSENTINEL');
+
+      // Assert
+      await expect(page.getByText(/no results for/i)).toBeVisible();
+    });
+
+    test('then graph overlay includes directory articles and omits .meta nodes', async ({ page }) => {
+      // Arrange
+      await page.setViewportSize({ width: 1500, height: 900 });
+      await page.goto('/notes/intro');
+      const dialog = page.getByRole('dialog');
+
+      // Act
+      await expect(async () => {
+        await page.getByRole('button', { name: /expand knowledge graph/i }).click();
+        await expect(dialog).toBeVisible({ timeout: 1000 });
+      }).toPass();
+
+      // Assert
+      await expect(
+        dialog.locator('circle', { has: page.locator('title', { hasText: 'Setting Up' }) }).first(),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(dialog.locator('circle', { has: page.locator('title', { hasText: '.meta' }) })).toHaveCount(0);
+    });
   });
 });

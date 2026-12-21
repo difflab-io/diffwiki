@@ -41,7 +41,8 @@ Wait for the user's reply. If the user adds custom topics or changes a target pa
 
 ## 5. Draft approved candidates via `dw-remember`
 For each approved candidate (and any user-added topic):
-- Invoke `dw-remember` with the approved `<wiki>[/<subpath>]:<Title>`, shape, and original evidence packet + metadata record links (`status: draft`).
+- Invoke `dw-remember` with the approved `<wiki>[/<subpath>]:<Title>`, shape, and original evidence packet + colocated `.meta/` carryover links (`status: draft`).
+- Ensure each article's colocated `.meta/` record uses the matching `category: meta` template (`session-learning`, `pr-learning`, `codebase-learning`, `external-source-learning`, `incident-learning`) with `--title`, verbatim quotes, Before/After snippets from commits or `.difflab/plans/*/revisions/*.md`, a conceptual `## Implication` (never an article list), readable Markdown links in bottom `## References`, and `diffwiki meta deprecate` whenever an UPDATE overturns earlier guidance.
 - Ensure `dw-author` and `dw-reviewer` follow `references/technical-writing-guide.md`:
   1. Use `/simple-english` (simple language, short sentences, unambiguous domain diction).
   2. Keep artifacts as terse as possible.

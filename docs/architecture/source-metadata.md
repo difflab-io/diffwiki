@@ -1,196 +1,135 @@
-# Source metadata and provenance — software architecture
+# Source metadata and colocated storage — software architecture
 
 ## Overview
 
-Keep the original evidence behind wiki pages: user requests, session outputs,
-source code, and extracts from external documents. Humans and skills can inspect
-and edit these files without rebuilding an article. The CLI allocates files and
-updates indexes; skills capture evidence and write article drafts.
+Every Diffwiki article is a directory (`<slug>/index.md` or `index.mdx`) with its metadata colocated under `<slug>/.meta/`. Wiki-wide metadata lives under `<wiki-root>/.meta/`. This colocated layout keeps original evidence — user requests, PR review feedback, Before/After snippets, external extracts, and maintenance records — right beside the article while staying invisible to navigation, search, graphs, linting, static exports, and Git sync (deferred to `DIFF-403`).
 
-This feature does not add a metadata viewer, automatic web fetching, pruning
-rules, review states, or a promise that a deleted learning cannot be recreated.
-
-## Requirement
+## Requirements
 
 ### Functional
 
-- Mirror each collection and exact article filename, including `index.md`,
-  `README.md`, nested paths, and MDX files.
-- Store collection-wide sources and sources attached to one article.
-- Provide `history`, `external-source-extract`, and `dream-learning` templates.
-- Index all records, with dream learnings listed separately for easy inspection.
-- Reflect manual record edits and deletions when the user runs `meta reindex`.
-- Keep source metadata outside article navigation, search, graphs, lint, and exports.
+- Store every article as `<slug>/index.md` (or `index.mdx`) with no flat-file read fallback; reject dot-prefixed slug segments such as `.meta` with `InvalidTargetError`.
+- Colocate wiki-wide metadata at `<wiki-root>/.meta/` and article metadata at `<article-dir>/.meta/` (`META.md`, `records/YYYYMMDD-<slug>.md`, `attachments/YYYYMMDD-<slug>/`).
+- Ship 9 bundled `category: meta` templates (`history`, `external-source-extract`, `dream-learning`, `session-summary`, `session-learning`, `pr-learning`, `external-source-learning`, `codebase-learning`, `incident-learning`) and accept user-defined `category: meta` templates dynamically.
+- Support immutable deprecation (`diffwiki meta deprecate`) that sets `status: deprecated`, `deprecated_at`, `deprecated_reason`, and `superseded_by` in YAML frontmatter, preserves the Markdown body byte-for-byte, and separates deprecated records under `## Deprecated` in `META.md`.
+- Exclude `.meta/` from `browse`, `lint`, `diffwiki-graph`, `diffwiki-search` (`native`, `ripgrep`, `qmd`), `watch.ts`, and Git sync (`SYNC_GITIGNORE_ENTRIES`).
+- Migrate existing flat-file wikis and legacy `~/.diffwiki/wikis/<slug>/meta/` stores via the SemVer migration `article-dirs-and-colocated-meta` (`0.24.0 -> 0.27.0`).
 
 ### Non-Functional
 
-- Preserve raw record bytes, code whitespace, human notes, and unknown fields.
-- Keep exact quotes distinct from generated claims. Missing evidence stays unknown.
-- Reject traversal, metadata symlinks, and overlapping article/metadata roots.
-- Retain a saved article or record if a later metadata update fails; report repair steps.
-- Allow user templates to override bundled defaults without being overwritten.
+- Preserve verbatim human quotes, Before/After code snippets, unknown fields, and raw record bytes without article lint or prose tightening.
+- Reject traversal and symlinked paths inside `.meta/`.
+- Keep `article remove` non-destructive to `.meta/`: delete only `index.md` so provenance survives.
+- Retain legacy `~/.diffwiki/wikis/<slug>/meta/` directories byte-for-byte intact during migration and verify copies with SHA-256 checksums.
 
 ## Design
+
+### Storage Layout
+
+```text
+<wiki-root>/
+├── .gitignore                                 # includes .meta/ (sync deferred to DIFF-403)
+├── .meta/
+│   ├── META.md                                # wiki-wide generated index (active + ## Deprecated)
+│   ├── records/
+│   │   └── YYYYMMDD-<slug>.md                 # wiki-wide metadata records
+│   └── attachments/
+│       └── YYYYMMDD-<slug>/                   # raw session logs, diffs, screenshots, extracts
+└── <topic>/
+    └── <article-slug>/
+        ├── index.md                           # or index.mdx
+        └── .meta/
+            ├── META.md                        # article-scoped index (active + ## Deprecated)
+            ├── records/
+            │   └── YYYYMMDD-<slug>.md         # article-scoped metadata records
+            └── attachments/
+                └── YYYYMMDD-<slug>/           # raw files attached to that record
+```
 
 ### Components and Responsibilities
 
 ```mermaid
 flowchart LR
-  human[Human or session evidence] --> skills[dw-remember / dw-learn / dw-dream]
+  evidence[Session, PR, codebase, external evidence] --> skills[dw-remember / dw-learn / dw-dream]
   skills --> cli[diffwiki CLI]
-  cli --> articles[Article and registry APIs]
-  cli --> templates[Effective template resolver]
-  cli --> meta[Core metadata APIs]
-  articles --> meta
-  articles --> content[(Article collections)]
-  meta --> store[(Source metadata store)]
-  templates --> defaults[Bundled templates + user overrides]
-  skills -->|Fill raw records directly| store
-  editor[Human editor] -->|Edit or delete files| store
-  content --> readers[Wiki / search / graph / export]
+  cli --> articles[articles.ts]
+  cli --> templates[templates.ts]
+  cli --> meta[meta.ts]
+  articles --> content["<slug>/index.md"]
+  meta --> colocated["<slug>/.meta/ and <wiki-root>/.meta/"]
+  templates --> defaults[Bundled + user category: meta templates]
+  skills -->|Fill verbatim records| colocated
+  content --> readers[browse / search / graph / lint / watch / export]
 ```
 
-- `meta.ts` owns mirrors, record allocation, and generated indexes. It accepts
-  resolved collection entries, so it does not import the registry.
-- Article writes create empty source manifests. They do not invent source evidence.
-- Skills fill records with exact requests, role-labeled outputs, snippets, and locators.
-- Readers continue to walk article collections, not the metadata store.
+- `articles.ts` creates `<slug>/index.md`, seeds `<slug>/.meta/META.md`, rejects dot-prefixed segments, and removes only `index.md` on `removeArticle`.
+- `meta.ts` allocates `YYYYMMDD-<slug>.md` records (with `-2`, `-3` collision suffixes under exclusive `wx` creation), updates active and `## Deprecated` sections between `<!-- diffwiki:meta:start -->` and `<!-- diffwiki:meta:end -->`, and patches frontmatter-only deprecation metadata via `deprecateMetaRecord()`.
+- Readers (`browse.ts`, `lint.ts`, `diffwiki-graph`, `diffwiki-search` `native`/`ripgrep`/`qmd`, and `apps/wiki` `watch.ts`) skip every dot-prefixed directory and match only directory index files (`index.md`/`index.mdx`/`README.md`/`README.mdx`).
 
-### Data and Control Flow
+### Record Structure and Deprecation
 
-Article creation and evidence capture are separate writes. Creating an article
-ensures its manifest exists; adding metadata does not create or rewrite an article.
+Every bundled `category: meta` template follows a terse Simple English four-section structure:
+
+1. `## Summary` — 1 to 2 sentences explaining what the metadata proves.
+2. `## Context` — `###` subsections per comment or snippet group with **verbatim unparaphrased quotes** and clear `Before` / `After` snippets from PR commits or `.difflab/plans/*/revisions/*.md`.
+3. `## Implication` — conceptual summary or reusable recipe (optional `###` headings, Mermaid diagrams, generalized code); multi-article provenance links via carryover `.meta/` links rather than listing updated articles.
+4. `## References` — bottom section with readable Markdown link titles for external docs, PRs, commits, session locators, carryover `.meta/` records, and `.meta/attachments/` files.
 
 ```mermaid
-sequenceDiagram
-  participant Skill
-  participant CLI
-  participant Articles
-  participant Meta as Metadata store
-  Skill->>Skill: Retain original evidence before drafting
-  Skill->>CLI: article create or update
-  CLI->>Articles: Save article
-  CLI->>Meta: Ensure exact-path manifest
-  Skill->>CLI: meta new collection:exact-file.md --template history --json
-  CLI->>Meta: Allocate record and refresh listings
-  CLI-->>Skill: Record path, mirror path, index paths
-  Skill->>Meta: Fill record with original evidence
-  Skill->>CLI: meta reindex collection
-  CLI->>Meta: Refresh generated listings only
-```
-
-`dw-learn` carries raw evidence through mining into drafts. Session/history inputs
-also live in a hidden `transcripts` article collection; those articles and the raw
-metadata store serve different purposes. A custom transcript summary never replaces
-the original evidence packet. `dw-dream` reads original evidence before maintenance
-and writes one small `dream-learning` record for each actual change. No-op runs write
-no learning. Dry runs write proposals only.
-
-All metadata lives under `${DIFFWIKI_HOME:-~/.diffwiki}/wikis/<slug>/meta`, even when a wiki's Git checkout lives outside `~/.diffwiki`. Back up this tree separately from repo files.
-
-```text
-~/.diffwiki/
-├── templates/*-template.md               # optional user overrides
-└── wikis/
-    └── notes/
-        ├── repo/guide/setup.mdx          # example article (when managed)
-        └── meta/
-            ├── guide/setup.mdx           # exact-path source manifest, not article copy
-            └── .meta/
-                ├── META.md               # raw sources, dream learnings, page links
-                ├── records/
-                │   └── <UTC-time>-<random>.md
-                └── attachments/<record-id>/ # optional convention; user-managed files
+stateDiagram-v2
+  [*] --> Active: diffwiki meta new --template <shape> --title <text>
+  Active --> Deprecated: diffwiki meta deprecate --superseded-by <new> --reason <why>
+  note right of Deprecated: Body bytes unchanged; listed under ## Deprecated in META.md
 ```
 
 ### Interfaces and Contracts
 
-```sh
-diffwiki meta init [wiki] [--json]
-diffwiki meta new <wiki[:exact-file.md]> --template <kind> [--json]
-diffwiki meta reindex [wiki] [--json]
-diffwiki templates list --category article|meta|all --json
-```
+#### CLI Commands (`apps/diffwiki`)
 
-`meta init` inventories actual Markdown/MDX files, including drafts and hidden
-audiences. Repeated runs keep existing files. `meta new` accepts a collection alone
-or an existing exact relative article file; it does not slugify that filename.
-`meta reindex` reads retained metadata collections even after article removal or
-collection unregistration.
+| Command | Purpose | Runtime |
+| --- | --- | --- |
+| `diffwiki meta init [wiki] [--json]` | Seed `<wiki-root>/.meta/META.md` and `<slug>/.meta/META.md` for all articles | Node / CLI |
+| `diffwiki meta new <wiki[:slug-or-path]> --template <shape> [--title <text>] [--json]` | Allocate `YYYYMMDD-<slug>.md` from any bundled or user `category: meta` template | Node / CLI |
+| `diffwiki meta deprecate <wiki>:<record-rel-path> [--superseded-by <path>] [--reason <text>] [--json]` | Mark a record `status: deprecated` in frontmatter without changing body bytes | Node / CLI |
+| `diffwiki meta reindex [wiki] [--json]` | Rebuild generated `META.md` sections (`Active`, `Dream learnings`, `## Deprecated`) | Node / CLI |
+| `diffwiki templates list --category meta [--json]` | List effective bundled and user-defined `category: meta` templates | Node / CLI |
 
-```yaml
----
-kind: history                 # or external-source-extract / dream-learning
-collection: notes
-article_path: guide/setup.mdx  # omit for collection-wide sources
-captured_at: "2026-10-20T12:00:00.000Z"
----
-# Template body filled with evidence
-```
+#### Core API (`diffwiki-core`)
 
-```ts
-// meta new --json
-{ id, path, target, mirror_path?, index_paths }
-// meta init / meta reindex --json
-{ created, kept, index_paths, warnings, errors }
-```
-
-Each record has one optional article target. The collection index links all its
-records; a page manifest links its own records and the collection index. Other
-pages can cite a shared collection record without copying it.
+| Export | Signature | Runtime | Usage |
+| --- | --- | --- | --- |
+| `META_KINDS` | `readonly ['history', 'external-source-extract', 'dream-learning', 'session-summary', 'session-learning', 'pr-learning', 'external-source-learning', 'codebase-learning', 'incident-learning']` | Node | Built-in `category: meta` template kinds |
+| `ensureWikiMeta` | `(entry: Pick<WikiEntry, 'slug' \| 'path'>) => Promise<void>` | Node | Seed `<wiki-root>/.meta/META.md` |
+| `ensureArticleMeta` | `(entry: Pick<WikiEntry, 'slug' \| 'path'>, articleRelPath: string) => Promise<string>` | Node | Seed `<article-dir>/.meta/META.md` |
+| `createMetaRecord` | `(entry, target, kind, opts?: CreateMetaRecordOptions) => Promise<MetaRecordResult>` | Node | Allocate `YYYYMMDD-<slug>.md` with exclusive creation |
+| `deprecateMetaRecord` | `(entry, recordRelPath, opts?: DeprecateMetaOptions) => Promise<MetaRecordResult>` | Node | Patch deprecation frontmatter and reindex |
+| `reindexMeta` | `(entries: readonly Pick<WikiEntry, 'slug' \| 'path'>[]) => Promise<MetaInitResult>` | Node | Scan `.meta/records/*.md` and refresh `META.md` |
 
 ## Implementation
 
-### Templates and evidence
+### Bundled `category: meta` Templates
 
-| Kind | Evidence to capture |
-|---|---|
-| `history` | Near-verbatim user instructions, rationale, role-labeled session output, commands/results, code snippets, and source locations. |
-| `external-source-extract` | URL, source metadata, capture time, exact static excerpts, and any missing or redacted material. |
-| `dream-learning` | The maintenance change, original requests/outputs/snippets, and links to the evidence that caused it. |
+| Kind | Primary signal captured |
+| --- | --- |
+| `session-summary` | End-of-session digest with verbatim user requests, outcomes, and raw session attachments |
+| `session-learning` | Reusable pattern or gotcha discovered during a live session |
+| `pr-learning` | Verbatim human PR/MR or plan-revision feedback with Before/After diffs |
+| `external-source-learning` | Reusable conceptual recipe distilled from external docs, papers, or posts |
+| `codebase-learning` | Codebase pattern or constraint backed by exact file/line excerpts |
+| `incident-learning` | Debugging or production incident with verbatim error evidence and prevention |
+| `history` | Raw chronological session requests, commands, outputs, and rationale |
+| `external-source-extract` | Verbatim static excerpt captured from an external URL with retrieval metadata |
+| `dream-learning` | Maintenance rewrite, merge, or deprecation recorded by `dw-dream` |
 
-The template resolver merges user overrides over bundled files by filename.
-Metadata templates carry `category: meta` and stay out of the default article
-shape list. The CLI strips template discovery fields before writing a record header.
-Skills use the effective path returned by `templates list`, not a guessed bundled path.
+### Migration (`0.24.0 -> 0.27.0`)
 
-Keep source times/locations, unknown fields, redaction markers, and code whitespace.
-External captures preserve what was actually retrieved, not an implied full archive.
-Assistant claims cannot establish facts or user preferences. Article references use
-original URLs or file/session locators, not private metadata paths or placeholders.
-
-### Index updates and recovery
-
-```mermaid
-flowchart TD
-  edit[Human edits or deletes a record] --> scan[meta reindex scans current records]
-  scan --> valid{Valid record header?}
-  valid -->|No| warn[Report warning; omit record from listings]
-  valid -->|Yes| links[Collect collection and page links]
-  links --> replace[Replace generated index sections]
-  replace --> keep[Keep raw records and human notes unchanged]
-```
-
-Only regions between `<!-- diffwiki:meta:start -->` and
-`<!-- diffwiki:meta:end -->` are generated. Index files use temporary-file rename;
-new records use exclusive creation. These are separate filesystem writes, not a
-transaction or locking protocol. A missing generated section is appended; incomplete
-markers report an error. Malformed records and missing manifests produce warnings.
-
-If an article save succeeds but its manifest fails, the error names the saved
-article and suggests `meta init <collection>`. If record allocation succeeds but
-indexing fails, the record stays on disk and the error suggests
-`meta reindex <collection>`. Users repair the file conflict and retry the index step.
-
-Deleting articles does not delete evidence. Users prune learnings by editing or
-deleting files and reindexing; no code tracks dismissal or prevents later recreation.
-Preview/export registry seeding creates no persistent metadata.
+`article-dirs-and-colocated-meta` in `libs/diffwiki-core/src/migrations/article-dirs-and-colocated-meta.ts` converts existing flat `<slug>.md`/`.mdx` leaves in managed and local writable wikis to `<slug>/index.md`/`.mdx`, rewrites relative links outside frontmatter and code blocks, copies legacy `~/.diffwiki/wikis/<slug>/meta/` records and attachments into colocated `.meta/` with updated `article_path` headers, verifies copies via SHA-256 digests, commits only clean moves in managed repos while keeping dirty/untracked files uncommitted and `.meta/` git-ignored, skips read-only wikis with a warning, rolls back newly created targets on conflict or checksum failure, and retains legacy meta directories untouched.
 
 ## References
 
-- [Core metadata implementation](../../packages/diffwiki-core/src/meta.ts)
-- [CLI commands](../../packages/diffwiki-cli/src/cli.ts)
-- [Template resolver](../../packages/diffwiki-core/src/templates.ts)
+- [Core metadata implementation](../../libs/diffwiki-core/src/meta.ts)
+- [Article directory storage](../../libs/diffwiki-core/src/articles.ts)
+- [Colocated metadata migration](../../libs/diffwiki-core/src/migrations/article-dirs-and-colocated-meta.ts)
+- [CLI metadata commands](../../apps/diffwiki/src/cmd/meta.ts)
 - [Shared source-capture rules](../../skills/shared/references/source-capture.md)
-- [Agent skills](../agent-skills.md)
-- [CLI reference](../../wiki/api-docs/cli.md)
+- [Wikis & Git discovery](./wikis.md)
