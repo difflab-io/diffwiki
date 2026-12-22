@@ -50,6 +50,136 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       // Assert
       await expect(page.locator('article svg').first()).toBeVisible({ timeout: 10_000 });
     });
+
+    test('given a GFM table, when rendered in prose, then headers, borders, padding, alignment, and horizontal scroll work cleanly', async ({
+      page,
+    }) => {
+      // Arrange
+      await page.setViewportSize({ width: 1500, height: 900 });
+      const firstWrap = page.locator('article .prose-table').first();
+      const wideWrap = page.locator('article .prose-table').nth(1);
+
+      // Act
+      await expect(firstWrap).toBeVisible();
+      await expect(wideWrap).toBeVisible();
+
+      const metrics = await page.evaluate(() => {
+        const wraps = Array.from(document.querySelectorAll<HTMLElement>('article .prose-table'));
+        const firstTable = wraps[0]?.querySelector('table');
+        const headers = Array.from(firstTable?.querySelectorAll('th') ?? []);
+        const firstCell = firstTable?.querySelector('tbody td');
+        const thead = firstTable?.querySelector('thead');
+        const firstRow = firstTable?.querySelector('tbody tr');
+        const wideWrapEl = wraps[1];
+        return {
+          wrapCount: wraps.length,
+          wrapBorderWidth: wraps[0] ? parseFloat(getComputedStyle(wraps[0]).borderTopWidth) : 0,
+          wrapOverflowX: wraps[0] ? getComputedStyle(wraps[0]).overflowX : '',
+          defaultThAlign: headers[0] ? getComputedStyle(headers[0]).textAlign : '',
+          centerThAlign: headers[1] ? getComputedStyle(headers[1]).textAlign : '',
+          rightThAlign: headers[2] ? getComputedStyle(headers[2]).textAlign : '',
+          theadBg: thead ? getComputedStyle(thead).backgroundColor : '',
+          rowBorderWidth: firstRow ? parseFloat(getComputedStyle(firstRow).borderBottomWidth) : 0,
+          tdVerticalAlign: firstCell ? getComputedStyle(firstCell).verticalAlign : '',
+          tdPaddingTop: firstCell ? parseFloat(getComputedStyle(firstCell).paddingTop) : 0,
+          tdPaddingLeft: firstCell ? parseFloat(getComputedStyle(firstCell).paddingLeft) : 0,
+          wideScrollable: wideWrapEl ? wideWrapEl.scrollWidth > wideWrapEl.clientWidth : false,
+          pageHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+
+      // Assert
+      expect(metrics.wrapCount).toBeGreaterThanOrEqual(2);
+      expect(metrics.wrapBorderWidth).toBeGreaterThan(0);
+      expect(metrics.wrapOverflowX).toBe('auto');
+      expect(metrics.defaultThAlign).toBe('left');
+      expect(metrics.centerThAlign).toBe('center');
+      expect(metrics.rightThAlign).toBe('right');
+      expect(metrics.theadBg).not.toBe('rgba(0, 0, 0, 0)');
+      expect(metrics.rowBorderWidth).toBeGreaterThan(0);
+      expect(metrics.tdVerticalAlign).toBe('top');
+      expect(metrics.tdPaddingTop).toBeGreaterThanOrEqual(8);
+      expect(metrics.tdPaddingLeft).toBeGreaterThanOrEqual(10);
+      expect(metrics.wideScrollable).toBe(true);
+      expect(metrics.pageHorizontalOverflow).toBe(false);
+    });
+
+    test('given article tags, when viewed in light and dark modes, then tags render as bordered pills distinct from inline code', async ({
+      page,
+    }) => {
+      // Arrange
+      const tagsContainer = page.getByTestId('article-tags');
+      await expect(tagsContainer).toBeVisible();
+
+      const inspectStyles = () =>
+        page.evaluate(() => {
+          const tag = document.querySelector<HTMLElement>('[data-testid="article-tags"] span');
+          const code = document.querySelector<HTMLElement>('article p code');
+          if (!tag || !code) return null;
+          const tagStyle = getComputedStyle(tag);
+          const codeStyle = getComputedStyle(code);
+          return {
+            tagRadius: parseFloat(tagStyle.borderTopLeftRadius),
+            codeRadius: parseFloat(codeStyle.borderTopLeftRadius),
+            tagBorderWidth: parseFloat(tagStyle.borderTopWidth),
+            tagBorderColor: tagStyle.borderTopColor,
+            tagBg: tagStyle.backgroundColor,
+          };
+        });
+
+      // Act — light mode
+      await page.evaluate(() => document.documentElement.classList.remove('dark'));
+      const light = await inspectStyles();
+
+      // Act — dark mode
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+      const dark = await inspectStyles();
+
+      // Assert
+      for (const sample of [light, dark]) {
+        expect(sample).not.toBeNull();
+        expect(sample!.tagRadius).toBeGreaterThan(sample!.codeRadius * 2);
+        expect(sample!.tagBorderWidth).toBeGreaterThan(0);
+        expect(sample!.tagBorderColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(sample!.tagBg).not.toBe('rgba(0, 0, 0, 0)');
+      }
+    });
+
+    test('given a long desktop article, when scrolling down, then the right gutter stays pinned without clipping', async ({
+      page,
+    }) => {
+      // Arrange
+      await page.setViewportSize({ width: 1500, height: 900 });
+      const aside = page.locator('aside[aria-label="Page context"]');
+      await expect(aside).toBeVisible();
+      const before = await aside.boundingBox();
+      expect(before).not.toBeNull();
+
+      // Act
+      await page.evaluate(() => window.scrollTo(0, 800));
+      const scrollState = await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>('aside[aria-label="Page context"]');
+        const rect = el?.getBoundingClientRect();
+        const graph = el?.querySelector('svg[aria-label="Knowledge graph"]');
+        const toc = el?.querySelector('nav[aria-label="Table of contents"]');
+        return {
+          scrollY: window.scrollY,
+          top: rect?.top ?? -999,
+          right: rect?.right ?? 9999,
+          viewportWidth: window.innerWidth,
+          graphVisible: Boolean(graph && graph.getBoundingClientRect().bottom > 0),
+          tocVisible: Boolean(toc && toc.getBoundingClientRect().bottom > 0),
+        };
+      });
+
+      // Assert
+      expect(scrollState.scrollY).toBeGreaterThanOrEqual(400);
+      expect(scrollState.top).toBeGreaterThanOrEqual(60);
+      expect(scrollState.top).toBeLessThanOrEqual(110);
+      expect(scrollState.right).toBeLessThanOrEqual(scrollState.viewportWidth);
+      expect(scrollState.graphVisible).toBe(true);
+      expect(scrollState.tocVisible).toBe(true);
+    });
   });
 
   test.describe('guide/setup.mdx — nested file', () => {

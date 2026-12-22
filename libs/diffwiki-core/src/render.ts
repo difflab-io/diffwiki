@@ -81,7 +81,8 @@ export async function renderArticle(body: string, ctx: RenderContext): Promise<R
     .use(rehypeCollectLinks, links, ctx)
     .use(rehypeStripLeadingH1)
     .use(rehypeMarkMermaid)
-    .use(rehypeRewriteLinks, ctx);
+    .use(rehypeRewriteLinks, ctx)
+    .use(rehypeWrapTables);
   const parsed = preProcessor.parse(body);
   const hast = (await preProcessor.run(parsed)) as Root;
   const highlighted = (await shikiProcessor.run(hast)) as Root;
@@ -254,6 +255,29 @@ function rehypeMarkMermaid() {
       const source = hastToString(code);
       node.properties = { className: ['mermaid'] };
       node.children = [{ type: 'text', value: source }];
+    });
+  };
+}
+
+function rehypeWrapTables() {
+  return (tree: Root) => {
+    visit(tree, 'element', (node: Element, index, parent) => {
+      if (node.tagName !== 'table' || !parent || index == null) return;
+      const parentClasses =
+        parent.type === 'element' && Array.isArray(parent.properties?.className)
+          ? (parent.properties.className as string[])
+          : [];
+      if (parent.type === 'element' && parent.tagName === 'div' && parentClasses.includes('prose-table')) {
+        return;
+      }
+      const wrapper: Element = {
+        type: 'element',
+        tagName: 'div',
+        properties: { className: ['prose-table'] },
+        children: [node],
+      };
+      parent.children[index] = wrapper;
+      return [SKIP, index + 1];
     });
   };
 }

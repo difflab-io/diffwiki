@@ -101,3 +101,18 @@ describe('renderArticle code fences', () => {
     expect(html).toContain('<pre class="shiki');
   });
 });
+
+describe('given markdown with a GFM table', () => {
+  it('when rendered, then the table is wrapped in a single .prose-table container', async () => {
+    // Arrange
+    const markdown = ['| Runner | Score |', '| :--- | ---: |', '| Vitest | 100 |'].join('\n');
+
+    // Act
+    const { html } = await renderArticle(markdown, ctx('intro'));
+
+    // Assert
+    expect(html).toContain('<div class="prose-table"><table>');
+    expect(html).toContain('</table></div>');
+    expect(html.match(/class="prose-table"/g)).toHaveLength(1);
+  });
+});
