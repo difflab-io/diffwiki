@@ -59,6 +59,125 @@ async function listTree(root: string, rel = ''): Promise<string[]> {
   return out;
 }
 
+async function renderVisualTree(root: string, label: string, prefix = ''): Promise<string[]> {
+  const lines = prefix === '' ? [`${label}/`] : [];
+  const items = (await fs.readdir(root, { withFileTypes: true }))
+    .filter((item) => item.name !== '.git' && item.name !== 'logs')
+    .sort((a, b) => {
+      if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const isLast = i === items.length - 1;
+    const branch = isLast ? '└── ' : '├── ';
+    const childPrefix = `${prefix}${isLast ? '    ' : '│   '}`;
+    if (item.isDirectory()) {
+      lines.push(`${prefix}${branch}${item.name}/`);
+      lines.push(...(await renderVisualTree(path.join(root, item.name), item.name, childPrefix)));
+    } else {
+      lines.push(`${prefix}${branch}${item.name}`);
+    }
+  }
+  return lines;
+}
+
+function renderUnifiedDiff(beforeLabel: string, afterLabel: string, beforeText: string, afterText: string): string[] {
+  const beforeLines = beforeText.trimEnd().split('\n');
+  const afterLines = afterText.trimEnd().split('\n');
+  const out = [`--- ${beforeLabel}`, `+++ ${afterLabel}`];
+  let i = 0;
+  let j = 0;
+  while (i < beforeLines.length || j < afterLines.length) {
+    if (i < beforeLines.length && j < afterLines.length && beforeLines[i] === afterLines[j]) {
+      out.push(`  ${beforeLines[i]}`);
+      i++;
+      j++;
+      continue;
+    }
+    const nextMatchInAfter = i < beforeLines.length ? afterLines.indexOf(beforeLines[i]!, j) : -1;
+    const nextMatchInBefore = j < afterLines.length ? beforeLines.indexOf(afterLines[j]!, i) : -1;
+    if (nextMatchInAfter !== -1 && (nextMatchInBefore === -1 || nextMatchInAfter - j <= nextMatchInBefore - i)) {
+      while (j < nextMatchInAfter) {
+        out.push(`+ ${afterLines[j]}`);
+        j++;
+      }
+    } else if (nextMatchInBefore !== -1) {
+      while (i < nextMatchInBefore) {
+        out.push(`- ${beforeLines[i]}`);
+        i++;
+      }
+    } else {
+      if (i < beforeLines.length) {
+        out.push(`- ${beforeLines[i]}`);
+        i++;
+      }
+      if (j < afterLines.length) {
+        out.push(`+ ${afterLines[j]}`);
+        j++;
+      }
+    }
+  }
+  return out;
+}
+
+const LOG_BADGE: Record<string, { emoji: string; level: string }> = {
+  TRACE: { emoji: '⚪', level: 'TRACE' },
+  DEBUG: { emoji: '⚪', level: 'DEBUG' },
+  INFO: { emoji: '🔵', level: 'INFO' },
+  WARNING: { emoji: '🟡', level: 'WARN' },
+  WARN: { emoji: '🟡', level: 'WARN' },
+  ERROR: { emoji: '🔴', level: 'ERROR' },
+  FATAL: { emoji: '💥', level: 'FATAL' },
+};
+
+function summarizeLogProps(props: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'home' || k === 'path') continue;
+    if (Array.isArray(v)) {
+      parts.push(`${k}=${v.join(',')}`);
+    } else if (v !== undefined && v !== null) {
+      parts.push(`${k}=${String(v)}`);
+    }
+  }
+  return parts.length > 0 ? ` (${parts.join(' ')})` : '';
+}
+
+function formatPrettyLog(rawFileLog: string, stderrLog: string): string {
+  const tsRe = /^\d{4}-\d{2}-\d{2}\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+\+00:00\s+\[[A-Z]+\]\s+([^:]+):\s*(.*)$/;
+  const stderrRe = /^([A-Z]+)\s+\[([^\]]+)\]\s+([^{]+?)(?:\s+(\{.*\}))?$/;
+
+  const timestamps = rawFileLog
+    .split('\n')
+    .map((l) => tsRe.exec(l.trim())?.[1] ?? null)
+    .filter((t): t is string => t !== null);
+
+  const stderrLines = stderrLog
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  return stderrLines
+    .map((line, idx) => {
+      const m = stderrRe.exec(line);
+      if (!m) return line;
+      const [, lvl, mod, msg, rawJson] = m;
+      const badge = LOG_BADGE[lvl!] ?? { emoji: '⚪', level: lvl! };
+      const ts = timestamps[idx] ?? timestamps[timestamps.length - 1] ?? '00:00:00.000';
+      let suffix = '';
+      if (rawJson) {
+        try {
+          suffix = summarizeLogProps(JSON.parse(rawJson) as Record<string, unknown>);
+        } catch {
+          suffix = '';
+        }
+      }
+      return `${badge.emoji} ${badge.level}|${ts}: [${mod}] ${msg!.trim()}${suffix}`;
+    })
+    .join('\n');
+}
+
 describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
   beforeAll(async () => {
     await fs.mkdir(OUTPUT_DIR, { recursive: true });
@@ -596,52 +715,62 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
       );
 
       env = { ...process.env, DIFFWIKI_HOME: homeDir };
-      const beforeTree = await listTree(homeDir);
+      const beforeTree = await renderVisualTree(path.join(homeDir, 'wikis', 'personal'), 'wikis/personal');
       const beforeRecordText = await fs.readFile(legacyRecFile, 'utf8');
+      const beforeLegacyKeyText = await fs.readFile(legacyArticleKeyRecFile, 'utf8');
+      const beforeIntroText = await fs.readFile(path.join(managedRepo, 'intro.md'), 'utf8');
       guardRes = await runCli(['list'], env);
       dryRunRes = await runCli(['migrate', '--dry-run', '--json'], env);
       migrateRes = await runCli(['--log', 'debug', 'migrate', '--json'], env);
       secondRunRes = await runCli(['migrate', '--json'], env);
 
-      const afterTree = await listTree(homeDir);
+      const afterTree = await renderVisualTree(path.join(homeDir, 'wikis', 'personal'), 'wikis/personal');
       const colocatedRecFile = path.join(managedRepo, 'guide', 'setup', '.meta', 'records', '20261201-note.md');
-      const colocatedAttFile = path.join(
-        managedRepo,
-        'guide',
-        'setup',
-        '.meta',
-        'attachments',
-        '20261201-note',
-        'evidence.txt',
-      );
+      const colocatedLegacyKeyFile = path.join(managedRepo, 'intro', '.meta', 'records', '20261202-legacy-key.md');
+      const colocatedIntroFile = path.join(managedRepo, 'intro', 'index.md');
       const afterRecordText = await fs.readFile(colocatedRecFile, 'utf8');
+      const afterLegacyKeyText = await fs.readFile(colocatedLegacyKeyFile, 'utf8');
+      const afterIntroText = await fs.readFile(colocatedIntroFile, 'utf8');
       const articleManifest = await fs.readFile(path.join(managedRepo, 'guide', 'setup', '.meta', 'META.md'), 'utf8');
-      const wikiManifest = await fs.readFile(path.join(managedRepo, '.meta', 'META.md'), 'utf8');
-      const colocatedAttHash = await sha256File(colocatedAttFile);
+      const rawDebugLog = await fs.readFile(path.join(homeDir, 'logs', 'diffwiki.log'), 'utf8');
+
       await fs.writeFile(
         path.join(OUTPUT_DIR, 'colocated-meta-before-after.log'),
         [
-          '=== BEFORE (0.24.0 flat layout + wikis/<slug>/meta) ===',
+          '--- [tree] Before (0.24.0 flat layout + central wikis/personal/meta) ---',
           ...beforeTree,
           '',
-          '--- BEFORE record: wikis/personal/meta/.meta/records/20261201-note.md ---',
-          beforeRecordText.trimEnd(),
-          `--- BEFORE attachment SHA-256: ${legacyAttachmentHash} ---`,
-          '',
-          '=== AFTER (0.27.0 directory layout + colocated .meta/) ===',
+          '--- [tree] After (0.27.0 article dirs + colocated .meta/) ---',
           ...afterTree,
           '',
-          '--- AFTER record: wikis/personal/repo/guide/setup/.meta/records/20261201-note.md ---',
-          afterRecordText.trimEnd(),
-          `--- AFTER attachment SHA-256: ${colocatedAttHash} (match=${colocatedAttHash === legacyAttachmentHash}) ---`,
+          '--- [diff] Metadata record rewrite (article_path + collection -> wiki) ---',
+          ...renderUnifiedDiff(
+            'wikis/personal/meta/.meta/records/20261201-note.md',
+            'wikis/personal/repo/guide/setup/.meta/records/20261201-note.md',
+            beforeRecordText,
+            afterRecordText,
+          ),
           '',
-          '--- GENERATED article manifest: wikis/personal/repo/guide/setup/.meta/META.md ---',
+          '--- [diff] Legacy article: key normalized to article_path: ---',
+          ...renderUnifiedDiff(
+            'wikis/personal/meta/.meta/records/20261202-legacy-key.md',
+            'wikis/personal/repo/intro/.meta/records/20261202-legacy-key.md',
+            beforeLegacyKeyText,
+            afterLegacyKeyText,
+          ),
+          '',
+          '--- [diff] Article relative link rewrite (fenced code untouched) ---',
+          ...renderUnifiedDiff('repo/intro.md', 'repo/intro/index.md', beforeIntroText, afterIntroText),
+          '',
+          '--- [generated] repo/guide/setup/.meta/META.md ---',
           articleManifest.trimEnd(),
           '',
-          '--- GENERATED wiki manifest: wikis/personal/repo/.meta/META.md ---',
-          wikiManifest.trimEnd(),
-          '',
         ].join('\n'),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(OUTPUT_DIR, 'colocated-meta-migrate.pretty.log'),
+        `${formatPrettyLog(rawDebugLog, migrateRes.stderr)}\n`,
         'utf8',
       );
     });
@@ -779,16 +908,20 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         expect(cfg.appliedMigrations?.map((m) => m.id)).toEqual(['article-dirs-and-colocated-meta']);
       });
 
-      it('then writes colocated-meta-before-after.log to e2e/outputs/cli/migrate/', async () => {
+      it('then writes visual tree, unified diffs, and pretty debug log to e2e/outputs/cli/migrate/', async () => {
         // Arrange & Act
         const logOut = await fs.readFile(path.join(OUTPUT_DIR, 'colocated-meta-before-after.log'), 'utf8');
+        const prettyLog = await fs.readFile(path.join(OUTPUT_DIR, 'colocated-meta-migrate.pretty.log'), 'utf8');
 
         // Assert
-        expect(logOut).toContain('=== BEFORE (0.24.0 flat layout + wikis/<slug>/meta) ===');
-        expect(logOut).toContain('=== AFTER (0.27.0 directory layout + colocated .meta/) ===');
-        expect(logOut).toContain('article_path: guide/setup.md');
-        expect(logOut).toContain('article_path: guide/setup/index.md');
-        expect(logOut).toContain('match=true');
+        expect(logOut).toContain('├── ');
+        expect(logOut).toContain('- article_path: guide/setup.md');
+        expect(logOut).toContain('+ article_path: guide/setup/index.md');
+        expect(logOut).toContain('- article: intro.md');
+        expect(logOut).toContain('+ article_path: intro/index.md');
+        expect(prettyLog).toContain('⚪ DEBUG|');
+        expect(prettyLog).toContain('wiki=personal');
+        expect(prettyLog).toContain('convertedArticles=');
       });
 
       it('when running diffwiki migrate a second time, then it reports up-to-date', () => {
