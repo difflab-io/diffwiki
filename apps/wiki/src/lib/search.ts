@@ -28,7 +28,7 @@ export function hitToResult(hit: QueryHit, wikis: WikiEntry[]): SearchResultItem
 
   return {
     wiki: hit.wiki,
-    slug: toSlug(path.basename(hit.path)),
+    slug: fallbackSlug(hit.path),
     title: hit.title,
     snippet: hit.snippet,
     rawChunk: hit.rawChunk,
@@ -41,6 +41,20 @@ export function hitToResult(hit: QueryHit, wikis: WikiEntry[]): SearchResultItem
 
 // helpers ---------------------------------------------------------------------
 
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
 function toSlug(relPath: string): string {
-  return relPath.replace(/\\/g, '/').replace(/\.mdx?$/i, '');
+  const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const stripped = norm.replace(/(?:^|\/)(?:index|readme)\.mdx?$/i, '');
+  if (stripped !== norm) return stripped;
+  return norm.replace(/\.mdx?$/i, '');
+}
+
+function fallbackSlug(filePath: string): string {
+  const base = path.basename(filePath);
+  if (INDEX_RE.test(base)) {
+    const parent = path.basename(path.dirname(filePath));
+    if (parent && parent !== '.' && parent !== path.sep) return parent;
+  }
+  return toSlug(base);
 }

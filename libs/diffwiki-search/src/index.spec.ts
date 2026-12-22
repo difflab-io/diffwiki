@@ -12,8 +12,18 @@ import {
   query,
   search,
 } from './index';
+import { newestMdMtime } from './qmd/engine';
+import { rebuildStrippedMirror } from './qmd/stripped';
 
 let home: string;
+
+async function writeArticle(wikiDir: string, slug: string, content: string, ext = 'md'): Promise<string> {
+  const dir = slug ? path.join(wikiDir, slug) : wikiDir;
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `index.${ext}`);
+  await fs.writeFile(file, content, 'utf8');
+  return file;
+}
 
 async function seedWiki(slug: string, audience?: Audience): Promise<WikiEntry> {
   const dir = path.join(home, 'wikis', slug, 'repo');
@@ -56,11 +66,7 @@ describe('given diffwiki-search unified API', () => {
   it('when searching with an unknown engine, then falls back to native BM25 and reports error', async () => {
     // Arrange
     const kb = await seedWiki('kb');
-    await fs.writeFile(
-      path.join(kb.path, 'guide.md'),
-      '---\ntitle: Search Guide\ntags: [bm25]\n---\n\nRank tokens.',
-      'utf8',
-    );
+    await writeArticle(kb.path, 'guide', '---\ntitle: Search Guide\ntags: [bm25]\n---\n\nRank tokens.');
 
     // Act
     const outcome = await search('rank tokens', { engine: 'nonexistent' });
@@ -76,8 +82,8 @@ describe('given diffwiki-search unified API', () => {
     // Arrange
     const kb = await seedWiki('kb');
     const sys = await seedWiki('transcripts', 'system');
-    await fs.writeFile(path.join(kb.path, 'a.md'), '# Public\n\nneedle', 'utf8');
-    await fs.writeFile(path.join(sys.path, 'b.md'), '# Secret\n\nneedle', 'utf8');
+    await writeArticle(kb.path, 'a', '# Public\n\nneedle');
+    await writeArticle(sys.path, 'b', '# Secret\n\nneedle');
 
     // Act
     const defaultOutcome = await search('needle', { engine: 'native' });
@@ -92,18 +98,10 @@ describe('given diffwiki-search unified API', () => {
     // Arrange
     const kb = await seedWiki('kb');
     const sys = await seedWiki('sys', 'system');
-    await fs.writeFile(
-      path.join(kb.path, 'pub.md'),
-      '---\ntitle: Public Doc\ntags: [pub]\n---\n\nvisible body',
-      'utf8',
-    );
-    await fs.writeFile(
-      path.join(kb.path, 'priv.md'),
-      '---\ntitle: Private Doc\naudience: private\n---\n\nhidden',
-      'utf8',
-    );
-    await fs.writeFile(path.join(kb.path, 'draft.md'), '---\ntitle: Draft Doc\nstatus: draft\n---\n\nhidden', 'utf8');
-    await fs.writeFile(path.join(sys.path, 's.md'), '---\ntitle: System Doc\n---\n\nhidden', 'utf8');
+    await writeArticle(kb.path, 'pub', '---\ntitle: Public Doc\ntags: [pub]\n---\n\nvisible body');
+    await writeArticle(kb.path, 'priv', '---\ntitle: Private Doc\naudience: private\n---\n\nhidden');
+    await writeArticle(kb.path, 'draft', '---\ntitle: Draft Doc\nstatus: draft\n---\n\nhidden');
+    await writeArticle(sys.path, 's', '---\ntitle: System Doc\n---\n\nhidden');
 
     // Act
     const index = await buildPublishableSearchIndex({ staticMode: true });
@@ -155,6 +153,53 @@ describe('given diffwiki-search unified API', () => {
       engine: 'ripgrep',
       indexed: 0,
       skippedReason: 'search engine "ripgrep" does not require an index',
+    });
+  });
+
+  describe('when articles have colocated .meta directories', () => {
+    it('then native, ripgrep, and qmd mirror pipelines all exclude .meta records and index only article index files', async () => {
+      // Arrange
+      const kb = await seedWiki('kb');
+      await writeArticle(kb.path, 'guide', '---\ntitle: Guide Article\n---\n\nARTICLETOKEN777 content.');
+      await fs.mkdir(path.join(kb.path, 'guide', '.meta', 'records'), { recursive: true });
+      await fs.writeFile(
+        path.join(kb.path, 'guide', '.meta', 'records', '20261221-note.md'),
+        '# Meta Record\n\nMETASENTINEL999 secret metadata\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(kb.path, 'guide', '.meta', 'META.md'),
+        '# Guide Meta\n\nMETASENTINEL999 manifest\n',
+        'utf8',
+      );
+      await fs.mkdir(path.join(kb.path, '.meta', 'records'), { recursive: true });
+      await fs.writeFile(
+        path.join(kb.path, '.meta', 'records', '20261221-wiki.md'),
+        '# Wiki Meta\n\nMETASENTINEL999 wiki-level metadata\n',
+        'utf8',
+      );
+      const qmdMirror = path.join(home, 'qmd-mirror');
+
+      // Act
+      const nativeSentinel = await search('METASENTINEL999', { engine: 'native' });
+      const nativeArticle = await search('ARTICLETOKEN777', { engine: 'native' });
+      const rgSentinel = await search('METASENTINEL999', { engine: 'ripgrep' });
+      const rgArticle = await search('ARTICLETOKEN777', { engine: 'ripgrep' });
+      const mirrored = await rebuildStrippedMirror(kb.path, qmdMirror);
+      const mtimeBeforeMetaTouch = await newestMdMtime([kb.path]);
+      const future = new Date(Date.now() + 60_000);
+      await fs.utimes(path.join(kb.path, 'guide', '.meta', 'records', '20261221-note.md'), future, future);
+      await fs.utimes(path.join(kb.path, '.meta', 'records', '20261221-wiki.md'), future, future);
+      const mtimeAfterMetaTouch = await newestMdMtime([kb.path]);
+
+      // Assert
+      expect(nativeSentinel.hits).toHaveLength(0);
+      expect(nativeArticle.hits.map((h) => h.title)).toEqual(['Guide Article']);
+      expect(rgSentinel.hits).toHaveLength(0);
+      expect(rgArticle.hits.map((h) => h.title)).toEqual(['Guide Article']);
+      expect(mirrored.map((entry) => entry.relPath.replace(/\\/g, '/'))).toEqual(['guide/index.md']);
+      expect(mtimeBeforeMetaTouch).toBeGreaterThan(0);
+      expect(mtimeAfterMetaTouch).toBe(mtimeBeforeMetaTouch);
     });
   });
 });

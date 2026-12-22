@@ -30,10 +30,10 @@ const wikis: WikiEntry[] = [
 ];
 
 describe('hitToResult', () => {
-  it('maps an absolute path under a known wiki to a relative, extension-less slug', () => {
+  it('maps a directory article index path under a known wiki to its clean route slug', () => {
     const hit: QueryHit = {
       wiki: 'notes',
-      path: '/home/u/.diffwiki/wikis/notes/repo/guide/setup.mdx',
+      path: '/home/u/.diffwiki/wikis/notes/repo/guide/setup/index.mdx',
       title: 'Setting Up',
       tags: ['setup'],
     };
@@ -45,20 +45,27 @@ describe('hitToResult', () => {
     });
   });
 
-  it('strips a top-level .md extension', () => {
-    const hit: QueryHit = {
+  it('maps a top-level article directory index.md and wiki root index.md cleanly', () => {
+    const leafHit: QueryHit = {
       wiki: 'notes',
-      path: '/home/u/.diffwiki/wikis/notes/repo/intro.md',
+      path: '/home/u/.diffwiki/wikis/notes/repo/intro/index.md',
       title: 'Introduction',
       tags: [],
     };
-    expect(hitToResult(hit, wikis).slug).toBe('intro');
+    const rootHit: QueryHit = {
+      wiki: 'notes',
+      path: '/home/u/.diffwiki/wikis/notes/repo/index.md',
+      title: 'Notes',
+      tags: [],
+    };
+    expect(hitToResult(leafHit, wikis).slug).toBe('intro');
+    expect(hitToResult(rootHit, wikis).slug).toBe('');
   });
 
   it('matches an in-repo wiki at an arbitrary path outside ~/.diffwiki', () => {
     const hit: QueryHit = {
       wiki: 'myrepo-wiki',
-      path: '/home/u/projects/myrepo/.wiki/architecture.md',
+      path: '/home/u/projects/myrepo/.wiki/architecture/index.md',
       title: 'Architecture',
       tags: [],
     };
@@ -67,10 +74,10 @@ describe('hitToResult', () => {
     expect(result.slug).toBe('architecture');
   });
 
-  it('falls back to basename when the hit path is not under any registered wiki', () => {
+  it('falls back to the parent directory name when an index hit path is not under any registered wiki', () => {
     const hit: QueryHit = {
       wiki: 'ghost',
-      path: '/somewhere/completely/different/orphan.md',
+      path: '/somewhere/completely/different/orphan/index.md',
       title: 'Orphan',
       tags: [],
     };
@@ -85,7 +92,7 @@ describe('hitToResult', () => {
   it('forwards snippet when provided by a plugin', () => {
     const hit: QueryHit = {
       wiki: 'notes',
-      path: '/home/u/.diffwiki/wikis/notes/repo/intro.md',
+      path: '/home/u/.diffwiki/wikis/notes/repo/intro/index.md',
       title: 'Intro',
       tags: [],
       snippet: 'Welcome to diffwiki…',

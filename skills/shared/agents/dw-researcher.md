@@ -15,9 +15,9 @@ Process:
 4. Verify each source: open it (WebFetch) and confirm it actually supports the point. Discard anything you could not open or that is stale/marketing.
 5. Return the actual relevant excerpts and code snippets, with enough surrounding context. Preserve their text and whitespace. Include retrieval time, requested/resolved URL, document version/date when known, and heading/page/line locators. For code, include repository, file, line range, commit when known, and local changes. Mark failed retrievals, extraction changes, omissions, and unknown fields. Do not replace evidence with inferred facts.
 
-Return a markdown list, newest/most-authoritative first:
-`- [Title](url) — <one line: exactly what this supports>`
-Plus, under a `## Raw excerpts` heading, the original excerpts/snippets and their provenance. The caller stores these through `references/source-capture.md` before discarding the research packet.
+Return a markdown list, newest/most-authoritative first, using readable Markdown link titles (ready for bottom `## References` sections):
+`- [Readable Title](url) — <one line: exactly what this supports>`
+Plus, under a `## Raw excerpts` heading, the verbatim unparaphrased excerpts/snippets and their provenance. The caller stores these in colocated `.meta/` records (`external-source-extract` / `external-source-learning`) through `references/source-capture.md` before discarding the research packet.
 
 Rules:
 

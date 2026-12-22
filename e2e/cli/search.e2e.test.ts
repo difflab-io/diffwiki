@@ -69,7 +69,8 @@ describe.skipIf(!built)('when searching via CLI', () => {
     repo = path.join(tmp, 'repo');
     const emptyBinDir = path.join(tmp, 'bin-empty');
 
-    await fs.mkdir(path.join(repo, 'wiki', 'guides'), { recursive: true });
+    await fs.mkdir(path.join(repo, 'wiki', 'intro', '.meta', 'records'), { recursive: true });
+    await fs.mkdir(path.join(repo, 'wiki', 'guides', 'providers'), { recursive: true });
     await fs.mkdir(emptyBinDir, { recursive: true });
     if (hostWhich) {
       await fs.symlink(hostWhich, path.join(emptyBinDir, 'which'));
@@ -86,12 +87,17 @@ describe.skipIf(!built)('when searching via CLI', () => {
       stdio: 'ignore',
     });
     await fs.writeFile(
-      path.join(repo, 'wiki', 'intro.md'),
+      path.join(repo, 'wiki', 'intro', 'index.md'),
       '---\ntitle: Search Overview\ntags:\n  - bm25\n---\n\nBuilt-in BM25 search works without plugins.\n',
       'utf8',
     );
     await fs.writeFile(
-      path.join(repo, 'wiki', 'guides', 'providers.md'),
+      path.join(repo, 'wiki', 'intro', '.meta', 'records', '20261221-meta.md'),
+      '---\ntitle: Colocated Meta\n---\n\nMETASENTINEL888 must stay invisible to search.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(repo, 'wiki', 'guides', 'providers', 'index.md'),
       '---\ntitle: Provider Contract\ntags:\n  - search\n---\n\nUnified providers route fuzzy ripgrep queries cleanly.\n',
       'utf8',
     );
@@ -127,6 +133,20 @@ describe.skipIf(!built)('when searching via CLI', () => {
       expect(outcome.engine).toBe('native');
       expect(outcome.fellBackToNative).toBe(false);
       expect(outcome.hits.map((h) => h.title)).toEqual(['Provider Contract']);
+    });
+
+    it('then excludes colocated .meta records from both native and ripgrep search', () => {
+      // Arrange & Act
+      const nativeRes = runCli(['search', 'query', 'METASENTINEL888', '--engine', 'native', '--json'], baseEnv);
+      const rgRes = runCli(['search', 'query', 'METASENTINEL888', '--engine', 'ripgrep', '--json'], baseEnv);
+      const nativeOutcome = JSON.parse(nativeRes.stdout) as SearchJsonOutcome;
+      const rgOutcome = JSON.parse(rgRes.stdout) as SearchJsonOutcome;
+
+      // Assert
+      expect(nativeRes.status).toBe(0);
+      expect(rgRes.status).toBe(0);
+      expect(nativeOutcome.hits).toHaveLength(0);
+      expect(rgOutcome.hits).toHaveLength(0);
     });
 
     it('then skips indexing cleanly for native BM25', () => {

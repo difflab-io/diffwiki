@@ -6,11 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ChecksumVerificationError,
+  TargetConflictError,
+  articleDirsAndColocatedMetaMigration,
+  assertTargetFree,
+  atomicWriteFile,
+  copyFileVerified,
+  copyTreeVerified,
   defineMigration,
   ensureHome,
   readConfig,
   runMigrations,
   sha256File,
+  type MigrationContext,
   type MigrationRunResult,
 } from '../src';
 
@@ -304,14 +311,101 @@ describe('given a home at version 0.22.0', () => {
     expect((await readConfig(home)).version).toBe('0.22.0');
   });
 
-  it('when upgrading across a patch release with zero matching scripts (0.24.0 -> 0.24.1), then ensureHome advances config.json version without error', async () => {
+  it('when upgrading across a patch release with zero matching scripts (0.27.0 -> 0.27.1), then ensureHome advances config.json version without error', async () => {
     // Arrange
-    await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.24.0' }, null, 2), 'utf8');
+    await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.27.0' }, null, 2), 'utf8');
 
     // Act
-    await ensureHome({ cliVersion: '0.24.1' });
+    await ensureHome({ cliVersion: '0.27.1' });
 
     // Assert
-    expect((await readConfig(home)).version).toBe('0.24.1');
+    expect((await readConfig(home)).version).toBe('0.27.1');
+  });
+});
+
+describe('given a 0.24.0 home with flat managed wikis', () => {
+  let home: string;
+  let wikiDir: string;
+
+  beforeEach(async () => {
+    home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-mig-coloc-rb-')));
+    wikiDir = path.join(home, 'wikis', 'notes', 'repo');
+    await fs.mkdir(wikiDir, { recursive: true });
+    await fs.writeFile(path.join(wikiDir, 'alpha.md'), '# Alpha\n\nOriginal alpha.\n', 'utf8');
+    await fs.writeFile(path.join(wikiDir, 'beta.md'), '# Beta\n\nSee [alpha](./alpha.md).\n', 'utf8');
+    await fs.writeFile(
+      path.join(home, 'wikis.json'),
+      JSON.stringify({
+        version: 2,
+        wikis: [
+          {
+            id: `local:${wikiDir}:.`,
+            slug: 'notes',
+            title: 'Notes',
+            source: { kind: 'local' },
+            path: wikiDir,
+            repoRoot: wikiDir,
+            subPath: '.',
+            managed: true,
+            writable: true,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      }),
+      'utf8',
+    );
+    await fs.writeFile(path.join(home, 'config.json'), JSON.stringify({ version: '0.24.0' }, null, 2), 'utf8');
+  });
+
+  afterEach(async () => {
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it('when a copy fails checksum verification, then newly created targets roll back cleanly', async () => {
+    // Arrange
+    const alphaBefore = await sha256File(path.join(wikiDir, 'alpha.md'));
+    const betaBefore = await sha256File(path.join(wikiDir, 'beta.md'));
+    const failingCtx: MigrationContext = {
+      home,
+      dryRun: false,
+      fromVersion: '0.24.0',
+      toVersion: '0.27.0',
+      copyFileVerified,
+      copyTreeVerified,
+      verifyCopies: async () => {
+        throw new ChecksumVerificationError('injected checksum mismatch');
+      },
+      assertTargetFree,
+      atomicWriteFile,
+    };
+
+    // Act & Assert
+    await expect(articleDirsAndColocatedMetaMigration.apply(failingCtx)).rejects.toBeInstanceOf(
+      ChecksumVerificationError,
+    );
+    expect(await sha256File(path.join(wikiDir, 'alpha.md'))).toEqual(alphaBefore);
+    expect(await sha256File(path.join(wikiDir, 'beta.md'))).toEqual(betaBefore);
+    await expect(fs.access(path.join(wikiDir, 'alpha', 'index.md'))).rejects.toThrow();
+    await expect(fs.access(path.join(wikiDir, 'beta', 'index.md'))).rejects.toThrow();
+  });
+
+  it('when a flat file conflicts with an existing index.md, then newly created targets roll back cleanly', async () => {
+    // Arrange
+    await fs.mkdir(path.join(wikiDir, 'beta'), { recursive: true });
+    await fs.writeFile(path.join(wikiDir, 'beta', 'index.md'), '# Existing Beta Index\n', 'utf8');
+    const alphaBefore = await sha256File(path.join(wikiDir, 'alpha.md'));
+
+    // Act & Assert
+    await expect(
+      runMigrations({
+        home,
+        targetVersion: '0.27.0',
+        migrations: [articleDirsAndColocatedMetaMigration],
+      }),
+    ).rejects.toBeInstanceOf(TargetConflictError);
+    expect(await sha256File(path.join(wikiDir, 'alpha.md'))).toEqual(alphaBefore);
+    expect(await fs.readFile(path.join(wikiDir, 'beta', 'index.md'), 'utf8')).toBe('# Existing Beta Index\n');
+    await expect(fs.access(path.join(wikiDir, 'alpha', 'index.md'))).rejects.toThrow();
+    expect((await readConfig(home)).version).toBe('0.24.0');
   });
 });

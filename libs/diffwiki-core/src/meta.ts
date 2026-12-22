@@ -1,14 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { stringify, parseDocument } from 'yaml';
-import { wikiMetaDir, wikisDir } from './paths';
-import { DiffwikiError, InvalidTargetError } from './errors';
+import { parseDocument, stringify } from 'yaml';
+import { slugify } from '@diffwiki/tsutils/slug';
+import { DiffwikiError, InvalidTargetError, WikiNotFoundError } from './errors';
+import { getLogger } from './logger';
 import type { WikiEntry } from './types';
+import { findWiki, listWikis } from './wikis';
 
 // types -----------------------------------------------------------------------
 
 export type MetaKind = (typeof META_KINDS)[number];
+export type MetaStatus = 'active' | 'deprecated';
 type WikiTarget = Pick<WikiEntry, 'slug' | 'path'>;
 
 export interface MetaResult {
@@ -23,15 +26,55 @@ export interface MetaRecordResult {
   id: string;
   path: string;
   target: string;
+  manifest_path: string;
+  /** Alias for `manifest_path` retained for existing callers. */
   mirror_path?: string;
   index_paths: string[];
 }
 
+export interface CreateMetaRecordOptions {
+  /** Human title slugified into `YYYYMMDD-<slug>.md` (defaults to template kind). */
+  title?: string;
+  /** Permit custom user-defined `category: meta` template shapes beyond `META_KINDS`. */
+  allowCustomKind?: boolean;
+}
+
+export interface DeprecateMetaOptions {
+  /** Relative path to the newer record that supersedes this one. */
+  supersededBy?: string;
+  /** Short Simple English explanation for why this record was overturned. */
+  reason?: string;
+}
+
+interface ParsedRecord {
+  id: string;
+  file: string;
+  kind: string;
+  title?: string;
+  articleDir: string;
+  articlePath?: string;
+  status: MetaStatus;
+  supersededBy?: string;
+  deprecatedReason?: string;
+}
+
 // api -------------------------------------------------------------------------
 
-export const META_KINDS = ['history', 'external-source-extract', 'dream-learning'] as const;
+export const META_KINDS = [
+  'history',
+  'external-source-extract',
+  'dream-learning',
+  'session-summary',
+  'session-learning',
+  'pr-learning',
+  'external-source-learning',
+  'codebase-learning',
+  'incident-learning',
+] as const;
 
-/** Exact file identity; unlike article titles, this must never be slugified. */
+const log = getLogger('meta');
+
+/** Exact article index path relative to a wiki root; rejects traversal and dot-prefixed segments. */
 export function validateMetaArticlePath(file: string): string {
   if (
     !/\.mdx?$/i.test(file) ||
@@ -44,30 +87,83 @@ export function validateMetaArticlePath(file: string): string {
   return file;
 }
 
-export async function ensureWikiMeta(entry: WikiTarget): Promise<string> {
-  const root = wikiMetaRoot(entry.slug);
-  const source = path.resolve(entry.path);
-  if (within(source, root) || within(root, source)) {
-    throw new InvalidTargetError(entry.path, 'wiki content overlaps the metadata store');
+/** Resolve an article target (slug like `guide/setup` or index path `guide/setup/index.md`) to its relative index file path. */
+export async function resolveMetaArticleFile(entry: WikiTarget, articleTarget: string): Promise<string> {
+  const cleaned = articleTarget
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '');
+  if (
+    !cleaned ||
+    /[\\\0]/.test(cleaned) ||
+    cleaned.split('/').some((p) => !p || p === '.' || p === '..' || p.startsWith('.'))
+  ) {
+    throw new InvalidTargetError(articleTarget, 'expected a relative article slug or index.md path without traversal');
   }
-  const index = path.join(root, '.meta', 'META.md');
-  await seed(index, `Sources for ${entry.slug}`);
-  await globalIndex();
+  if (/\.mdx?$/i.test(cleaned)) {
+    validateMetaArticlePath(cleaned);
+    const base = path.basename(cleaned);
+    if (!INDEX_RE.test(base)) {
+      throw new InvalidTargetError(articleTarget, 'articles must be directory index files (<slug>/index.md)');
+    }
+    const full = await checkedInRoot(entry.path, path.resolve(entry.path, cleaned));
+    try {
+      if (!(await fs.stat(full)).isFile()) throw new InvalidTargetError(articleTarget, 'article path is not a file');
+    } catch (err) {
+      if (missing(err)) throw new InvalidTargetError(articleTarget, 'article does not exist in wiki');
+      throw err;
+    }
+    return cleaned;
+  }
+
+  for (const name of ['index.mdx', 'index.md', 'README.mdx', 'README.md']) {
+    const rel = `${cleaned}/${name}`;
+    const full = path.resolve(entry.path, rel);
+    try {
+      await checkedInRoot(entry.path, full);
+      if ((await fs.stat(full)).isFile()) return rel;
+    } catch (err) {
+      if (missing(err)) continue;
+      throw err;
+    }
+  }
+  throw new InvalidTargetError(articleTarget, 'article directory index.md not found in wiki');
+}
+
+/** Return the colocated `.meta/` directory for a wiki root or relative article directory (`"."` for wiki root). */
+export function colocatedMetaDir(wikiRoot: string, articleDir = '.'): string {
+  const base = path.resolve(wikiRoot);
+  return articleDir === '.' || articleDir === '' ? path.join(base, '.meta') : path.join(base, articleDir, '.meta');
+}
+
+/** Ensure `<wiki-root>/.meta/META.md` exists without overwriting user notes. */
+export async function ensureWikiMeta(entry: WikiTarget): Promise<string> {
+  validateWikiSlug(entry.slug);
+  const wikiRoot = await resolveWikiRoot(entry.path);
+  const index = path.join(colocatedMetaDir(wikiRoot), 'META.md');
+  await seed(wikiRoot, index, `Sources for ${entry.slug}`);
   return index;
 }
 
+/** Ensure `<article-dir>/.meta/META.md` exists beside `<article-dir>/index.md`. */
 export async function ensureArticleMeta(entry: WikiTarget, articlePath: string): Promise<string> {
   const relative = validateMetaArticlePath(articlePath);
   await ensureWikiMeta(entry);
-  const mirror = path.join(wikiMetaRoot(entry.slug), relative);
-  if (await seed(mirror, `Sources for ${entry.slug}:${relative}`)) await reindexMeta(entry.slug);
-  return mirror;
+  const wikiRoot = await resolveWikiRoot(entry.path);
+  const dir = articleDirFromPath(relative);
+  const manifest = path.join(colocatedMetaDir(wikiRoot, dir), 'META.md');
+  const label = dir === '.' ? entry.slug : `${entry.slug}:${dir}`;
+  if (await seed(wikiRoot, manifest, `Sources for ${label}`)) {
+    await reindexMeta([entry]);
+  }
+  return manifest;
 }
 
-/** A successful article write must remain visible when its mirror cannot be saved. */
+/** A successful article write must remain visible when its colocated `.meta/` manifest cannot be saved. */
 export async function mirrorSavedArticle(entry: WikiTarget, file: string): Promise<void> {
   try {
-    await ensureArticleMeta(entry, path.relative(entry.path, file).split(path.sep).join('/'));
+    const rel = path.relative(path.resolve(entry.path), path.resolve(file)).split(path.sep).join('/');
+    await ensureArticleMeta(entry, rel);
   } catch (err) {
     throw new DiffwikiError(
       `Article saved at ${file}, but metadata setup failed: ${String(err)}. Repair with: diffwiki meta init ${entry.slug}`,
@@ -75,152 +171,297 @@ export async function mirrorSavedArticle(entry: WikiTarget, file: string): Promi
   }
 }
 
-/** Rebuild only generated listings. Raw records are ordinary user-editable files. */
-export async function reindexMeta(wiki?: string): Promise<MetaResult> {
-  await fs.mkdir(await checked(wikisDir()), { recursive: true });
+/** Rebuild only generated fenced listings in colocated `.meta/META.md` files. Raw records and human notes stay untouched. */
+export async function reindexMeta(wikiOrEntries?: string | WikiTarget[]): Promise<MetaResult> {
   const result: MetaResult = { created: [], kept: [], index_paths: [], warnings: [], errors: [] };
-  const slugs = wiki ? [wiki] : await listWikiMetaSlugs();
+  const entries = await resolveReindexTargets(wikiOrEntries);
 
-  for (const slug of slugs) {
+  for (const entry of entries) {
     try {
-      const root = await checked(wikiMetaRoot(slug));
-      const index = path.join(root, '.meta', 'META.md');
-      await fs.access(await checked(index));
-      const pages = await markdownFiles(root);
-      const recordDir = await checked(path.join(root, '.meta', 'records'));
-      let records: string[] = [];
-      try {
-        records = (await fs.readdir(recordDir)).filter((file) => file.endsWith('.md')).sort();
-      } catch (err) {
-        if (!missing(err)) throw err;
+      validateWikiSlug(entry.slug);
+      const wikiRoot = await resolveWikiRoot(entry.path);
+      const wikiIndex = path.join(colocatedMetaDir(wikiRoot), 'META.md');
+      await checkedInRoot(wikiRoot, wikiIndex);
+      if (!(await fileExists(wikiIndex))) {
+        await seed(wikiRoot, wikiIndex, `Sources for ${entry.slug}`);
       }
-      const pageLines = new Map(pages.map((file) => [file, [] as string[]]));
-      const sourceLines: string[] = [];
-      const dreamLines: string[] = [];
-      for (const record of records) {
-        const file = await checked(path.join(recordDir, record));
-        try {
-          const raw = await fs.readFile(file, 'utf8');
-          const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-          if (!front) throw new Error('missing record header');
-          const doc = parseDocument(front[1]);
-          if (doc.errors.length) throw new Error('invalid YAML header');
-          const data = doc.toJS() as Record<string, unknown>;
-          const recordOwner = data?.wiki ?? data?.collection;
-          if (
-            !data ||
-            !META_KINDS.includes(data.kind as MetaKind) ||
-            recordOwner !== slug ||
-            typeof data.captured_at !== 'string'
-          ) {
-            throw new Error('invalid kind, wiki, or capture time');
+
+      const articleDirs = await discoverArticleAndMetaDirs(wikiRoot);
+      const allRecords = await collectAllRecords(wikiRoot, entry.slug, articleDirs, result.warnings);
+      const pageBuckets = new Map<string, { active: ParsedRecord[]; deprecated: ParsedRecord[] }>();
+      for (const dir of articleDirs) {
+        pageBuckets.set(dir, { active: [], deprecated: [] });
+      }
+
+      const wikiSources: ParsedRecord[] = [];
+      const wikiDreams: ParsedRecord[] = [];
+      const wikiDeprecated: ParsedRecord[] = [];
+
+      for (const rec of allRecords) {
+        if (rec.status === 'deprecated') {
+          wikiDeprecated.push(rec);
+        } else if (rec.kind === 'dream-learning') {
+          wikiDreams.push(rec);
+        } else {
+          wikiSources.push(rec);
+        }
+
+        if (rec.articleDir !== '.') {
+          let bucket = pageBuckets.get(rec.articleDir);
+          if (!bucket) {
+            bucket = { active: [], deprecated: [] };
+            pageBuckets.set(rec.articleDir, bucket);
           }
-          const article =
-            data.article_path === undefined ? undefined : validateMetaArticlePath(String(data.article_path));
-          const label = `${data.kind} · ${record.replace(/\.md$/, '')}`;
-          const bucket = data.kind === 'dream-learning' ? dreamLines : sourceLines;
-          bucket.push(`- ${link(index, file, label)}${article ? ` — \`${article}\`` : ' — wiki'}`);
-          if (article) {
-            if (!pageLines.has(article))
-              result.warnings.push(`${file}: no manifest for ${article}; run meta init if the article exists`);
-            else pageLines.get(article)!.push(`- ${link(path.join(root, article), file, label)}`);
-          }
-        } catch (err) {
-          result.warnings.push(`${file}: ${String(err)}`);
+          if (rec.status === 'deprecated') bucket.deprecated.push(rec);
+          else bucket.active.push(rec);
         }
       }
-      for (const [page, lines] of pageLines) {
-        const file = path.join(root, page);
-        await listing(file, `Sources for ${slug}:${page}`, [
-          `Wiki: ${link(file, index, 'wiki sources')}`,
+
+      for (const [dir, bucket] of [...pageBuckets.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        const manifest = path.join(colocatedMetaDir(wikiRoot, dir), 'META.md');
+        const activeLines = bucket.active.map((rec) => formatRecordBullet(manifest, rec, false));
+        const depLines = bucket.deprecated.map((rec) => formatRecordBullet(manifest, rec, false));
+        const body: string[] = [
+          `Wiki: ${link(manifest, wikiIndex, 'wiki sources')}`,
           '',
-          ...(lines.length ? lines : ['No page source history captured.']),
-        ]);
+          '## Active',
+          '',
+          ...(activeLines.length ? activeLines : ['No page source history captured.']),
+        ];
+        if (depLines.length > 0) {
+          body.push('', '## Deprecated', '', ...depLines);
+        }
+        await listing(wikiRoot, manifest, `Sources for ${entry.slug}:${dir}`, body);
       }
-      await listing(index, `Sources for ${slug}`, [
+
+      const wikiBody: string[] = [
         '## Raw sources',
         '',
-        ...(sourceLines.length ? sourceLines : ['No raw sources captured.']),
+        ...(wikiSources.length
+          ? wikiSources.map((rec) => formatRecordBullet(wikiIndex, rec, true))
+          : ['No raw sources captured.']),
         '',
         '## Dream learnings',
         '',
-        ...(dreamLines.length ? dreamLines : ['No dream learnings captured.']),
+        ...(wikiDreams.length
+          ? wikiDreams.map((rec) => formatRecordBullet(wikiIndex, rec, true))
+          : ['No dream learnings captured.']),
+      ];
+      if (wikiDeprecated.length > 0) {
+        wikiBody.push(
+          '',
+          '## Deprecated',
+          '',
+          ...wikiDeprecated.map((rec) => formatRecordBullet(wikiIndex, rec, true)),
+        );
+      }
+      const pageDirs = [...pageBuckets.keys()].sort((a, b) => a.localeCompare(b));
+      wikiBody.push(
         '',
         '## Pages',
         '',
-        ...pages.map((page) => `- ${link(index, path.join(root, page), page)}`),
-      ]);
-      result.index_paths.push(index);
-    } catch (err) {
-      result.errors.push(`${slug}: ${String(err)}`);
-    }
-  }
-  result.index_paths.push(await globalIndex());
-  return result;
-}
-
-export async function initMeta(entries: WikiTarget[]): Promise<MetaResult> {
-  const result: MetaResult = { created: [], kept: [], index_paths: [], warnings: [], errors: [] };
-  for (const entry of entries) {
-    try {
-      // Read first so an unreadable root is never mistaken for an empty wiki.
-      const files = await markdownFiles(entry.path);
-      await ensureWikiMeta(entry);
-      for (const file of files) {
-        const mirror = path.join(wikiMetaRoot(entry.slug), validateMetaArticlePath(file));
-        ((await seed(mirror, `Sources for ${entry.slug}:${file}`)) ? result.created : result.kept).push(mirror);
-      }
-      const indexed = await reindexMeta(entry.slug);
-      result.index_paths.push(...indexed.index_paths);
-      result.warnings.push(...indexed.warnings);
-      result.errors.push(...indexed.errors);
+        ...(pageDirs.length
+          ? pageDirs.map((dir) => `- ${link(wikiIndex, path.join(colocatedMetaDir(wikiRoot, dir), 'META.md'), dir)}`)
+          : ['No article metadata manifests yet.']),
+      );
+      await listing(wikiRoot, wikiIndex, `Sources for ${entry.slug}`, wikiBody);
+      result.index_paths.push(wikiIndex);
+      log.debug('reindexed colocated metadata', {
+        wiki: entry.slug,
+        pages: pageDirs.length,
+        records: allRecords.length,
+        deprecated: wikiDeprecated.length,
+        warnings: result.warnings.length,
+      });
     } catch (err) {
       result.errors.push(`${entry.slug}: ${String(err)}`);
     }
   }
-  if (!entries.length) result.index_paths.push(await globalIndex());
+  return result;
+}
+
+/** Create missing colocated `.meta/META.md` manifests for all directory articles in each wiki. */
+export async function initMeta(entries: WikiTarget[]): Promise<MetaResult> {
+  const result: MetaResult = { created: [], kept: [], index_paths: [], warnings: [], errors: [] };
+  for (const entry of entries) {
+    try {
+      validateWikiSlug(entry.slug);
+      const wikiRoot = await resolveWikiRoot(entry.path);
+      const indexFiles = await articleIndexFiles(wikiRoot);
+      const wikiIndex = path.join(colocatedMetaDir(wikiRoot), 'META.md');
+      ((await seed(wikiRoot, wikiIndex, `Sources for ${entry.slug}`)) ? result.created : result.kept).push(wikiIndex);
+
+      for (const rel of indexFiles) {
+        const dir = articleDirFromPath(rel);
+        if (dir === '.') continue;
+        const manifest = path.join(colocatedMetaDir(wikiRoot, dir), 'META.md');
+        ((await seed(wikiRoot, manifest, `Sources for ${entry.slug}:${dir}`)) ? result.created : result.kept).push(
+          manifest,
+        );
+      }
+
+      const indexed = await reindexMeta([entry]);
+      result.index_paths.push(...indexed.index_paths);
+      result.warnings.push(...indexed.warnings);
+      result.errors.push(...indexed.errors);
+      log.debug('initialized colocated metadata', {
+        wiki: entry.slug,
+        created: result.created.length,
+        kept: result.kept.length,
+      });
+    } catch (err) {
+      result.errors.push(`${entry.slug}: ${String(err)}`);
+    }
+  }
   result.index_paths = [...new Set(result.index_paths)];
   return result;
 }
 
+/** Allocate a new `YYYYMMDD-<slug>.md` metadata record under `<target-dir>/.meta/records/` and refresh indexes. */
 export async function createMetaRecord(
   entry: WikiTarget,
-  articlePath: string | undefined,
-  kind: MetaKind,
+  articleTarget: string | undefined,
+  kind: string,
   body: string,
+  opts?: CreateMetaRecordOptions,
 ): Promise<MetaRecordResult> {
-  if (!META_KINDS.includes(kind)) throw new InvalidTargetError(kind, 'unknown metadata template');
-  let mirror: string | undefined;
-  if (articlePath !== undefined) {
-    validateMetaArticlePath(articlePath);
-    const sourceRoot = await fs.realpath(entry.path);
-    const source = await fs.realpath(path.resolve(entry.path, articlePath));
-    if (!within(sourceRoot, source) || !(await fs.stat(source)).isFile()) {
-      throw new InvalidTargetError(articlePath, 'article must be a file within its wiki');
-    }
-    mirror = await ensureArticleMeta(entry, articlePath);
-  } else await ensureWikiMeta(entry);
+  validateWikiSlug(entry.slug);
+  const validShape = /^[a-z0-9][a-z0-9-]*$/i.test(kind);
+  if (!validShape || (!opts?.allowCustomKind && !META_KINDS.includes(kind as MetaKind))) {
+    throw new InvalidTargetError(kind, 'unknown metadata template');
+  }
+
+  const wikiRoot = await resolveWikiRoot(entry.path);
+  let resolvedArticlePath: string | undefined;
+  let articleDir = '.';
+  let manifestPath: string;
+  if (articleTarget !== undefined) {
+    resolvedArticlePath = await resolveMetaArticleFile(entry, articleTarget);
+    articleDir = articleDirFromPath(resolvedArticlePath);
+    manifestPath = await ensureArticleMeta(entry, resolvedArticlePath);
+  } else {
+    manifestPath = await ensureWikiMeta(entry);
+  }
+
   const capturedAt = new Date().toISOString();
-  const id = `${capturedAt.replace(/[-:.]/g, '')}-${randomUUID().slice(0, 8)}`;
-  const file = await checked(path.join(wikiMetaRoot(entry.slug), '.meta', 'records', `${id}.md`));
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const header = {
+  const title = opts?.title?.trim() || undefined;
+  const recordsDir = await checkedInRoot(wikiRoot, path.join(colocatedMetaDir(wikiRoot, articleDir), 'records'));
+  await fs.mkdir(recordsDir, { recursive: true });
+
+  const header: Record<string, string> = {
+    ...(title ? { title } : {}),
     kind,
     wiki: entry.slug,
-    ...(articlePath ? { article_path: articlePath } : {}),
+    ...(resolvedArticlePath ? { article_path: resolvedArticlePath } : {}),
     captured_at: capturedAt,
   };
-  await fs.writeFile(file, `---\n${stringify(header)}---\n${body}`, { flag: 'wx' });
-  const indexed = await reindexMeta(entry.slug);
-  if (indexed.errors.length)
+  const content = `---\n${stringify(header)}---\n${body}`;
+  const { id, file } = await allocateRecordFile(wikiRoot, recordsDir, capturedAt, title ?? kind, content);
+
+  const indexed = await reindexMeta([entry]);
+  if (indexed.errors.length) {
     throw new DiffwikiError(
       `Record saved at ${file}, but indexing failed: ${indexed.errors.join('; ')}. Repair with: diffwiki meta reindex ${entry.slug}`,
     );
+  }
+
+  log.debug('created metadata record', { wiki: entry.slug, id, kind, target: resolvedArticlePath ?? entry.slug });
+  return {
+    id,
+    path: file,
+    target: resolvedArticlePath ? `${entry.slug}:${resolvedArticlePath}` : entry.slug,
+    manifest_path: manifestPath,
+    mirror_path: manifestPath,
+    index_paths: indexed.index_paths,
+  };
+}
+
+/**
+ * Mark an existing metadata record as `status: deprecated` by patching ONLY its
+ * YAML frontmatter, preserving the Markdown body byte-for-byte, then reindexing.
+ */
+export async function deprecateMetaRecord(
+  entry: WikiTarget,
+  recordRelPath: string,
+  opts?: DeprecateMetaOptions,
+): Promise<MetaRecordResult> {
+  validateWikiSlug(entry.slug);
+  const rel = recordRelPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!rel || /[\\\0]/.test(rel) || rel.split('/').some((p) => !p || p === '.' || p === '..')) {
+    throw new InvalidTargetError(recordRelPath, 'invalid metadata record path');
+  }
+  const match = /^(?:(.+)\/)?\.meta\/records\/([^/]+)\.md$/.exec(rel);
+  if (!match) {
+    throw new InvalidTargetError(recordRelPath, 'expected a path under .meta/records/<id>.md');
+  }
+  const articleDir = match[1] ?? '.';
+  const id = match[2];
+
+  const wikiRoot = await resolveWikiRoot(entry.path);
+  const file = await checkedInRoot(wikiRoot, path.resolve(wikiRoot, rel));
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if (missing(err)) throw new InvalidTargetError(recordRelPath, 'metadata record not found');
+    throw err;
+  }
+
+  const fence = /^---(\r?\n)([\s\S]*?)\r?\n---(\r?\n|$)/.exec(raw);
+  if (!fence) {
+    throw new InvalidTargetError(recordRelPath, 'metadata record is missing YAML frontmatter');
+  }
+  const eol = fence[1];
+  const doc = parseDocument(fence[2]);
+  if (doc.errors.length) {
+    throw new InvalidTargetError(recordRelPath, 'metadata record has invalid YAML frontmatter');
+  }
+
+  const data = doc.toJS() as Record<string, unknown>;
+  if (!data || typeof data.kind !== 'string' || typeof data.captured_at !== 'string') {
+    throw new InvalidTargetError(recordRelPath, 'metadata record header missing required kind or captured_at');
+  }
+
+  const deprecatedAt = new Date().toISOString();
+  doc.set('status', 'deprecated');
+  doc.set('deprecated_at', deprecatedAt);
+  if (opts?.reason?.trim()) doc.set('deprecated_reason', opts.reason.trim());
+  if (opts?.supersededBy?.trim()) doc.set('superseded_by', opts.supersededBy.trim());
+
+  const yamlText = doc.toString().replace(/\r?\n$/, '');
+  const exactBody = raw.slice(fence[0].length);
+  const next = `---${eol}${yamlText}${eol}---${fence[3]}${exactBody}`;
+
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(await checkedInRoot(wikiRoot, temporary), next, { flag: 'wx' });
+    await checkedInRoot(wikiRoot, file);
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+
+  const indexed = await reindexMeta([entry]);
+  if (indexed.errors.length) {
+    throw new DiffwikiError(
+      `Record deprecated at ${file}, but indexing failed: ${indexed.errors.join('; ')}. Repair with: diffwiki meta reindex ${entry.slug}`,
+    );
+  }
+
+  const manifestPath = path.join(colocatedMetaDir(wikiRoot, articleDir), 'META.md');
+  const articlePath = typeof data.article_path === 'string' ? data.article_path : undefined;
+  log.debug('deprecated metadata record', {
+    wiki: entry.slug,
+    id,
+    supersededBy: opts?.supersededBy,
+    reason: opts?.reason,
+  });
   return {
     id,
     path: file,
     target: articlePath ? `${entry.slug}:${articlePath}` : entry.slug,
-    ...(mirror ? { mirror_path: mirror } : {}),
+    manifest_path: manifestPath,
+    mirror_path: manifestPath,
     index_paths: indexed.index_paths,
   };
 }
@@ -229,49 +470,62 @@ export async function createMetaRecord(
 
 const START = '<!-- diffwiki:meta:start -->';
 const END = '<!-- diffwiki:meta:end -->';
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
 const within = (root: string, file: string) => file === root || file.startsWith(root + path.sep);
 const missing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
 
-function wikiMetaRoot(slug: string): string {
+function validateWikiSlug(slug: string): void {
   if (!slug || slug.startsWith('.') || /[/\\\0]/.test(slug) || slug.toLowerCase() === 'meta.md') {
     throw new InvalidTargetError(slug, 'expected a wiki slug without path segments or reserved names');
   }
-  return path.resolve(wikiMetaDir(slug));
 }
 
-async function listWikiMetaSlugs(): Promise<string[]> {
-  const root = wikisDir();
-  let items: import('node:fs').Dirent[];
+function articleDirFromPath(relPath: string): string {
+  const dir = path.posix.dirname(relPath.replace(/\\/g, '/'));
+  return dir === '.' || dir === '' ? '.' : dir;
+}
+
+async function resolveWikiRoot(wikiPath: string): Promise<string> {
+  const abs = path.resolve(wikiPath);
   try {
-    items = await fs.readdir(root, { withFileTypes: true });
+    return await fs.realpath(abs);
   } catch (err) {
-    if (missing(err)) return [];
+    if (missing(err)) return abs;
     throw err;
   }
-  const slugs: string[] = [];
-  for (const item of items.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!item.isDirectory() || item.name.startsWith('.')) continue;
-    try {
-      await fs.access(path.join(wikiMetaDir(item.name), '.meta', 'META.md'));
-      slugs.push(item.name);
-    } catch {
-      /* wiki has no meta initialized yet */
-    }
-  }
-  return slugs;
 }
 
-/** Reject symlinks inside the metadata store before reading or replacing files. */
-async function checked(file: string): Promise<string> {
-  const root = path.resolve(wikisDir());
-  const absolute = path.resolve(file);
-  if (!within(root, absolute)) throw new InvalidTargetError(file, 'path escapes the metadata root');
+async function resolveReindexTargets(wikiOrEntries?: string | WikiTarget[]): Promise<WikiTarget[]> {
+  if (Array.isArray(wikiOrEntries)) return wikiOrEntries;
+  if (typeof wikiOrEntries === 'string') {
+    const found = await findWiki(wikiOrEntries);
+    if (!found) throw new WikiNotFoundError(wikiOrEntries);
+    return [found];
+  }
+  return listWikis();
+}
+
+/** Reject path escapes outside `wikiRoot` and reject any symlink inside `.meta/`. */
+async function checkedInRoot(wikiRoot: string, target: string): Promise<string> {
+  const root = await resolveWikiRoot(wikiRoot);
+  const resolved = path.resolve(target);
+  let absolute = resolved;
+  if (!within(root, absolute)) {
+    const rawRoot = path.resolve(wikiRoot);
+    if (within(rawRoot, resolved)) {
+      absolute = path.join(root, path.relative(rawRoot, resolved));
+    } else {
+      throw new InvalidTargetError(target, 'path escapes the wiki metadata root');
+    }
+  }
   const parts = path.relative(root, absolute).split(path.sep).filter(Boolean);
   let current = root;
-  for (const part of ['', ...parts]) {
-    current = part ? path.join(current, part) : current;
+  for (const part of parts) {
+    current = path.join(current, part);
     try {
-      if ((await fs.lstat(current)).isSymbolicLink()) throw new DiffwikiError(`metadata path is a symlink: ${current}`);
+      if ((await fs.lstat(current)).isSymbolicLink()) {
+        throw new DiffwikiError(`metadata path is a symlink: ${current}`);
+      }
     } catch (err) {
       if (missing(err)) break;
       throw err;
@@ -280,11 +534,20 @@ async function checked(file: string): Promise<string> {
   return absolute;
 }
 
-async function seed(file: string, title: string): Promise<boolean> {
-  await checked(file);
-  await fs.mkdir(path.dirname(file), { recursive: true });
+async function fileExists(target: string): Promise<boolean> {
   try {
-    await fs.writeFile(file, `# ${title}\n\n${START}\nNo source history captured.\n${END}\n`, { flag: 'wx' });
+    await fs.access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function seed(wikiRoot: string, file: string, title: string): Promise<boolean> {
+  const safe = await checkedInRoot(wikiRoot, file);
+  await fs.mkdir(path.dirname(safe), { recursive: true });
+  try {
+    await fs.writeFile(safe, `# ${title}\n\n${START}\nNo source history captured.\n${END}\n`, { flag: 'wx' });
     return true;
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
@@ -292,23 +555,172 @@ async function seed(file: string, title: string): Promise<boolean> {
   }
 }
 
-async function listing(file: string, title: string, lines: string[]): Promise<void> {
-  await seed(file, title);
-  const raw = await fs.readFile(await checked(file), 'utf8');
+async function listing(wikiRoot: string, file: string, title: string, lines: string[]): Promise<void> {
+  await seed(wikiRoot, file, title);
+  const safe = await checkedInRoot(wikiRoot, file);
+  const raw = await fs.readFile(safe, 'utf8');
   const block = `${START}\n${lines.length ? lines.join('\n') : 'No source history captured.'}\n${END}`;
   const start = raw.indexOf(START);
   const end = raw.indexOf(END, start);
-  if (start >= 0 !== end >= 0) throw new DiffwikiError(`incomplete generated section in ${file}`);
+  if (start >= 0 !== end >= 0) throw new DiffwikiError(`incomplete generated section in ${safe}`);
   const next = start >= 0 ? raw.slice(0, start) + block + raw.slice(end + END.length) : `${raw}\n${block}\n`;
   if (next === raw) return;
-  const temporary = `${file}.${randomUUID()}.tmp`;
+  const temporary = `${safe}.${randomUUID()}.tmp`;
   try {
-    await fs.writeFile(await checked(temporary), next, { flag: 'wx' });
-    await checked(file);
-    await fs.rename(temporary, file);
+    await fs.writeFile(await checkedInRoot(wikiRoot, temporary), next, { flag: 'wx' });
+    await checkedInRoot(wikiRoot, safe);
+    await fs.rename(temporary, safe);
   } finally {
     await fs.rm(temporary, { force: true });
   }
+}
+
+async function allocateRecordFile(
+  wikiRoot: string,
+  recordsDir: string,
+  capturedAt: string,
+  rawTitleOrKind: string,
+  content: string,
+): Promise<{ id: string; file: string }> {
+  const ymd = capturedAt.slice(0, 10).replace(/-/g, '');
+  const slug = slugify(rawTitleOrKind) || 'record';
+  const baseId = `${ymd}-${slug}`;
+  for (let suffix = 1; suffix < 10_000; suffix++) {
+    const id = suffix === 1 ? baseId : `${baseId}-${suffix}`;
+    const candidate = await checkedInRoot(wikiRoot, path.join(recordsDir, `${id}.md`));
+    try {
+      await fs.writeFile(candidate, content, { flag: 'wx' });
+      return { id, file: candidate };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw err;
+    }
+  }
+  throw new DiffwikiError(`unable to allocate unique metadata record filename for ${baseId}`);
+}
+
+async function articleIndexFiles(wikiRoot: string, rel = ''): Promise<string[]> {
+  const out: string[] = [];
+  const dir = rel ? path.join(wikiRoot, rel) : wikiRoot;
+  const items = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+  for (const item of items) {
+    if (item.name.startsWith('.')) continue;
+    const child = rel ? `${rel}/${item.name}` : item.name;
+    if (item.isDirectory()) {
+      out.push(...(await articleIndexFiles(wikiRoot, child)));
+    } else if (item.isFile() && INDEX_RE.test(item.name)) {
+      out.push(child);
+    }
+  }
+  return out;
+}
+
+/** Discover every non-root article directory that has an index file or an existing `.meta/` directory. */
+async function discoverArticleAndMetaDirs(wikiRoot: string, rel = ''): Promise<string[]> {
+  const dirs = new Set<string>();
+  const dir = rel ? path.join(wikiRoot, rel) : wikiRoot;
+  let items: import('node:fs').Dirent[];
+  try {
+    items = (await fs.readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+  } catch (err) {
+    if (missing(err)) return [];
+    throw err;
+  }
+
+  for (const item of items) {
+    if (item.name === '.meta') {
+      if (rel) dirs.add(rel);
+      continue;
+    }
+    if (item.name.startsWith('.')) continue;
+    const child = rel ? `${rel}/${item.name}` : item.name;
+    if (item.isDirectory()) {
+      for (const nested of await discoverArticleAndMetaDirs(wikiRoot, child)) {
+        dirs.add(nested);
+      }
+    } else if (item.isFile() && INDEX_RE.test(item.name)) {
+      if (rel) dirs.add(rel);
+    }
+  }
+  return [...dirs].sort((a, b) => a.localeCompare(b));
+}
+
+async function collectAllRecords(
+  wikiRoot: string,
+  wikiSlug: string,
+  articleDirs: string[],
+  warnings: string[],
+): Promise<ParsedRecord[]> {
+  const scopes = ['.', ...articleDirs];
+  const parsed: ParsedRecord[] = [];
+  for (const scopeDir of scopes) {
+    const recordsDir = path.join(colocatedMetaDir(wikiRoot, scopeDir), 'records');
+    let files: string[];
+    try {
+      await checkedInRoot(wikiRoot, recordsDir);
+      files = (await fs.readdir(recordsDir)).filter((f) => f.endsWith('.md')).sort();
+    } catch (err) {
+      if (missing(err)) continue;
+      throw err;
+    }
+    for (const fileName of files) {
+      const file = await checkedInRoot(wikiRoot, path.join(recordsDir, fileName));
+      try {
+        const raw = await fs.readFile(file, 'utf8');
+        const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+        if (!front) throw new Error('missing record header');
+        const doc = parseDocument(front[1]);
+        if (doc.errors.length) throw new Error('invalid YAML header');
+        const data = doc.toJS() as Record<string, unknown>;
+        const recordOwner = data?.wiki ?? data?.collection;
+        if (
+          !data ||
+          typeof data.kind !== 'string' ||
+          !/^[a-z0-9][a-z0-9-]*$/i.test(data.kind) ||
+          recordOwner !== wikiSlug ||
+          typeof data.captured_at !== 'string'
+        ) {
+          throw new Error('invalid kind, wiki, or capture time');
+        }
+        const articlePath =
+          data.article_path === undefined ? undefined : validateMetaArticlePath(String(data.article_path));
+        const status: MetaStatus = data.status === 'deprecated' ? 'deprecated' : 'active';
+        parsed.push({
+          id: fileName.replace(/\.md$/, ''),
+          file,
+          kind: data.kind,
+          title: typeof data.title === 'string' && data.title.trim() ? data.title.trim() : undefined,
+          articleDir: scopeDir,
+          articlePath,
+          status,
+          supersededBy:
+            typeof data.superseded_by === 'string' && data.superseded_by.trim() ? data.superseded_by.trim() : undefined,
+          deprecatedReason:
+            typeof data.deprecated_reason === 'string' && data.deprecated_reason.trim()
+              ? data.deprecated_reason.trim()
+              : undefined,
+        });
+      } catch (err) {
+        warnings.push(`${file}: ${String(err)}`);
+      }
+    }
+  }
+  return parsed;
+}
+
+function formatRecordBullet(fromFile: string, rec: ParsedRecord, includeScope: boolean): string {
+  const baseLabel = rec.title ? `${rec.kind} · ${rec.id} (${rec.title})` : `${rec.kind} · ${rec.id}`;
+  const scope = includeScope ? (rec.articleDir === '.' ? ' — wiki' : ` — \`${rec.articleDir}\``) : '';
+  const details: string[] = [];
+  if (rec.status === 'deprecated' && rec.supersededBy) {
+    const targetFile = path.resolve(path.dirname(rec.file), rec.supersededBy);
+    details.push(`superseded by ${link(fromFile, targetFile, rec.supersededBy)}`);
+  }
+  if (rec.status === 'deprecated' && rec.deprecatedReason) {
+    details.push(rec.deprecatedReason);
+  }
+  const suffix = details.length ? ` (${details.join('; ')})` : '';
+  return `- ${link(fromFile, rec.file, baseLabel)}${scope}${suffix}`;
 }
 
 function link(from: string, to: string, label: string): string {
@@ -317,34 +729,4 @@ function link(from: string, to: string, label: string): string {
     .replaceAll('[', '')
     .replaceAll(']', '')
     .replace(/[\r\n]/g, '')}](${href})`;
-}
-
-async function markdownFiles(root: string, rel = ''): Promise<string[]> {
-  const out: string[] = [];
-  for (const item of (await fs.readdir(path.join(root, rel), { withFileTypes: true })).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  )) {
-    if (item.name.startsWith('.')) continue;
-    const file = rel ? `${rel}/${item.name}` : item.name;
-    if (item.isDirectory()) out.push(...(await markdownFiles(root, file)));
-    else if (item.isFile() && /\.mdx?$/i.test(file)) out.push(file);
-  }
-  return out;
-}
-
-async function globalIndex(): Promise<string> {
-  await fs.mkdir(await checked(wikisDir()), { recursive: true });
-  const index = path.join(wikisDir(), 'META.md');
-  const lines: string[] = [];
-  for (const slug of await listWikiMetaSlugs()) {
-    const wikiIndex = path.join(wikiMetaRoot(slug), '.meta', 'META.md');
-    try {
-      await fs.access(await checked(wikiIndex));
-      lines.push(`- ${link(index, wikiIndex, slug)}`);
-    } catch (err) {
-      if (!missing(err)) throw err;
-    }
-  }
-  await listing(index, 'Source wikis', lines);
-  return index;
 }

@@ -43,12 +43,13 @@ describe('given the ripgrep search backend', () => {
     // Arrange
     const spawnFn = async () =>
       [
-        '/tmp/w/intro.md:2:Quick intro',
-        '/tmp/w/guide/other.md:4:A fox that jumps quickly',
-        '/tmp/w/guide/setup.md:3:Quick brown fox setup',
+        '/tmp/w/intro/index.md:2:Quick intro',
+        '/tmp/w/guide/other/index.md:4:A fox that jumps quickly',
+        '/tmp/w/guide/setup/index.md:3:Quick brown fox setup',
+        '/tmp/w/guide/setup/.meta/records/20261221-note.md:2:Quick brown fox meta',
       ].join('\n');
     const readFn = async (absPath: string) =>
-      absPath.endsWith('setup.md') ? ['---', 'title: Setup Guide', '---', '# Setup'] : ['# Other Guide'];
+      absPath.endsWith('setup/index.md') ? ['---', 'title: Setup Guide', '---', '# Setup'] : ['# Other Guide'];
 
     // Act
     const hits = await searchRipgrep('quick fox', [SAMPLE_WIKI], { prefix: 'guide' }, { spawnFn, readFn });
@@ -63,7 +64,7 @@ describe('given the ripgrep search backend', () => {
 
   it('when the fuzzy ranker fails, then falls back to plain ripgrep ordering without scores', async () => {
     // Arrange
-    const spawnFn = async () => '/tmp/w/intro.md:2:Hello diffwiki\n';
+    const spawnFn = async () => '/tmp/w/intro/index.md:2:Hello diffwiki\n';
     const rankFn = () => {
       throw new Error('ranker failure');
     };

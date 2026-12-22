@@ -38,6 +38,7 @@ import { compareSemver, maxSemver, parseSemver, type ParsedSemver } from '@diffw
 import { readConfig, writeConfig } from './config';
 import { HomeVersionTooNewError, LegacyMigrationRequiredError } from './errors';
 import { getLogger } from './logger';
+import { articleDirsAndColocatedMetaMigration } from './migrations/article-dirs-and-colocated-meta';
 import { firstClassWikisMigration } from './migrations/first-class-wikis';
 import { resolveHome, wikisRegistryPath } from './paths';
 import type { AppliedMigration } from './types';
@@ -124,7 +125,10 @@ export function defineMigration(step: Migration): Migration {
 }
 
 /** Registered built-in client migration scripts. */
-export const MIGRATIONS: Migration[] = [defineMigration(firstClassWikisMigration)];
+export const MIGRATIONS: Migration[] = [
+  defineMigration(firstClassWikisMigration),
+  defineMigration(articleDirsAndColocatedMetaMigration),
+];
 
 /** Default package version of diffwiki-core, read from package.json. */
 export const CORE_VERSION: string = readPackageVersion();

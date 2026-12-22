@@ -80,7 +80,7 @@ describe('wikis & articles', () => {
   it('creates, updates, tags, and removes an article', async () => {
     await seedWiki('notes');
     const article = await createArticle({ target: 'notes:Hello World', tags: ['a', 'b'], body: '# Hi\n\nbody' });
-    expect(article.path.endsWith('hello-world.md')).toBe(true);
+    expect(article.path.endsWith(path.join('hello-world', 'index.md'))).toBe(true);
 
     const onDisk = parseArticle(await fs.readFile(article.path, 'utf8'));
     expect(onDisk.title).toBe('Hello World');
@@ -101,7 +101,8 @@ describe('wikis & articles', () => {
 
   it('rejects article mutations on read-only wikis with WikiReadOnlyError', async () => {
     const ro = await seedWiki('readonly', { writable: false });
-    await fs.writeFile(path.join(ro.path, 'existing.md'), '---\ntitle: Existing\n---\n# Existing\n', 'utf8');
+    await fs.mkdir(path.join(ro.path, 'existing'), { recursive: true });
+    await fs.writeFile(path.join(ro.path, 'existing', 'index.md'), '---\ntitle: Existing\n---\n# Existing\n', 'utf8');
     await expect(createArticle({ target: 'readonly:Blocked', tags: [] })).rejects.toBeInstanceOf(WikiReadOnlyError);
     await expect(updateArticleBody('readonly:existing', 'nope')).rejects.toBeInstanceOf(WikiReadOnlyError);
     await expect(addTags('readonly:existing', ['x'])).rejects.toBeInstanceOf(WikiReadOnlyError);
@@ -128,7 +129,7 @@ describe('wikis & articles', () => {
   it('resolves title-based lookups the same way add slugifies them', async () => {
     await seedWiki('notes');
     const article = await createArticle({ target: 'notes:My Title', tags: [], body: '# x' });
-    expect(article.path.endsWith('my-title.md')).toBe(true);
+    expect(article.path.endsWith(path.join('my-title', 'index.md'))).toBe(true);
 
     await updateArticleBody('notes:My Title', '# x\n\nchanged');
     expect(parseArticle(await fs.readFile(article.path, 'utf8')).body).toContain('changed');
@@ -171,11 +172,11 @@ describe('wikis & articles', () => {
 
     expect(a.wiki).toBe('personal');
     expect(a.title).toBe('Query Keys');
-    expect(a.path.replace(/\\/g, '/')).toContain('/tanstack/query-keys.md');
+    expect(a.path.replace(/\\/g, '/')).toContain('/tanstack/query-keys/index.md');
     expect(parseArticle(await fs.readFile(a.path, 'utf8')).title).toBe('Query Keys');
     expect(b.wiki).toBe('personal');
     expect(b.title).toBe('App Router');
-    expect(b.path.replace(/\\/g, '/')).toContain('/nextjs/app-router.md');
+    expect(b.path.replace(/\\/g, '/')).toContain('/nextjs/app-router/index.md');
   });
 
   it('updates, tags, and removes nested wiki targets via wiki/sub:slug', async () => {

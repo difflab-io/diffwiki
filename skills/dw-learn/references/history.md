@@ -45,11 +45,11 @@ Keep only sessions belonging to this project; skip sessions already captured in 
      -b "$(cat /tmp/dw-transcript.md)" -t "transcript,<tool>,<project>" --audience system
    ```
    Include the summary of any associated `.difflab` plan/review feedback in the transcript article.
-2. **Capture the verbatim raw session and `.difflab` artifacts in `transcripts` metadata:**
+2. **Capture the verbatim raw session and `.difflab` artifacts in colocated `.meta/`:**
    ```bash
-   diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>.md" --template history --json
+   diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>" --template session-summary --title "<short session title>" --json
    ```
-   Copy/attach the verbatim raw session log, session artifacts, and `.difflab` plan/review feedback into `~/.diffwiki/wikis/transcripts/meta/.meta/attachments/<record-id>/` (redacting secrets), fill the returned history record in `~/.diffwiki/wikis/transcripts/meta/.meta/records/<record-id>.md`, and run:
+   Copy/attach the verbatim raw session log, session artifacts, and `.difflab` plan/review feedback into `<transcript-article-dir>/.meta/attachments/<record-id>/` (redacting secrets), fill the returned record in `<transcript-article-dir>/.meta/records/YYYYMMDD-<slug>.md` with verbatim quotes, Before/After snippets, conceptual `## Implication`, and readable `## References`, and run:
    ```bash
    diffwiki meta reindex transcripts --json
    ```

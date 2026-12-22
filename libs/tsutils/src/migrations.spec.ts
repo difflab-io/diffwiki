@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { defineMigration, defineMigrationContext, runMigrations } from './migrations';
+import { defineMigration, defineMigrationContext, runMigrations, selectPendingMigrations } from './migrations';
 import { compareSemver } from './semver';
 
 describe('tsutils/migrations invariants', () => {
+  it('chains sequential migrations forward while keeping unreachable future migrations gated out', () => {
+    // Arrange
+    const testCtx = defineMigrationContext((_input: string, base) => base);
+    const stepA = defineMigration(testCtx, { id: 'a', fromVersion: '0.0.0', toVersion: '0.24.0', apply() {} });
+    const stepB = defineMigration(testCtx, { id: 'b', fromVersion: '0.24.0', toVersion: '0.27.0', apply() {} });
+    const unreachable = defineMigration(testCtx, { id: 'c', fromVersion: '0.30.0', toVersion: '0.31.0', apply() {} });
+
+    // Act
+    const selected = selectPendingMigrations('0.0.0', '0.31.0', new Set(), [unreachable, stepB, stepA]);
+
+    // Assert
+    expect(selected.map((s) => s.id)).toEqual(['a', 'b']);
+  });
+
   it('orders prerelease SemVer below release and executes rollback in reverse order on failure', async () => {
     // Arrange
     const events: string[] = [];

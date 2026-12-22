@@ -57,7 +57,7 @@ export async function nativeSearch(
   for (const entry of targets) {
     for (const full of await collectMarkdownFiles(entry.path)) {
       if (normPrefix && !matchesPrefix(entry.path, full, normPrefix)) continue;
-      const fallbackTitle = path.basename(full).replace(/\.mdx?$/, '');
+      const fallbackTitle = fallbackTitleFromPath(entry.path, full, entry.title ?? entry.slug);
       let title = fallbackTitle;
       let tags: string[] = [];
       let body = '';
@@ -142,6 +142,14 @@ export const nativeSearchProvider = bm25SearchProvider;
 
 // helpers ---------------------------------------------------------------------
 
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
+function fallbackTitleFromPath(wikiRoot: string, filePath: string, wikiTitle: string): string {
+  const relDir = path.relative(path.resolve(wikiRoot), path.dirname(path.resolve(filePath)));
+  if (!relDir || relDir === '.' || relDir.startsWith('..')) return wikiTitle;
+  return path.basename(relDir);
+}
+
 async function collectMarkdownFiles(dir: string): Promise<string[]> {
   let entries: Dirent[];
   try {
@@ -155,7 +163,7 @@ async function collectMarkdownFiles(dir: string): Promise<string[]> {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await collectMarkdownFiles(full)));
-    } else if (entry.isFile() && /\.mdx?$/.test(entry.name)) {
+    } else if (entry.isFile() && INDEX_RE.test(entry.name)) {
       files.push(full);
     }
   }
@@ -182,16 +190,17 @@ function matchesPrefix(wikiRoot: string, filePath: string, normPrefix: string): 
   return rel === normPrefix || rel.startsWith(`${normPrefix}/`);
 }
 
-async function readArticleParts(wikiDir: string, slug: string): Promise<{ tags: string[]; body: string }> {
-  for (const ext of ['.mdx', '.md']) {
+async function readArticleParts(wikiDir: string, slug: string): Promise<{ tags: string[]; body: string } | null> {
+  const articleDir = slug ? path.join(wikiDir, slug) : wikiDir;
+  for (const name of ['index.mdx', 'index.md', 'README.mdx', 'README.md']) {
     try {
-      const parsed = parseArticle(await fs.readFile(path.join(wikiDir, `${slug}${ext}`), 'utf8'));
+      const parsed = parseArticle(await fs.readFile(path.join(articleDir, name), 'utf8'));
       return { tags: parsed.tags, body: parsed.body };
     } catch {
-      /* try next extension */
+      /* try next index filename */
     }
   }
-  return { tags: [], body: '' };
+  return null;
 }
 
 async function flatten(
@@ -204,21 +213,23 @@ async function flatten(
   for (const n of nodes) {
     if (n.audience === 'system') continue;
     if (staticMode && (n.audience === 'private' || n.status === 'draft')) continue;
-    if (n.slug && !n.children) {
-      const title = n.title ?? n.name;
-      const { tags, body } = await readArticleParts(wikiDir, n.slug);
-      out.push({
-        wiki,
-        slug: n.slug,
-        title,
-        tags,
-        fields: {
-          title: tokenize(title),
-          tags: tokenize(tags.join(' ')),
-          wiki: tokenize(wiki),
-          body: tokenize(body),
-        },
-      });
+    if (n.slug) {
+      const parts = await readArticleParts(wikiDir, n.slug);
+      if (parts) {
+        const title = n.title ?? n.name;
+        out.push({
+          wiki,
+          slug: n.slug,
+          title,
+          tags: parts.tags,
+          fields: {
+            title: tokenize(title),
+            tags: tokenize(parts.tags.join(' ')),
+            wiki: tokenize(wiki),
+            body: tokenize(parts.body),
+          },
+        });
+      }
     }
     if (n.children) await flatten(wiki, wikiDir, n.children, staticMode, out);
   }

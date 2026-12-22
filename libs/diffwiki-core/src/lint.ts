@@ -173,6 +173,8 @@ function inferShape(tags: string[], body: string): Shape {
   return 'recipe';
 }
 
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+
 async function walkMarkdown(dir: string): Promise<string[]> {
   let entries: Dirent[];
   try {
@@ -185,7 +187,7 @@ async function walkMarkdown(dir: string): Promise<string[]> {
     if (e.name.startsWith('.')) continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) out.push(...(await walkMarkdown(full)));
-    else if (e.isFile() && /\.mdx?$/.test(e.name) && !/-template\.mdx?$/.test(e.name)) out.push(full);
+    else if (e.isFile() && INDEX_RE.test(e.name)) out.push(full);
   }
   return out;
 }

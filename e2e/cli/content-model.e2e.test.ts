@@ -41,10 +41,10 @@ afterEach(async () => {
 describe('article lifecycle, audience, paths, and title updates', () => {
   it('updates a title in place and retains custom metadata through combined updates', async () => {
     await seedWiki('kb');
-    const created = await run(['article', 'create', 'kb:Index', '--status', 'draft', '-b', 'original body']);
+    const created = await run(['article', 'create', 'kb:index.md', '--status', 'draft', '-b', 'original body']);
     const file = created.out.trim();
     const raw = (await fs.readFile(file, 'utf8')).replace(
-      'title: Index',
+      'title: index.md',
       'title: index\n# Preserve metadata\ncustom: human',
     );
     await fs.writeFile(file, raw);
@@ -82,7 +82,7 @@ describe('article lifecycle, audience, paths, and title updates', () => {
     await seedWiki('transcripts', 'system');
     const res = await run(['article', 'create', 'transcripts:demo/Session One', '-b', 'x', '--audience', 'system']);
     const file = res.out.trim();
-    expect(file.replace(/\\/g, '/')).toContain('/transcripts/repo/demo/session-one.md');
+    expect(file.replace(/\\/g, '/')).toContain('/transcripts/repo/demo/session-one/index.md');
     expect(await fs.readFile(file, 'utf8')).toContain('audience: system');
   });
 
@@ -127,7 +127,7 @@ describe('article lifecycle, audience, paths, and title updates', () => {
     const removed = await run(['article', 'remove', 'personal/tanstack:query-keys']);
 
     expect(created.ok).toBe(true);
-    expect(file.replace(/\\/g, '/')).toContain('/tanstack/query-keys.md');
+    expect(file.replace(/\\/g, '/')).toContain('/tanstack/query-keys/index.md');
     expect(raw).toContain('title: Query Keys');
     expect(removed.ok).toBe(true);
     await expect(fs.access(file)).rejects.toBeTruthy();

@@ -15,45 +15,40 @@ import {
 
 let home: string;
 
+async function writeArticle(wikiDir: string, slug: string, content: string): Promise<void> {
+  const dir = slug ? path.join(wikiDir, slug) : wikiDir;
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'index.md'), content, 'utf8');
+}
+
 async function seed(homeDir: string): Promise<void> {
   const notes = path.join(homeDir, 'wikis', 'notes', 'repo');
-  const guide = path.join(notes, 'guide');
-  const manual = path.join(notes, 'manual');
   const refs = path.join(homeDir, 'wikis', 'refs', 'repo');
-  await fs.mkdir(guide, { recursive: true });
-  await fs.mkdir(manual, { recursive: true });
-  await fs.mkdir(refs, { recursive: true });
 
+  await writeArticle(
+    notes,
+    'intro',
+    `---\ntitle: Intro\n---\n\n# Intro\n\nSee [setup](/notes/guide/setup) and [alpha](../alpha) and [spec](/refs/spec) and [external](https://example.com) and [dead](/notes/missing).\n`,
+  );
+  await fs.mkdir(path.join(notes, 'intro', '.meta', 'records'), { recursive: true });
   await fs.writeFile(
-    path.join(notes, 'intro.md'),
-    `---\ntitle: Intro\n---\n\n# Intro\n\nSee [setup](/notes/guide/setup) and [alpha](./alpha) and [spec](/refs/spec) and [external](https://example.com) and [dead](/notes/missing).\n`,
+    path.join(notes, 'intro', '.meta', 'records', '20261221-note.md'),
+    `---\ntitle: Meta Record\n---\n\nSee [alpha](/notes/alpha).\n`,
     'utf8',
   );
-  await fs.writeFile(
-    path.join(notes, 'alpha.md'),
-    `---\ntitle: Alpha\ntags:\n  - howto\n---\n\n# Alpha\n\nBack to [intro](./intro.md).\n`,
-    'utf8',
+  await writeArticle(
+    notes,
+    'alpha',
+    `---\ntitle: Alpha\ntags:\n  - howto\n---\n\n# Alpha\n\nBack to [intro](../intro).\n`,
   );
-  await fs.writeFile(
-    path.join(guide, 'setup.md'),
-    `---\ntitle: Setup\ntags:\n  - howto\n---\n\n# Setup\n\nReturn to [intro](../intro).\n`,
-    'utf8',
+  await writeArticle(
+    notes,
+    'guide/setup',
+    `---\ntitle: Setup\ntags:\n  - howto\n---\n\n# Setup\n\nReturn to [intro](../../intro).\n`,
   );
-  await fs.writeFile(
-    path.join(manual, 'index.md'),
-    `---\ntitle: Manual\n---\n\n# Manual\n\nRead the [deep dive](./deep).\n`,
-    'utf8',
-  );
-  await fs.writeFile(
-    path.join(manual, 'deep.md'),
-    `---\ntitle: Deep\n---\n\n# Deep\n\nA subpage of the manual.\n`,
-    'utf8',
-  );
-  await fs.writeFile(
-    path.join(refs, 'spec.md'),
-    `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-wiki reference.\n`,
-    'utf8',
-  );
+  await writeArticle(notes, 'manual', `---\ntitle: Manual\n---\n\n# Manual\n\nRead the [deep dive](./deep).\n`);
+  await writeArticle(notes, 'manual/deep', `---\ntitle: Deep\n---\n\n# Deep\n\nA subpage of the manual.\n`);
+  await writeArticle(refs, 'spec', `---\ntitle: Spec\n---\n\n# Spec\n\nAn out-of-wiki reference.\n`);
 
   const registry = {
     version: 2,
@@ -224,40 +219,37 @@ describe('given buildPublishableGraph with private, draft, and system content', 
     const prevHome = process.env.DIFFWIKI_HOME;
     try {
       const notes = path.join(pubHome, 'wikis', 'notes', 'repo');
-      const secretFolder = path.join(notes, 'secret-folder');
       const sysDir = path.join(pubHome, 'wikis', 'sys', 'repo');
-      await fs.mkdir(secretFolder, { recursive: true });
-      await fs.mkdir(sysDir, { recursive: true });
 
-      await fs.writeFile(
-        path.join(notes, 'public-doc.md'),
-        `---\ntitle: Public Doc\ntags: [shared, public-only]\n---\n\nSee [draft](./draft-doc), [private](./private-doc), and [hidden child](./secret-folder/child).\n`,
-        'utf8',
+      await writeArticle(
+        notes,
+        'public-doc',
+        `---\ntitle: Public Doc\ntags: [shared, public-only]\n---\n\nSee [draft](../draft-doc), [private](../private-doc), and [hidden child](../secret-folder/child).\n`,
       );
-      await fs.writeFile(
-        path.join(notes, 'draft-doc.md'),
-        `---\ntitle: Draft Doc\nstatus: draft\ntags: [shared, draft-secret]\n---\n\nDraft content linking to [public](./public-doc).\n`,
-        'utf8',
+      await writeArticle(
+        notes,
+        'draft-doc',
+        `---\ntitle: Draft Doc\nstatus: draft\ntags: [shared, draft-secret]\n---\n\nDraft content linking to [public](../public-doc).\n`,
       );
-      await fs.writeFile(
-        path.join(notes, 'private-doc.md'),
+      await writeArticle(
+        notes,
+        'private-doc',
         `---\ntitle: Private Doc\naudience: private\ntags: [private-secret]\n---\n\nPrivate content.\n`,
-        'utf8',
       );
-      await fs.writeFile(
-        path.join(secretFolder, 'index.md'),
+      await writeArticle(
+        notes,
+        'secret-folder',
         `---\ntitle: Secret Folder\naudience: private\n---\n\nPrivate folder index.\n`,
-        'utf8',
       );
-      await fs.writeFile(
-        path.join(secretFolder, 'child.md'),
+      await writeArticle(
+        notes,
+        'secret-folder/child',
         `---\ntitle: Public Child In Private Folder\ntags: [folder-secret]\n---\n\nShould still be skipped.\n`,
-        'utf8',
       );
-      await fs.writeFile(
-        path.join(sysDir, 'internal.md'),
+      await writeArticle(
+        sysDir,
+        'internal',
         `---\ntitle: System Internal\ntags: [sys-only]\n---\n\nSystem wiki page.\n`,
-        'utf8',
       );
 
       const now = new Date().toISOString();

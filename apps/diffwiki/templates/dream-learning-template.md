@@ -1,30 +1,38 @@
 ---
 shape: dream-learning
 category: meta
-purpose: Keep one dream change inspectable through its raw evidence and observed result.
+purpose: Keep one dream change inspectable through its raw evidence, Before/After patch, and observed result.
 ---
 
-## Run
+<!-- Write terse Simple English. Quote primary evidence verbatim without paraphrasing. Show exact Before and After patch snippets and link source records under ## References. -->
 
-- Tool: dw-dream
-- Run / original event time: unknown
+## Summary
 
-## Raw user requests
+One to two lines stating the maintenance change and observed result.
 
-Not captured. Quote the request and include its session/message location. Do not infer preferences.
+## Context
 
-## Raw session/tool outputs
+### Triggering evidence
 
-Not captured. Include speaker, command, output, exit status, and source locations. Label assistant text as generated and unverified.
+> Verbatim user request, review quote, or primary record excerpt (never paraphrased).
 
-## Source snippets
+Before:
 
-Not captured. Preserve the relevant original code or document excerpts and their locations.
+```text
+Exact article or metadata snippet before dw-dream changed it.
+```
 
-## Source record links
+After:
 
-None captured. Link preserved primary evidence from every affected page.
+```text
+Exact snippet after the dw-dream change.
+```
 
-## Change and result
+## Implication
 
-Not captured. Include affected paths, the exact patch or action, and the observed result. Record partial failures plainly.
+Conceptual maintenance rule or generalized pattern extracted from this change.
+
+## References
+
+- [Primary source record](./YYYYMMDD-source-record.md)
+- [Related PR or commit](https://example.com)

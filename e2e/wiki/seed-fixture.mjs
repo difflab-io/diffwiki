@@ -81,7 +81,7 @@ tags:
 
 Loaded directly from a remote repository via \`diffwiki.yaml\`.
 `,
-    'wiki/guide.md': `---
+    'wiki/guide/index.md': `---
 title: Remote Guide
 tags:
   - remote
@@ -103,7 +103,7 @@ title: Docs Fallback Wiki
 
 Loaded automatically from the repository's \`docs/\` directory.
 `,
-    'docs/getting-started.md': `---
+    'docs/getting-started/index.md': `---
 title: Getting Started
 ---
 
@@ -160,20 +160,45 @@ export function seedFixtureHome(home = process.env.DIFFWIKI_HOME) {
   seedOfflineRemotes();
 
   const notesDir = path.join(home, 'wikis', 'notes', 'repo');
+  const introDir = path.join(notesDir, 'intro');
   const guideDir = path.join(notesDir, 'guide');
-  const svelteDir = path.join(notesDir, 'svelte');
+  const setupDir = path.join(guideDir, 'setup');
+  const svelteRunesDir = path.join(notesDir, 'svelte', 'runes');
+  const scratchpadDir = path.join(notesDir, 'scratchpad');
+  const confidentialDir = path.join(notesDir, 'confidential');
   const archiveDir = path.join(notesDir, 'archive');
+  const archiveOldNoteDir = path.join(archiveDir, 'old-note');
   const devlogDir = path.join(home, 'wikis', 'devlog', 'repo');
+  const devlogReleaseDir = path.join(devlogDir, 'release');
 
-  fs.mkdirSync(guideDir, { recursive: true });
-  fs.mkdirSync(svelteDir, { recursive: true });
-  fs.mkdirSync(archiveDir, { recursive: true });
-  fs.mkdirSync(devlogDir, { recursive: true });
-  fs.mkdirSync(path.join(home, 'wikis', 'notes', 'meta'), { recursive: true });
-  fs.mkdirSync(path.join(home, 'wikis', 'devlog', 'meta'), { recursive: true });
+  for (const dir of [
+    path.join(notesDir, '.meta', 'records'),
+    path.join(introDir, '.meta', 'records'),
+    guideDir,
+    setupDir,
+    svelteRunesDir,
+    scratchpadDir,
+    confidentialDir,
+    archiveDir,
+    archiveOldNoteDir,
+    devlogReleaseDir,
+  ]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
 
   fs.writeFileSync(
-    path.join(notesDir, 'intro.md'),
+    path.join(notesDir, '.meta', 'META.md'),
+    `# Notes Meta\n\n- [20261221-wiki-note](./records/20261221-wiki-note.md)\n`,
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(notesDir, '.meta', 'records', '20261221-wiki-note.md'),
+    `---\ntitle: 20261221-wiki-note\nkind: session-summary\n---\n\n## Summary\n\nMETAONLYSENTINEL wiki metadata must stay hidden from UI readers.\n`,
+    'utf8',
+  );
+
+  fs.writeFileSync(
+    path.join(introDir, 'index.md'),
     `---
 title: Introduction to diffwiki
 tags:
@@ -204,6 +229,17 @@ flowchart LR
   );
 
   fs.writeFileSync(
+    path.join(introDir, '.meta', 'META.md'),
+    `# Intro Meta\n\n- [20261221-note](./records/20261221-note.md)\n`,
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(introDir, '.meta', 'records', '20261221-note.md'),
+    `---\ntitle: 20261221-note\nkind: session-learning\n---\n\n## Summary\n\nMETAONLYSENTINEL colocated article metadata must stay hidden from UI readers.\n`,
+    'utf8',
+  );
+
+  fs.writeFileSync(
     path.join(guideDir, 'index.md'),
     `---
 title: Guide
@@ -217,7 +253,7 @@ Start with the [setup steps](./setup).
   );
 
   fs.writeFileSync(
-    path.join(guideDir, 'setup.mdx'),
+    path.join(setupDir, 'index.mdx'),
     `---
 title: Setting Up
 tags:
@@ -236,7 +272,7 @@ This nested page renders from plain **markdown**.
 
   // Nested topic folder inside `notes` for folder-prefix search filtering.
   fs.writeFileSync(
-    path.join(svelteDir, 'runes.md'),
+    path.join(svelteRunesDir, 'index.md'),
     `---
 title: Svelte Runes in diffwiki
 tags:
@@ -251,7 +287,7 @@ Notes on Svelte 5 runes inside the diffwiki web app.
   );
 
   fs.writeFileSync(
-    path.join(notesDir, 'scratchpad.md'),
+    path.join(scratchpadDir, 'index.md'),
     `---
 title: Scratchpad WIP
 status: draft
@@ -265,7 +301,7 @@ A work-in-progress scratch page.
   );
 
   fs.writeFileSync(
-    path.join(notesDir, 'confidential.md'),
+    path.join(confidentialDir, 'index.md'),
     `---
 title: Confidential Memo
 audience: private
@@ -293,7 +329,7 @@ Retired notes, hidden from the published site.
   );
 
   fs.writeFileSync(
-    path.join(archiveDir, 'old-note.md'),
+    path.join(archiveOldNoteDir, 'index.md'),
     `---
 title: Old Note
 ---
@@ -306,7 +342,7 @@ A public leaf that must still be skipped because its folder is private.
   );
 
   fs.writeFileSync(
-    path.join(devlogDir, 'release.md'),
+    path.join(devlogReleaseDir, 'index.md'),
     `---
 title: diffwiki release notes
 tags:
@@ -364,7 +400,7 @@ The diffwiki devlog tracks each release of the knowledge base.
   fs.writeFileSync(path.join(home, 'wikis.json'), JSON.stringify(registry, null, 2), 'utf8');
   fs.writeFileSync(
     path.join(home, 'config.json'),
-    JSON.stringify({ defaultWiki: 'notes', version: '0.24.0' }, null, 2),
+    JSON.stringify({ defaultWiki: 'notes', version: '0.27.0' }, null, 2),
     'utf8',
   );
 

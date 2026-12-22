@@ -45,15 +45,23 @@ describe('wikis integration', () => {
 
     beforeEach(async () => {
       monoRepo = path.join(root, 'monorepo');
-      await fs.mkdir(path.join(monoRepo, 'apps/a/docs'), { recursive: true });
-      await fs.mkdir(path.join(monoRepo, 'apps/b/docs'), { recursive: true });
+      await fs.mkdir(path.join(monoRepo, 'apps/a/docs/intro'), { recursive: true });
+      await fs.mkdir(path.join(monoRepo, 'apps/b/docs/intro'), { recursive: true });
       await g(monoRepo, ['init', '-b', 'main']);
       await g(monoRepo, ['config', 'user.email', 'test@example.com']);
       await g(monoRepo, ['config', 'user.name', 'Test']);
       await fs.writeFile(path.join(monoRepo, 'apps/a/diffwiki.yaml'), 'title: App A\npath: docs\n', 'utf8');
-      await fs.writeFile(path.join(monoRepo, 'apps/a/docs/intro.md'), '---\ntitle: Intro A\n---\n# Intro A\n', 'utf8');
+      await fs.writeFile(
+        path.join(monoRepo, 'apps/a/docs/intro/index.md'),
+        '---\ntitle: Intro A\n---\n# Intro A\n',
+        'utf8',
+      );
       await fs.writeFile(path.join(monoRepo, 'apps/b/diffwiki.yaml'), 'title: App B\npath: docs\n', 'utf8');
-      await fs.writeFile(path.join(monoRepo, 'apps/b/docs/intro.md'), '---\ntitle: Intro B\n---\n# Intro B\n', 'utf8');
+      await fs.writeFile(
+        path.join(monoRepo, 'apps/b/docs/intro/index.md'),
+        '---\ntitle: Intro B\n---\n# Intro B\n',
+        'utf8',
+      );
       await g(monoRepo, ['add', '.']);
       await g(monoRepo, ['commit', '-m', 'init monorepo']);
     });

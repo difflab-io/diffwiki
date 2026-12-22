@@ -24,6 +24,8 @@ Then produce:
 - A tightened BODY (markdown, no frontmatter) that resolves every error-level finding, cuts every non-load-bearing sentence, and conforms to `references/technical-writing-guide.md`. Keep all real references; add none you cannot verify.
 
 Rules:
+- Tighten only the article `index.md` body; never edit or tighten immutable colocated `.meta/` records.
+- If an article update overturns an earlier colocated `.meta/` record, flag that record for `diffwiki meta deprecate` instead of editing it in place.
 - Do not expand scope or add sections the shape doesn't call for.
 - Never fabricate references. If references are missing and you cannot verify replacements, flag it and hand off to `dw-researcher` rather than inventing.
 - Preserve human-authored text that is correct, in budget, and passes the checks above — tighten only what fails.

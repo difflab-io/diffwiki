@@ -4,26 +4,27 @@ category: meta
 purpose: Store retrieved documentation, web page, or paper excerpts with their origin.
 ---
 
-## Source
+<!-- Preserve exact static quotes verbatim without paraphrasing. Record capture limits plainly. Link the origin URL and any raw attachment under ## References. -->
 
-- Requested URL: unknown
-- Resolved URL: unknown
+## Summary
+
+One to two lines stating what external document and section were captured.
+
+## Context
+
+### Source metadata
+
 - Title / author / publisher: unknown
-- Published date / document version: unknown
+- Published date / version: unknown
 - Retrieved at (UTC): unknown
 - Heading / page / line locator: unknown
+- Capture method / omitted sections / redactions: unknown
 
-## Exact excerpt
+### Exact verbatim excerpt
 
-Not captured. Quote the retrieved text with enough context. Do not substitute a summary.
+> Exact retrieved text with enough context (never substituted with a summary).
 
-## Capture details
+## References
 
-- Format / extraction method: unknown
-- Coverage / omitted sections / truncation: unknown
-- Retrieval failure or redactions: unknown
-- Original attachment path / checksum, if retained: unknown
-
-## Source record links
-
-None captured. Link related records without replacing their original text.
+- [Source document title](https://example.com)
+- [Optional raw attachment](../attachments/YYYYMMDD-slug/source.html)

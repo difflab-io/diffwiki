@@ -282,7 +282,7 @@ describe('CLI e2e: wikis, read-only guards, batch sync, and safe removal', () =>
         expect(res.code).not.toBe(0);
         expect(res.stderr).toContain('WikiReadOnlyError');
         expect(logText).toContain('blocking read-only action');
-        await expect(fs.access(path.join(repoDocs, 'blocked-note.md'))).rejects.toThrow();
+        await expect(fs.access(path.join(repoDocs, 'blocked-note', 'index.md'))).rejects.toThrow();
       });
     });
 
@@ -390,10 +390,9 @@ describe('CLI e2e: wikis, read-only guards, batch sync, and safe removal', () =>
     });
 
     describe('when running diffwiki remove --delete-clone --force on a dirty managed clone', () => {
-      it('then deletes repo/ while preserving meta/', async () => {
+      it('then deletes the managed clone directory', async () => {
         // Arrange
         const cloneDir = path.join(homeDir, 'wikis', 'team-wiki', 'repo');
-        const metaIndex = path.join(homeDir, 'wikis', 'team-wiki', 'meta', '.meta', 'META.md');
 
         // Act
         const res = await runCli(['remove', 'team-wiki', '--delete-clone', '--force'], { env });
@@ -401,7 +400,6 @@ describe('CLI e2e: wikis, read-only guards, batch sync, and safe removal', () =>
         // Assert
         expect(res.code, res.stderr).toBe(0);
         await expect(fs.access(cloneDir)).rejects.toThrow();
-        await expect(fs.access(metaIndex)).resolves.toBeUndefined();
       });
     });
 

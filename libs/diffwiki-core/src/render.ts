@@ -184,6 +184,7 @@ function resolveHref(href: string, ctx: RenderContext): string | null {
     p
       .replace(/[?#].*$/, '')
       .replace(/\.(mdx?|html)$/i, '')
+      .replace(/(^|\/)(index|readme)$/i, '$1')
       .replace(/\/+$/, '');
 
   const target = clean(href);
