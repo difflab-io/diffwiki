@@ -514,18 +514,27 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
       // Read-only repo (must stay untouched).
       await fs.writeFile(path.join(readonlyRepo, 'readme-note.md'), '---\ntitle: Upstream\n---\n# Upstream\n', 'utf8');
 
-      // Legacy wikis/personal/meta records and attachments.
+      // Legacy wikis/personal/meta records, companion .sources/, and attachments.
       const legacyRecDir = path.join(homeDir, 'wikis', 'personal', 'meta', '.meta', 'records');
+      const legacySourcesDir = path.join(legacyRecDir, '20261201-note.sources');
       const legacyAttDir = path.join(homeDir, 'wikis', 'personal', 'meta', '.meta', 'attachments', '20261201-note');
-      await fs.mkdir(legacyRecDir, { recursive: true });
+      await fs.mkdir(legacySourcesDir, { recursive: true });
       await fs.mkdir(legacyAttDir, { recursive: true });
       const legacyRecFile = path.join(legacyRecDir, '20261201-note.md');
+      const legacyArticleKeyRecFile = path.join(legacyRecDir, '20261202-legacy-key.md');
+      const legacySourceFile = path.join(legacySourcesDir, 'snippet.txt');
       const legacyAttFile = path.join(legacyAttDir, 'evidence.txt');
       await fs.writeFile(
         legacyRecFile,
         '---\nkind: history\ncollection: personal\narticle_path: guide/setup.md\ncaptured_at: "2026-12-01T00:00:00.000Z"\n---\n\nVerbatim evidence.\n',
         'utf8',
       );
+      await fs.writeFile(
+        legacyArticleKeyRecFile,
+        '---\nkind: history\ncollection: personal\narticle: intro.md\ncaptured_at: "2026-12-02T00:00:00.000Z"\n---\n\nLegacy article key evidence.\n',
+        'utf8',
+      );
+      await fs.writeFile(legacySourceFile, 'companion-source-bytes\n', 'utf8');
       await fs.writeFile(legacyAttFile, 'raw-evidence-bytes\n', 'utf8');
       legacyMetaHash = await sha256File(legacyRecFile);
       legacyAttachmentHash = await sha256File(legacyAttFile);
@@ -587,10 +596,54 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
       );
 
       env = { ...process.env, DIFFWIKI_HOME: homeDir };
+      const beforeTree = await listTree(homeDir);
+      const beforeRecordText = await fs.readFile(legacyRecFile, 'utf8');
       guardRes = await runCli(['list'], env);
       dryRunRes = await runCli(['migrate', '--dry-run', '--json'], env);
       migrateRes = await runCli(['--log', 'debug', 'migrate', '--json'], env);
       secondRunRes = await runCli(['migrate', '--json'], env);
+
+      const afterTree = await listTree(homeDir);
+      const colocatedRecFile = path.join(managedRepo, 'guide', 'setup', '.meta', 'records', '20261201-note.md');
+      const colocatedAttFile = path.join(
+        managedRepo,
+        'guide',
+        'setup',
+        '.meta',
+        'attachments',
+        '20261201-note',
+        'evidence.txt',
+      );
+      const afterRecordText = await fs.readFile(colocatedRecFile, 'utf8');
+      const articleManifest = await fs.readFile(path.join(managedRepo, 'guide', 'setup', '.meta', 'META.md'), 'utf8');
+      const wikiManifest = await fs.readFile(path.join(managedRepo, '.meta', 'META.md'), 'utf8');
+      const colocatedAttHash = await sha256File(colocatedAttFile);
+      await fs.writeFile(
+        path.join(OUTPUT_DIR, 'colocated-meta-before-after.log'),
+        [
+          '=== BEFORE (0.24.0 flat layout + wikis/<slug>/meta) ===',
+          ...beforeTree,
+          '',
+          '--- BEFORE record: wikis/personal/meta/.meta/records/20261201-note.md ---',
+          beforeRecordText.trimEnd(),
+          `--- BEFORE attachment SHA-256: ${legacyAttachmentHash} ---`,
+          '',
+          '=== AFTER (0.27.0 directory layout + colocated .meta/) ===',
+          ...afterTree,
+          '',
+          '--- AFTER record: wikis/personal/repo/guide/setup/.meta/records/20261201-note.md ---',
+          afterRecordText.trimEnd(),
+          `--- AFTER attachment SHA-256: ${colocatedAttHash} (match=${colocatedAttHash === legacyAttachmentHash}) ---`,
+          '',
+          '--- GENERATED article manifest: wikis/personal/repo/guide/setup/.meta/META.md ---',
+          articleManifest.trimEnd(),
+          '',
+          '--- GENERATED wiki manifest: wikis/personal/repo/.meta/META.md ---',
+          wikiManifest.trimEnd(),
+          '',
+        ].join('\n'),
+        'utf8',
+      );
     });
 
     afterAll(async () => {
@@ -658,9 +711,19 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         expect(setup).toContain('[intro](../../intro/index.md)');
       });
 
-      it('then legacy meta records and attachments copy into colocated <slug>/.meta/ with updated article_path', async () => {
+      it('then legacy meta records, companion .sources/, and attachments copy into colocated <slug>/.meta/ with updated article_path', async () => {
         // Assert
         const colocatedRec = path.join(managedRepo, 'guide', 'setup', '.meta', 'records', '20261201-note.md');
+        const colocatedSource = path.join(
+          managedRepo,
+          'guide',
+          'setup',
+          '.meta',
+          'records',
+          '20261201-note.sources',
+          'snippet.txt',
+        );
+        const colocatedLegacyKeyRec = path.join(managedRepo, 'intro', '.meta', 'records', '20261202-legacy-key.md');
         const colocatedAtt = path.join(
           managedRepo,
           'guide',
@@ -671,9 +734,13 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
           'evidence.txt',
         );
         const recContent = await fs.readFile(colocatedRec, 'utf8');
+        const legacyKeyContent = await fs.readFile(colocatedLegacyKeyRec, 'utf8');
         expect(recContent).toContain('article_path: guide/setup/index.md');
         expect(recContent).toContain('wiki: personal');
         expect(recContent).toContain('Verbatim evidence.');
+        expect(legacyKeyContent).toContain('article_path: intro/index.md');
+        expect(legacyKeyContent).toContain('wiki: personal');
+        expect(await fs.readFile(colocatedSource, 'utf8')).toBe('companion-source-bytes\n');
         expect(await sha256File(colocatedAtt)).toBe(legacyAttachmentHash);
         const manifestText = await fs.readFile(path.join(managedRepo, 'guide', 'setup', '.meta', 'META.md'), 'utf8');
         expect(manifestText).toContain('20261201-note');
@@ -710,6 +777,18 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         };
         expect(cfg.version).toBe('0.27.0');
         expect(cfg.appliedMigrations?.map((m) => m.id)).toEqual(['article-dirs-and-colocated-meta']);
+      });
+
+      it('then writes colocated-meta-before-after.log to e2e/outputs/cli/migrate/', async () => {
+        // Arrange & Act
+        const logOut = await fs.readFile(path.join(OUTPUT_DIR, 'colocated-meta-before-after.log'), 'utf8');
+
+        // Assert
+        expect(logOut).toContain('=== BEFORE (0.24.0 flat layout + wikis/<slug>/meta) ===');
+        expect(logOut).toContain('=== AFTER (0.27.0 directory layout + colocated .meta/) ===');
+        expect(logOut).toContain('article_path: guide/setup.md');
+        expect(logOut).toContain('article_path: guide/setup/index.md');
+        expect(logOut).toContain('match=true');
       });
 
       it('when running diffwiki migrate a second time, then it reports up-to-date', () => {

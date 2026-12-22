@@ -571,13 +571,15 @@ async function planLegacyMetaCopies(
   const recordPlans: LegacyMetaRecordPlan[] = [];
   const attachmentPlans: LegacyAttachmentPlan[] = [];
   const dotMetaDirs = await discoverLegacyDotMetaDirs(legacyMetaDir);
-  const usedDestPaths = new Set<string>();
+  const plannedContentByDest = new Map<string, string>();
+  const plannedAttachmentDests = new Set<string>();
 
   for (const { dotMetaAbs, scopePrefix } of dotMetaDirs) {
     const recordTargetDirById = new Map<string, string>();
     const recordsDir = path.join(dotMetaAbs, 'records');
     if (await isDirectory(recordsDir)) {
-      for (const entry of await readDirSorted(recordsDir)) {
+      const recordEntries = await readDirSorted(recordsDir);
+      for (const entry of recordEntries) {
         if (!entry.isFile() || !entry.name.endsWith('.md') || entry.isSymbolicLink()) continue;
         const srcAbs = path.join(recordsDir, entry.name);
         const raw = await fs.readFile(srcAbs, 'utf8');
@@ -597,11 +599,12 @@ async function planLegacyMetaCopies(
           wikiSlug,
           newArticlePath,
           oldArticlePath: parsedHeader.articlePath,
+          articleKey: parsedHeader.articleKey,
           hasWikiField: parsedHeader.hasWikiField,
         });
 
         const dstRecordsDir = path.join(targetMetaDir, 'records');
-        const dstAbs = await allocateMetaDestPath(dstRecordsDir, entry.name, transformed ?? raw, usedDestPaths);
+        const dstAbs = await allocateMetaDestPath(dstRecordsDir, entry.name, transformed ?? raw, plannedContentByDest);
         if (!dstAbs) continue;
         recordPlans.push({
           srcAbs,
@@ -609,6 +612,21 @@ async function planLegacyMetaCopies(
           dstDirAbs: dstRecordsDir,
           ...(transformed !== undefined ? { transformedContent: transformed } : {}),
         });
+      }
+
+      // Copy companion subdirectories stored alongside records (e.g. `<record-id>.sources/**` or `<record-id>/**`).
+      for (const entry of recordEntries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+        const recordId = entry.name.replace(/\.sources$/, '');
+        const targetMetaDir = recordTargetDirById.get(recordId) ?? path.join(wikiRoot, '.meta');
+        const srcSubDir = path.join(recordsDir, entry.name);
+        for (const relFile of await collectAllFilesRecursive(srcSubDir)) {
+          const srcAbs = path.join(srcSubDir, relFile);
+          const dstAbs = path.join(targetMetaDir, 'records', entry.name, relFile);
+          if (plannedAttachmentDests.has(dstAbs) || (await pathExists(dstAbs))) continue;
+          plannedAttachmentDests.add(dstAbs);
+          attachmentPlans.push({ srcAbs, dstAbs });
+        }
       }
     }
 
@@ -621,7 +639,8 @@ async function planLegacyMetaCopies(
         for (const relFile of await collectAllFilesRecursive(srcRecAttDir)) {
           const srcAbs = path.join(srcRecAttDir, relFile);
           const dstAbs = path.join(targetMetaDir, 'attachments', recEntry.name, relFile);
-          if (await pathExists(dstAbs)) continue;
+          if (plannedAttachmentDests.has(dstAbs) || (await pathExists(dstAbs))) continue;
+          plannedAttachmentDests.add(dstAbs);
           attachmentPlans.push({ srcAbs, dstAbs });
         }
       }
@@ -650,14 +669,21 @@ async function discoverLegacyDotMetaDirs(
   return out;
 }
 
-function extractLegacyMetaHeader(raw: string): { articlePath?: string; hasWikiField: boolean } {
+function extractLegacyMetaHeader(raw: string): {
+  articlePath?: string;
+  articleKey?: 'article_path' | 'article';
+  hasWikiField: boolean;
+} {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!match) return { hasWikiField: false };
   const fm = match[1];
-  const articleMatch = fm.match(/^article_path:\s*(.+)$/m);
+  const articlePathMatch = fm.match(/^article_path:\s*(.+)$/m);
+  const legacyArticleMatch = articlePathMatch ? null : fm.match(/^article:\s*(.+)$/m);
+  const matched = articlePathMatch ?? legacyArticleMatch;
+  const articleKey = articlePathMatch ? 'article_path' : legacyArticleMatch ? 'article' : undefined;
   const hasWikiField = /^wiki:\s*.+$/m.test(fm);
-  const articlePath = articleMatch ? articleMatch[1].trim().replace(/^['"]|['"]$/g, '') : undefined;
-  return { articlePath: articlePath || undefined, hasWikiField };
+  const articlePath = matched ? matched[1].trim().replace(/^['"]|['"]$/g, '') : undefined;
+  return { articlePath: articlePath || undefined, articleKey, hasWikiField };
 }
 
 async function resolveLegacyRecordTarget(args: {
@@ -707,7 +733,13 @@ async function resolveLegacyRecordTarget(args: {
 
 function rewriteLegacyMetaFrontmatter(
   raw: string,
-  opts: { wikiSlug: string; newArticlePath?: string; oldArticlePath?: string; hasWikiField: boolean },
+  opts: {
+    wikiSlug: string;
+    newArticlePath?: string;
+    oldArticlePath?: string;
+    articleKey?: 'article_path' | 'article';
+    hasWikiField: boolean;
+  },
 ): string | undefined {
   const match = raw.match(/^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))([\s\S]*)$/);
   if (!match) return undefined;
@@ -715,13 +747,14 @@ function rewriteLegacyMetaFrontmatter(
   let updatedFm = fm;
   let changed = false;
 
-  if (opts.newArticlePath && opts.newArticlePath !== opts.oldArticlePath) {
-    if (/^article_path:\s*.+$/m.test(updatedFm)) {
-      updatedFm = updatedFm.replace(/^article_path:\s*.+$/m, `article_path: ${opts.newArticlePath}`);
+  const keyRe = /^(?:article_path|article):\s*.+$/m;
+  if (opts.newArticlePath && (opts.newArticlePath !== opts.oldArticlePath || opts.articleKey === 'article')) {
+    if (keyRe.test(updatedFm)) {
+      updatedFm = updatedFm.replace(keyRe, `article_path: ${opts.newArticlePath}`);
       changed = true;
     }
   } else if (!opts.newArticlePath && opts.oldArticlePath) {
-    updatedFm = updatedFm.replace(/^article_path:\s*.+\r?\n?/m, '');
+    updatedFm = updatedFm.replace(/^(?:article_path|article):\s*.+\r?\n?/m, '');
     changed = true;
   }
 
@@ -742,20 +775,23 @@ async function allocateMetaDestPath(
   dstDir: string,
   fileName: string,
   expectedContent: string,
-  usedDestPaths: Set<string>,
+  plannedContentByDest: Map<string, string>,
 ): Promise<string | null> {
   const ext = path.extname(fileName);
   const stem = fileName.slice(0, -ext.length);
   for (let suffix = 1; suffix <= 999; suffix++) {
     const candidateName = suffix === 1 ? fileName : `${stem}-${suffix}${ext}`;
     const candidate = path.join(dstDir, candidateName);
-    if (usedDestPaths.has(candidate)) continue;
+    if (plannedContentByDest.has(candidate)) {
+      if (plannedContentByDest.get(candidate) === expectedContent) return null; // exact duplicate across legacy mirrors
+      continue;
+    }
     if (await pathExists(candidate)) {
       const existing = await fs.readFile(candidate, 'utf8').catch(() => null);
       if (existing === expectedContent) return null; // already copied identically
       continue;
     }
-    usedDestPaths.add(candidate);
+    plannedContentByDest.set(candidate, expectedContent);
     return candidate;
   }
   throw new TargetConflictError(`could not allocate metadata filename for ${fileName} in ${dstDir}`);
