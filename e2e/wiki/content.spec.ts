@@ -104,14 +104,8 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       expect(metrics.pageHorizontalOverflow).toBe(false);
     });
 
-    test('given article tags, when viewed in light and dark modes, then tags render as bordered pills distinct from inline code', async ({
-      page,
-    }) => {
-      // Arrange
-      const tagsContainer = page.getByTestId('article-tags');
-      await expect(tagsContainer).toBeVisible();
-
-      const inspectStyles = () =>
+    test.describe('given article tags', () => {
+      const inspectTagAndCodeStyles = (page: import('@playwright/test').Page) =>
         page.evaluate(() => {
           const tag = document.querySelector<HTMLElement>('[data-testid="article-tags"] span');
           const code = document.querySelector<HTMLElement>('article p code');
@@ -127,22 +121,41 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
           };
         });
 
-      // Act — light mode
-      await page.evaluate(() => document.documentElement.classList.remove('dark'));
-      const light = await inspectStyles();
+      test('when viewed in light mode, then tags render as bordered pills distinct from inline code', async ({
+        page,
+      }) => {
+        // Arrange
+        await page.getByTestId('article-tags').waitFor({ state: 'visible' });
 
-      // Act — dark mode
-      await page.evaluate(() => document.documentElement.classList.add('dark'));
-      const dark = await inspectStyles();
+        // Act
+        await page.evaluate(() => document.documentElement.classList.remove('dark'));
+        const styles = await inspectTagAndCodeStyles(page);
 
-      // Assert
-      for (const sample of [light, dark]) {
-        expect(sample).not.toBeNull();
-        expect(sample!.tagRadius).toBeGreaterThan(sample!.codeRadius * 2);
-        expect(sample!.tagBorderWidth).toBeGreaterThan(0);
-        expect(sample!.tagBorderColor).not.toBe('rgba(0, 0, 0, 0)');
-        expect(sample!.tagBg).not.toBe('rgba(0, 0, 0, 0)');
-      }
+        // Assert
+        expect(styles).not.toBeNull();
+        expect(styles!.tagRadius).toBeGreaterThan(styles!.codeRadius * 2);
+        expect(styles!.tagBorderWidth).toBeGreaterThan(0);
+        expect(styles!.tagBorderColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(styles!.tagBg).not.toBe('rgba(0, 0, 0, 0)');
+      });
+
+      test('when viewed in dark mode, then tags render as bordered pills distinct from inline code', async ({
+        page,
+      }) => {
+        // Arrange
+        await page.getByTestId('article-tags').waitFor({ state: 'visible' });
+
+        // Act
+        await page.evaluate(() => document.documentElement.classList.add('dark'));
+        const styles = await inspectTagAndCodeStyles(page);
+
+        // Assert
+        expect(styles).not.toBeNull();
+        expect(styles!.tagRadius).toBeGreaterThan(styles!.codeRadius * 2);
+        expect(styles!.tagBorderWidth).toBeGreaterThan(0);
+        expect(styles!.tagBorderColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(styles!.tagBg).not.toBe('rgba(0, 0, 0, 0)');
+      });
     });
 
     test('given a long desktop article, when scrolling down, then the right gutter stays pinned without clipping', async ({
@@ -151,9 +164,8 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       // Arrange
       await page.setViewportSize({ width: 1500, height: 900 });
       const aside = page.locator('aside[aria-label="Page context"]');
-      await expect(aside).toBeVisible();
+      await aside.waitFor({ state: 'visible' });
       const before = await aside.boundingBox();
-      expect(before).not.toBeNull();
 
       // Act
       await page.evaluate(() => window.scrollTo(0, 800));
@@ -173,6 +185,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       });
 
       // Assert
+      expect(before).not.toBeNull();
       expect(scrollState.scrollY).toBeGreaterThanOrEqual(400);
       expect(scrollState.top).toBeGreaterThanOrEqual(60);
       expect(scrollState.top).toBeLessThanOrEqual(110);

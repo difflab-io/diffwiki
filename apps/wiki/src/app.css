@@ -110,7 +110,7 @@
   background-color: color-mix(in oklab, var(--muted) 28%, transparent);
 }
 
-.prose .prose-table tbody tr:last-child {
+.prose tbody tr:last-child {
   border-bottom: 0;
 }
 
