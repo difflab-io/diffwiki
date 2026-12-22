@@ -9,10 +9,7 @@
 <Page
   class={cn(
     'block min-h-0 w-full px-4 py-8 sm:px-6 md:py-10 lg:px-8',
-    'min-[84rem]:grid grid-rows-[auto] [grid-template-areas:"left_content_right"] min-[84rem]:gap-x-10',
-    aside
-      ? 'grid-cols-[1fr_minmax(0,var(--content-max))_minmax(var(--toc-w),1fr)]'
-      : 'grid-cols-[1fr_minmax(0,var(--content-max))_1fr]',
+    'min-[84rem]:grid grid-cols-[minmax(var(--toc-w),1fr)_minmax(0,var(--content-max))_minmax(var(--toc-w),1fr)] grid-rows-[auto] [grid-template-areas:"left_content_right"] min-[84rem]:gap-x-10',
   )}
 >
   <div aria-hidden="true" class="hidden min-[84rem]:block [grid-area:left]"></div>

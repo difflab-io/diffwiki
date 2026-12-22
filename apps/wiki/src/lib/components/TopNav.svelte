@@ -3,6 +3,7 @@
   import { Button, useSidebar } from '@cloudvoyant/helical-svelte';
   import Breadcrumbs from './Breadcrumbs.svelte';
   import PageStatusIndicator from './PageStatusIndicator.svelte';
+  import { cn } from '$lib/utils';
   import type { WikiTree } from '$lib/types';
 
   let { tree }: { tree: WikiTree[] } = $props();
@@ -12,7 +13,12 @@
   const Icon = $derived(isOpen ? PanelLeftClose : PanelLeftOpen);
 </script>
 
-<header class="sticky top-0 z-40 flex h-[var(--nav-h)] items-center gap-3 border-b bg-background px-2.5 pr-5">
+<header
+  class={cn(
+    'sticky top-0 z-30 flex h-[var(--nav-h)] items-center gap-3 border-b bg-background px-2.5 pr-5 transition-[padding-left] duration-200 ease-linear',
+    isOpen && 'min-[84rem]:pl-[calc(var(--sidebar-width)+0.625rem)]',
+  )}
+>
   <Button
     variant="text"
     color="secondary"

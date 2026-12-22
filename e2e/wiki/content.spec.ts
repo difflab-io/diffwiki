@@ -83,6 +83,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
           tdVerticalAlign: firstCell ? getComputedStyle(firstCell).verticalAlign : '',
           tdPaddingTop: firstCell ? parseFloat(getComputedStyle(firstCell).paddingTop) : 0,
           tdPaddingLeft: firstCell ? parseFloat(getComputedStyle(firstCell).paddingLeft) : 0,
+          tableFontSize: firstTable ? parseFloat(getComputedStyle(firstTable).fontSize) : 0,
           wideScrollable: wideWrapEl ? wideWrapEl.scrollWidth > wideWrapEl.clientWidth : false,
           pageHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -100,6 +101,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       expect(metrics.tdVerticalAlign).toBe('top');
       expect(metrics.tdPaddingTop).toBeGreaterThanOrEqual(8);
       expect(metrics.tdPaddingLeft).toBeGreaterThanOrEqual(10);
+      expect(metrics.tableFontSize).toBeLessThanOrEqual(13.5);
       expect(metrics.wideScrollable).toBe(true);
       expect(metrics.pageHorizontalOverflow).toBe(false);
     });
@@ -121,7 +123,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
           };
         });
 
-      test('when viewed in light mode, then tags render as bordered pills distinct from inline code', async ({
+      test('when viewed in light mode, then tags render as borderless pills distinct from inline code', async ({
         page,
       }) => {
         // Arrange
@@ -134,12 +136,11 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
         // Assert
         expect(styles).not.toBeNull();
         expect(styles!.tagRadius).toBeGreaterThan(styles!.codeRadius * 2);
-        expect(styles!.tagBorderWidth).toBeGreaterThan(0);
-        expect(styles!.tagBorderColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(styles!.tagBorderColor).toBe('rgba(0, 0, 0, 0)');
         expect(styles!.tagBg).not.toBe('rgba(0, 0, 0, 0)');
       });
 
-      test('when viewed in dark mode, then tags render as bordered pills distinct from inline code', async ({
+      test('when viewed in dark mode, then tags render as borderless pills distinct from inline code', async ({
         page,
       }) => {
         // Arrange
@@ -152,8 +153,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
         // Assert
         expect(styles).not.toBeNull();
         expect(styles!.tagRadius).toBeGreaterThan(styles!.codeRadius * 2);
-        expect(styles!.tagBorderWidth).toBeGreaterThan(0);
-        expect(styles!.tagBorderColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(styles!.tagBorderColor).toBe('rgba(0, 0, 0, 0)');
         expect(styles!.tagBg).not.toBe('rgba(0, 0, 0, 0)');
       });
     });
@@ -174,11 +174,20 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
         const rect = el?.getBoundingClientRect();
         const graph = el?.querySelector('svg[aria-label="Knowledge graph"]');
         const toc = el?.querySelector('nav[aria-label="Table of contents"]');
+        const pageEl = document.querySelector<HTMLElement>('[data-slot="page"]');
+        const leftGutter = pageEl?.children[0]?.getBoundingClientRect();
+        const contentCol = pageEl?.children[1]?.getBoundingClientRect();
+        const rightGutter = pageEl?.children[2]?.getBoundingClientRect();
+        const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]')?.getBoundingClientRect();
         return {
           scrollY: window.scrollY,
           top: rect?.top ?? -999,
           right: rect?.right ?? 9999,
           viewportWidth: window.innerWidth,
+          leftGutterWidth: leftGutter?.width ?? 0,
+          rightGutterWidth: rightGutter?.width ?? 0,
+          sidebarRight: sidebar?.right ?? 0,
+          contentLeft: contentCol?.left ?? 0,
           graphVisible: Boolean(graph && graph.getBoundingClientRect().bottom > 0),
           tocVisible: Boolean(toc && toc.getBoundingClientRect().bottom > 0),
         };
@@ -190,6 +199,8 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       expect(scrollState.top).toBeGreaterThanOrEqual(60);
       expect(scrollState.top).toBeLessThanOrEqual(110);
       expect(scrollState.right).toBeLessThanOrEqual(scrollState.viewportWidth);
+      expect(Math.abs(scrollState.leftGutterWidth - scrollState.rightGutterWidth)).toBeLessThanOrEqual(2);
+      expect(scrollState.contentLeft).toBeGreaterThan(scrollState.sidebarRight);
       expect(scrollState.graphVisible).toBe(true);
       expect(scrollState.tocVisible).toBe(true);
     });

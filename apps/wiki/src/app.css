@@ -70,6 +70,15 @@
   background-color: var(--background);
 }
 
+/* At desktop reading widths (>= 84rem), let the fixed sidebar overlay the left
+   gutter so SidebarInset spans the full viewport width and PageLayout keeps
+   equal-width left and right gutters around the centered reading column. */
+@media (min-width: 84rem) {
+  [data-slot='sidebar-gap'] {
+    width: 0;
+  }
+}
+
 /* ── Prose GFM tables ────────────────────────────────────────────────────
    @cloudvoyant/helical-ui's proseVariants omits table rules. Style tables
    with Helical theme tokens so light, dark, and preset themes stay cohesive. */
@@ -84,9 +93,13 @@
 .prose table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.875rem;
-  line-height: 1.6;
+  font-size: 0.8125rem;
+  line-height: 1.55;
   text-align: left;
+}
+
+.prose table code {
+  font-size: 0.92em;
 }
 
 .prose > table,

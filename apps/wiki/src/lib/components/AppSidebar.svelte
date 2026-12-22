@@ -54,7 +54,7 @@
   });
 </script>
 
-<Sidebar>
+<Sidebar class="z-40">
   <SidebarHeader class="gap-3 border-b px-2 py-3">
     <a
       href={withBase('/')}
