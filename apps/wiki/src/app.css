@@ -20,7 +20,7 @@
 :root {
   --nav-h: 3.5rem;
   --sidebar-w: 16rem;
-  --toc-w: 16rem;
+  --toc-w: 15rem;
   --content-max: 48rem;
 }
 
@@ -70,9 +70,6 @@
   background-color: var(--background);
 }
 
-/* At desktop reading widths (>= 84rem), let the fixed sidebar overlay the left
-   gutter so SidebarInset spans the full viewport width and PageLayout keeps
-   equal-width left and right gutters around the centered reading column. */
 @media (min-width: 84rem) {
   [data-slot='sidebar-gap'] {
     width: 0;
