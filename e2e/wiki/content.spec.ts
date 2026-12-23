@@ -176,7 +176,9 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
         const toc = el?.querySelector('nav[aria-label="Table of contents"]');
         const pageEl = document.querySelector<HTMLElement>('[data-slot="page"]');
         const leftGutter = pageEl?.children[0]?.getBoundingClientRect();
-        const contentCol = pageEl?.children[1]?.getBoundingClientRect();
+        const contentEl = pageEl?.children[1] as HTMLElement | undefined;
+        const contentCol = contentEl?.getBoundingClientRect();
+        const contentStyle = contentEl ? getComputedStyle(contentEl) : null;
         const rightGutter = pageEl?.children[2]?.getBoundingClientRect();
         const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]')?.getBoundingClientRect();
         const navBottom = document.querySelector<HTMLElement>('header')?.getBoundingClientRect().bottom ?? 0;
@@ -188,6 +190,8 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
           viewportWidth: window.innerWidth,
           leftGutterWidth: leftGutter?.width ?? 0,
           rightGutterWidth: rightGutter?.width ?? 0,
+          contentPaddingLeft: contentStyle ? parseFloat(contentStyle.paddingLeft) : -1,
+          contentPaddingRight: contentStyle ? parseFloat(contentStyle.paddingRight) : -2,
           sidebarRight: sidebar?.right ?? 0,
           contentLeft: contentCol?.left ?? 0,
           graphVisible: Boolean(graph && graph.getBoundingClientRect().bottom > 0),
@@ -204,6 +208,8 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       ).toBeLessThanOrEqual(1);
       expect(scrollState.right).toBeLessThanOrEqual(scrollState.viewportWidth);
       expect(Math.abs(scrollState.leftGutterWidth - scrollState.rightGutterWidth)).toBeLessThanOrEqual(2);
+      expect(scrollState.contentPaddingLeft).toBeGreaterThan(0);
+      expect(scrollState.contentPaddingLeft).toBe(scrollState.contentPaddingRight);
       expect(scrollState.contentLeft).toBeGreaterThan(scrollState.sidebarRight);
       expect(scrollState.graphVisible).toBe(true);
       expect(scrollState.tocVisible).toBe(true);
