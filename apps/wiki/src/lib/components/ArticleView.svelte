@@ -45,9 +45,9 @@
     {/if}
 
     {#if pageData.tags.length > 0}
-      <div class="mb-6 flex flex-wrap gap-2">
+      <div class="mb-6 flex flex-wrap gap-2" data-testid="article-tags">
         {#each pageData.tags as tag (tag)}
-          <Badge variant="subtle" color="secondary">{tag}</Badge>
+          <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
         {/each}
       </div>
     {/if}

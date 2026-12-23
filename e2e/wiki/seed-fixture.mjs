@@ -224,6 +224,38 @@ flowchart LR
   A[diffwiki add] --> B[(~/.diffwiki)]
   B --> C[UI]
 \`\`\`
+
+## Feature Matrix
+
+Inline code such as \`diffwiki serve\` should stay visually distinct from frontmatter tag pills.
+
+| Capability | Mode | Priority | Notes |
+| --- | :---: | ---: | --- |
+| Local Search | BM25 | 1 | Uses \`diffwiki-search\` with zero network calls and wraps cleanly across multiple lines when descriptions grow longer than a single row. |
+| Static Export | SSG | 2 | Generates precomputed graph layouts and static routes under \`dist-static/\`. |
+
+## Wide Metrics Table
+
+| Environment | Region | BuildTarget | BundleArtifactPath | RuntimeVersion | ColdStartLatencyMs | WarmLatencyMs | VerificationStatus |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| production-us-east-1-primary | us-east-1 | linux-x64-glibc | /srv/releases/diffwiki-app/dist-static/index.html | node-24.22.2-lts | 142 | 12 | verified-passing-snapshot |
+| staging-eu-central-1-canary | eu-central-1 | linux-arm64-glibc | /srv/releases/diffwiki-app/dist-node/server.mjs | node-24.22.2-lts | 158 | 14 | verified-passing-snapshot |
+
+## Architecture Notes
+
+Diffwiki stores markdown files directly inside versioned Git repositories so teams can edit, diff, and review documentation alongside source code.
+
+Each article renders through the unified Markdown pipeline, producing Shiki-highlighted code blocks, Mermaid diagrams, and structured headings for the table of contents.
+
+## Operations Checklist
+
+Verify that local development runs against an isolated store before testing destructive migrations or bulk edits.
+
+Run end-to-end Playwright checks against the local dev server, the production Node bundle, and the static export before publishing changes.
+
+## Reference Links
+
+Keep navigation predictable across desktop and narrow viewports by relying on shared Helical layout primitives and semantic theme tokens.
 `,
     'utf8',
   );

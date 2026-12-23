@@ -77,6 +77,7 @@
         focus={graph.focus}
         width={256}
         height={180}
+        class="block h-auto w-full"
         onLayoutSettled={handleLayoutSettled}
       />
     {:else}

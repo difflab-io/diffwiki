@@ -20,7 +20,7 @@
 :root {
   --nav-h: 3.5rem;
   --sidebar-w: 16rem;
-  --toc-w: 16rem;
+  --toc-w: 15rem;
   --content-max: 48rem;
 }
 
@@ -68,6 +68,91 @@
 /* Sidebar uses page background (not a distinct surface) on both desktop rail and mobile sheet. */
 [data-sidebar='sidebar'] {
   background-color: var(--background);
+}
+
+@media (min-width: 84rem) {
+  [data-slot='sidebar-gap'] {
+    width: 0;
+  }
+}
+
+/* ── Prose GFM tables ────────────────────────────────────────────────────
+   @cloudvoyant/helical-ui's proseVariants omits table rules. Style tables
+   with Helical theme tokens so light, dark, and preset themes stay cohesive. */
+.prose .prose-table {
+  margin-block: 1.5rem;
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, var(--radius, 0.5rem));
+}
+
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  text-align: left;
+}
+
+.prose table code {
+  font-size: 0.92em;
+}
+
+.prose > table,
+.prose article > table {
+  margin-block: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, var(--radius, 0.5rem));
+}
+
+.prose thead {
+  background-color: color-mix(in oklab, var(--muted) 55%, transparent);
+  border-bottom: 1px solid var(--border);
+}
+
+.prose tbody tr {
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  transition: background-color 120ms ease;
+}
+
+.prose tbody tr:hover {
+  background-color: color-mix(in oklab, var(--muted) 28%, transparent);
+}
+
+.prose tbody tr:last-child {
+  border-bottom: 0;
+}
+
+.prose th,
+.prose td {
+  padding: 0.625rem 0.875rem;
+  vertical-align: top;
+  text-align: left;
+}
+
+.prose th {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.prose td {
+  color: var(--foreground);
+}
+
+.prose th[align='center'],
+.prose td[align='center'] {
+  text-align: center;
+}
+
+.prose th[align='right'],
+.prose td[align='right'] {
+  text-align: right;
+}
+
+.prose th[align='left'],
+.prose td[align='left'] {
+  text-align: left;
 }
 
 /* Vertical roll for the cycling home-page tagline (see libs/ui CyclingText). */
