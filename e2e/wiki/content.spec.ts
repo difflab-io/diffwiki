@@ -179,10 +179,12 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
         const contentCol = pageEl?.children[1]?.getBoundingClientRect();
         const rightGutter = pageEl?.children[2]?.getBoundingClientRect();
         const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]')?.getBoundingClientRect();
+        const navBottom = document.querySelector<HTMLElement>('header')?.getBoundingClientRect().bottom ?? 0;
         return {
           scrollY: window.scrollY,
           top: rect?.top ?? -999,
           right: rect?.right ?? 9999,
+          navBottom,
           viewportWidth: window.innerWidth,
           leftGutterWidth: leftGutter?.width ?? 0,
           rightGutterWidth: rightGutter?.width ?? 0,
@@ -196,8 +198,10 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       // Assert
       expect(before).not.toBeNull();
       expect(scrollState.scrollY).toBeGreaterThanOrEqual(400);
-      expect(scrollState.top).toBeGreaterThanOrEqual(60);
-      expect(scrollState.top).toBeLessThanOrEqual(110);
+      expect(Math.abs(scrollState.top - before!.y)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(scrollState.top - scrollState.navBottom - (scrollState.viewportWidth - scrollState.right)),
+      ).toBeLessThanOrEqual(1);
       expect(scrollState.right).toBeLessThanOrEqual(scrollState.viewportWidth);
       expect(Math.abs(scrollState.leftGutterWidth - scrollState.rightGutterWidth)).toBeLessThanOrEqual(2);
       expect(scrollState.contentLeft).toBeGreaterThan(scrollState.sidebarRight);
