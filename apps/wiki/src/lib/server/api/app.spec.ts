@@ -185,6 +185,52 @@ describe('given the Hono /api/* application', () => {
     expect(await missingRes.json()).toEqual({ error: 'Not found' });
   });
 
+  it('when requesting /api/doc/:wiki/:slug/history and /revisions/:sha, then returns revisions, validates SHAs, and returns 403 in static mode', async () => {
+    // Arrange
+    const listPageHistory = vi.fn(async () => [
+      {
+        sha: 'abcdef1234567890abcdef1234567890abcdef12',
+        shortSha: 'abcdef1',
+        authorName: 'Alice',
+        authorEmail: 'alice@example.test',
+        date: '2026-12-24T00:00:00Z',
+        subject: 'docs: seed (#7)',
+        prNumber: 7,
+        historicalDir: 'recipes/setup',
+        metaChanged: [],
+      },
+    ]);
+    const readPageRevision = vi.fn(async (_wiki: string, _slug: string, sha: string) => {
+      if (sha === 'bad!') throw new InvalidTargetError(sha, 'invalid sha');
+      if (sha === '0000000') return null;
+      return {
+        revision: (await listPageHistory())[0],
+        rawMarkdown: '# Setup\n',
+        doc: makeDocPage('notes', 'recipes/setup') as Extract<PageData, { kind: 'doc' }>,
+        metaRecords: [],
+      };
+    });
+    const app = makeTestApp({ wiki: { listPageHistory, readPageRevision } });
+    const staticApp = makeTestApp({ wiki: { isStatic: () => true } });
+
+    // Act
+    const histRes = await app.request('/api/doc/notes/recipes/setup/history?limit=10');
+    const revRes = await app.request('/api/doc/notes/recipes/setup/revisions/abcdef1');
+    const badShaRes = await app.request('/api/doc/notes/recipes/setup/revisions/bad!');
+    const missingRevRes = await app.request('/api/doc/notes/recipes/setup/revisions/0000000');
+    const staticHistRes = await staticApp.request('/api/doc/notes/recipes/setup/history');
+
+    // Assert
+    expect(histRes.status).toBe(200);
+    expect(listPageHistory).toHaveBeenCalledWith('notes', 'recipes/setup', { limit: 10 });
+    expect((await histRes.json()).revisions).toHaveLength(1);
+    expect(revRes.status).toBe(200);
+    expect(revRes.headers.get('cache-control')).toContain('immutable');
+    expect(badShaRes.status).toBe(400);
+    expect(missingRevRes.status).toBe(404);
+    expect(staticHistRes.status).toBe(403);
+  });
+
   it('when querying /api/search with parameters, then q, w, prefix, engine, and type are forwarded to SearchService', async () => {
     // Arrange
     const search = vi.fn(async () => ({ hits: [], engine: 'ripgrep' as const, fellBackToNative: false }));

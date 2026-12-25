@@ -1,0 +1,163 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { InvalidTargetError } from './errors';
+import { defaultCommandRunner } from './forge';
+import { invalidateHistoryCache, listPageHistory, readPageAtRef, readPageRevision } from './history';
+import { registerWiki } from './registry';
+import type { WikiEntry } from './types';
+
+let homeDir: string;
+let repoDir: string;
+let wikiEntry: WikiEntry;
+const prevHome = process.env.DIFFWIKI_HOME;
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const res = await defaultCommandRunner('git', args, { cwd });
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+  return res.stdout.trim();
+}
+
+beforeEach(async () => {
+  invalidateHistoryCache();
+  homeDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-hist-home-')));
+  repoDir = path.join(homeDir, 'wikis', 'eng', 'repo');
+  process.env.DIFFWIKI_HOME = homeDir;
+  await fs.mkdir(repoDir, { recursive: true });
+  await git(repoDir, ['init', '-b', 'main']);
+  await git(repoDir, ['config', 'user.name', 'Alice']);
+  await git(repoDir, ['config', 'user.email', 'alice@example.test']);
+
+  wikiEntry = {
+    id: `path:${repoDir}#.`,
+    slug: 'eng',
+    title: 'Engineering',
+    source: { kind: 'local', defaultBranch: 'main' },
+    path: repoDir,
+    repoRoot: repoDir,
+    subPath: '.',
+    managed: true,
+    writable: true,
+    createdAt: new Date().toISOString(),
+  };
+  await registerWiki(wikiEntry);
+});
+
+afterEach(async () => {
+  if (prevHome === undefined) delete process.env.DIFFWIKI_HOME;
+  else process.env.DIFFWIKI_HOME = prevHome;
+  await fs.rm(homeDir, { recursive: true, force: true });
+});
+
+describe('given a wiki page with multi-commit history, a rename, and tracked .meta/records/', () => {
+  let sha1: string;
+  let sha2: string;
+  let sha3: string;
+
+  beforeEach(async () => {
+    // Commit 1: original path guides/old-setup with initial learning record
+    await fs.mkdir(path.join(repoDir, 'guides', 'old-setup', '.meta', 'records'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'old-setup', 'index.md'),
+      '---\ntitle: Old Setup\ntags: [setup]\n---\n\n# Old Setup\n\nVersion one prose.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'old-setup', '.meta', 'records', '20261220-initial.md'),
+      '---\ntitle: Initial Evidence\nkind: session-learning\nwiki: eng\ncaptured_at: "2026-12-20T00:00:00.000Z"\n---\n\nFirst evidence quote.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'docs(setup): initial setup guide (#11)']);
+    sha1 = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    // Commit 2: rename guides/old-setup -> recipes/setup (index.md + .meta/records/)
+    await fs.mkdir(path.join(repoDir, 'recipes'), { recursive: true });
+    await git(repoDir, ['mv', 'guides/old-setup', 'recipes/setup']);
+    await git(repoDir, ['commit', '-m', 'docs(setup): move setup under recipes (#12)']);
+    sha2 = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    // Commit 3: edit prose and add a second provenance record
+    await fs.writeFile(
+      path.join(repoDir, 'recipes', 'setup', 'index.md'),
+      '---\ntitle: Setup Recipe\ntags: [setup, recipe]\n---\n\n# Setup Recipe\n\nVersion three prose with updates.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'recipes', 'setup', '.meta', 'records', '20261224-update.md'),
+      '---\ntitle: Updated Evidence\nkind: pr-learning\nwiki: eng\ncaptured_at: "2026-12-24T00:00:00.000Z"\n---\n\nSecond PR review quote.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'docs(setup): update setup recipe (#15)']);
+    sha3 = await git(repoDir, ['rev-parse', 'HEAD']);
+  });
+
+  it('when listing history, then git log --follow returns all commits across the rename with PR numbers and historical dirs', async () => {
+    // Act
+    const revisions = await listPageHistory('eng', 'recipes/setup');
+
+    // Assert
+    expect(revisions.map((r) => r.sha)).toEqual([sha3, sha2, sha1]);
+    expect(revisions[0].prNumber).toBe(15);
+    expect(revisions[0].historicalDir).toBe('recipes/setup');
+    expect(revisions[0].metaChanged).toEqual([{ path: 'recipes/setup/.meta/records/20261224-update.md', status: 'A' }]);
+    expect(revisions[2].prNumber).toBe(11);
+    expect(revisions[2].historicalDir).toBe('guides/old-setup');
+    expect(revisions[2].metaChanged).toEqual([
+      { path: 'guides/old-setup/.meta/records/20261220-initial.md', status: 'A' },
+    ]);
+  });
+
+  it('when reading an older pre-rename SHA, then returns historical prose and linked .meta/records/ at that commit', async () => {
+    // Act
+    const snap1 = await readPageRevision('eng', 'recipes/setup', sha1);
+    const snap3 = await readPageRevision('eng', 'recipes/setup', sha3);
+
+    // Assert
+    expect(snap1).not.toBeNull();
+    expect(snap1!.doc.title).toBe('Old Setup');
+    expect(snap1!.doc.html).toContain('Version one prose.');
+    expect(snap1!.metaRecords).toHaveLength(1);
+    expect(snap1!.metaRecords[0].title).toBe('Initial Evidence');
+    expect(snap1!.metaRecords[0].changeInCommit).toBe('A');
+    expect(snap1!.metaRecords[0].html).toContain('First evidence quote.');
+
+    expect(snap3).not.toBeNull();
+    expect(snap3!.doc.title).toBe('Setup Recipe');
+    expect(snap3!.metaRecords).toHaveLength(2);
+    expect(snap3!.metaRecords.find((r) => r.id === '20261224-update')?.changeInCommit).toBe('A');
+  });
+
+  it('when reading pages at another branch ref, then reads via git show without disturbing a dirty working tree', async () => {
+    // Arrange
+    await git(repoDir, ['checkout', '-b', 'learning/recipes']);
+    await fs.writeFile(
+      path.join(repoDir, 'recipes', 'setup', 'index.md'),
+      '---\ntitle: Draft Recipe\ntags: [recipe]\n---\n\n# Draft Recipe\n\nUnpublished learning draft.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'docs(recipes): draft update']);
+    await git(repoDir, ['checkout', 'main']);
+    await fs.writeFile(path.join(repoDir, 'recipes', 'setup', 'index.md'), 'DIRTY UNCOMMITTED WORK\n', 'utf8');
+
+    // Act
+    const mainPage = await readPageAtRef('eng', 'recipes/setup', 'main');
+    const draftPage = await readPageAtRef('eng', 'recipes/setup', 'learning/recipes');
+    const diskContent = await fs.readFile(path.join(repoDir, 'recipes', 'setup', 'index.md'), 'utf8');
+
+    // Assert
+    expect(mainPage?.kind).toBe('doc');
+    if (mainPage?.kind === 'doc') expect(mainPage.html).toContain('Version three prose');
+    expect(draftPage?.kind).toBe('doc');
+    if (draftPage?.kind === 'doc') expect(draftPage.html).toContain('Unpublished learning draft.');
+    expect(diskContent).toBe('DIRTY UNCOMMITTED WORK\n');
+  });
+
+  it('when reading with an invalid SHA, then throws InvalidTargetError', async () => {
+    // Act & Assert
+    await expect(readPageRevision('eng', 'recipes/setup', 'not-a-sha!')).rejects.toThrow(InvalidTargetError);
+  });
+});

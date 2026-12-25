@@ -2,7 +2,17 @@ import { base } from '$app/paths';
 import { clearGraphLayoutCache } from 'diffwiki-graph/client';
 import { rankDocs, type SearchDoc } from 'diffwiki-search/bm25';
 import type { SearchMode } from 'diffwiki-search';
-import type { AppHealthResponse, LinkGraph, PageData, SearchResultItem, SiteConfig, WikiInfo, WikiTree } from './types';
+import type {
+  AppHealthResponse,
+  LinkGraph,
+  PageData,
+  PageRevisionSnapshot,
+  PageRevisionSummary,
+  SearchResultItem,
+  SiteConfig,
+  WikiInfo,
+  WikiTree,
+} from './types';
 
 // types -----------------------------------------------------------------------
 
@@ -142,6 +152,41 @@ export function loadPage(wiki: string, slug: string, fetchFn: typeof fetch = fet
   }
   const rel = slug ? `doc/${wiki}/${slug}.json` : `doc/${wiki}/index.json`;
   return readStaticJson<PageData | null>(rel, fetchFn).catch((err: unknown) => {
+    if (err instanceof DataFetchError && err.status === 404) return null;
+    throw err;
+  });
+}
+
+export function loadPageHistory(
+  wiki: string,
+  slug: string,
+  limit = 50,
+  fetchFn: typeof fetch = fetch,
+): Promise<PageRevisionSummary[]> {
+  if (IS_STATIC) return Promise.resolve([]);
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  return readApiJson<{ revisions: PageRevisionSummary[] }>(
+    `/api/doc/${encodedWiki}${encodedSlug}/history?limit=${limit}`,
+    fetchFn,
+  ).then((res) => res.revisions);
+}
+
+export function loadPageRevision(
+  wiki: string,
+  slug: string,
+  sha: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<PageRevisionSnapshot | null> {
+  if (IS_STATIC) return Promise.resolve(null);
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  return readApiJson<PageRevisionSnapshot>(
+    `/api/doc/${encodedWiki}${encodedSlug}/revisions/${encodeURIComponent(sha)}`,
+    fetchFn,
+  ).catch((err: unknown) => {
     if (err instanceof DataFetchError && err.status === 404) return null;
     throw err;
   });

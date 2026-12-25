@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { Badge } from '@cloudvoyant/helical-svelte';
+  import { Badge, Button } from '@cloudvoyant/helical-svelte';
   import { TableOfContents } from '@diffwiki/ui';
+  import { IS_STATIC } from '$lib/data-source';
   import type { PageData } from '$lib/types';
   import ArticleBody from './ArticleBody.svelte';
   import DirListing from './DirListing.svelte';
   import KnowledgeGraph from './KnowledgeGraph.svelte';
   import PageLayout from './PageLayout.svelte';
+  import VersionHistoryDrawer from './VersionHistoryDrawer.svelte';
 
   let { pageData }: { pageData: PageData } = $props();
+  let historyOpen = $state(false);
 
   const tocItems = $derived(
     pageData.kind === 'doc'
@@ -38,7 +41,14 @@
       <TableOfContents items={tocItems} />
     {/snippet}
 
-    <h1 class="mb-3 text-3xl font-bold tracking-tight">{pageData.title}</h1>
+    <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+      <h1 class="text-3xl font-bold tracking-tight">{pageData.title}</h1>
+      {#if !IS_STATIC}
+        <Button variant="outline" size="sm" onclick={() => (historyOpen = true)} data-testid="open-history-button">
+          History
+        </Button>
+      {/if}
+    </div>
 
     {#if pageData.updated}
       <p class="mb-4 text-xs text-muted-foreground">Updated {formatDate(pageData.updated)}</p>
@@ -55,5 +65,9 @@
     {#key `${pageData.wiki}/${pageData.slug}`}
       <ArticleBody html={pageData.html} />
     {/key}
+
+    {#if !IS_STATIC}
+      <VersionHistoryDrawer wiki={pageData.wiki} slug={pageData.slug} bind:open={historyOpen} />
+    {/if}
   </PageLayout>
 {/if}

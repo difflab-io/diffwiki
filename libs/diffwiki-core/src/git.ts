@@ -187,13 +187,77 @@ export async function isRepoDirtyOrUnpushed(
   return { dirty, unpushed, reason: reasons.join(' and ') };
 }
 
-/** Creation/update timestamps for a file, preferring git history with filesystem fallback. */
-export async function fileTimestamps(absPath: string): Promise<FileTimestamps> {
-  const cached = timestampCache.get(absPath);
-  if (cached) return cached;
+/** Clear cached Git/filesystem file timestamps (all entries or entries matching `pathOrRepoPrefix`). */
+export function invalidateTimestampCache(pathOrRepoPrefix?: string): void {
+  if (!pathOrRepoPrefix) {
+    timestampCache.clear();
+    return;
+  }
+  const normalized = path.resolve(pathOrRepoPrefix);
+  for (const key of timestampCache.keys()) {
+    if (key.includes(normalized)) timestampCache.delete(key);
+  }
+}
 
+/** Resolve a Git ref to its full 40-character object SHA, or undefined when missing. */
+export async function gitRevParse(
+  repoRoot: string,
+  ref: string,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<string | undefined> {
+  const res = await runner('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repoRoot });
+  const sha = res.stdout.trim();
+  return res.exitCode === 0 && sha.length > 0 ? sha : undefined;
+}
+
+/** Read a UTF-8 blob at `<ref>:<repoRelativePath>` without touching the working tree. */
+export async function gitShow(
+  repoRoot: string,
+  ref: string,
+  repoRelPath: string,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<string | undefined> {
+  const cleanRel = repoRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const res = await runner('git', ['show', `${ref}:${cleanRel}`], { cwd: repoRoot });
+  return res.exitCode === 0 ? res.stdout : undefined;
+}
+
+/** List paths under `<ref>` (optionally scoped to `dirPath` and/or recursive) without touching the working tree. */
+export async function gitLsTree(
+  repoRoot: string,
+  ref: string,
+  opts?: { dirPath?: string; recursive?: boolean; runner?: CommandRunner },
+): Promise<string[]> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const cleanDir = opts?.dirPath?.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const target = cleanDir && cleanDir !== '.' ? `${ref}:${cleanDir}` : ref;
+  const args = ['ls-tree', '--name-only'];
+  if (opts?.recursive) args.push('-r');
+  args.push(target);
+  const res = await runner('git', args, { cwd: repoRoot });
+  if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+  return res.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/** Creation/update timestamps for a file, preferring git history with SHA/ref-aware caching. */
+export async function fileTimestamps(absPath: string): Promise<FileTimestamps> {
   const dir = path.dirname(absPath);
   const base = path.basename(absPath);
+  const headSha = await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  let mtimeKey = '';
+  if (!headSha) {
+    try {
+      mtimeKey = String((await fs.stat(absPath)).mtimeMs);
+    } catch {
+      mtimeKey = 'missing';
+    }
+  }
+  const cacheKey = headSha ? `${headSha}:${absPath}` : `fs:${mtimeKey}:${absPath}`;
+  const cached = timestampCache.get(cacheKey);
+  if (cached) return cached;
 
   const [addLog, lastLog] = await Promise.all([
     git(dir, ['log', '--follow', '--diff-filter=A', '--format=%aI', '--', base]),
@@ -217,7 +281,7 @@ export async function fileTimestamps(absPath: string): Promise<FileTimestamps> {
   }
 
   const result: FileTimestamps = { created, updated };
-  timestampCache.set(absPath, result);
+  timestampCache.set(cacheKey, result);
   return result;
 }
 

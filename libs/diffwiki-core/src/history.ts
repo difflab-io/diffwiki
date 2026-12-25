@@ -1,0 +1,509 @@
+import path from 'node:path';
+import { parseDocument } from 'yaml';
+import { InvalidTargetError, WikiNotFoundError } from './errors';
+import { defaultCommandRunner, type CommandRunner } from './forge';
+import { parseArticle } from './frontmatter';
+import { gitLsTree, gitRevParse, gitShow } from './git';
+import { getLogger } from './logger';
+import { renderArticle } from './render';
+import type {
+  ListingEntry,
+  LocalGraph,
+  MetaRecordSnapshot,
+  PageData,
+  PageMetaChange,
+  PageRevisionSnapshot,
+  PageRevisionSummary,
+  WikiEntry,
+} from './types';
+import { findWiki } from './wikis';
+
+// types -----------------------------------------------------------------------
+
+export interface ListPageHistoryOptions {
+  ref?: string;
+  limit?: number;
+  runner?: CommandRunner;
+}
+
+export interface ReadPageRevisionOptions {
+  ref?: string;
+  runner?: CommandRunner;
+}
+
+export interface ReadPageAtRefOptions {
+  localGraph?: LocalGraph;
+  runner?: CommandRunner;
+}
+
+// api -------------------------------------------------------------------------
+
+const log = getLogger('history');
+const SHA_RE = /^[0-9a-f]{7,40}$/i;
+const INDEX_RE = /^(index|readme)\.mdx?$/i;
+const COMMIT_SEP = '\x1e';
+const FIELD_SEP = '\x1f';
+
+const revisionSnapshotCache = new Map<string, PageRevisionSnapshot>();
+
+/** Clear the in-memory immutable SHA revision snapshot cache (primarily for tests). */
+export function invalidateHistoryCache(): void {
+  revisionSnapshotCache.clear();
+}
+
+/**
+ * Resolve the authoritative published Git ref for a wiki (`origin/<defaultBranch>`
+ * -> `<defaultBranch>` -> `HEAD`), or undefined when the repo has no commits.
+ */
+export async function resolvePublishedRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'source'>,
+  runner: CommandRunner = defaultCommandRunner,
+): Promise<string | undefined> {
+  const base = entry.source.defaultBranch ?? 'main';
+  const candidates = entry.source.remoteUrl
+    ? [`refs/remotes/origin/${base}`, `refs/heads/${base}`, 'HEAD']
+    : [`refs/heads/${base}`, 'refs/heads/main', 'refs/heads/master', 'HEAD'];
+  for (const ref of candidates) {
+    if (await gitRevParse(entry.repoRoot, ref, runner)) return ref;
+  }
+  return undefined;
+}
+
+/**
+ * List commit history for a directory article across renames using single-file
+ * `git log --follow --name-only` without touching the working directory.
+ */
+export async function listPageHistory(
+  wiki: string,
+  slug: string,
+  opts?: ListPageHistoryOptions,
+): Promise<PageRevisionSummary[]> {
+  const entry = await findWiki(wiki);
+  if (!entry) throw new WikiNotFoundError(wiki);
+  const cleanSlug = normaliseSlug(slug);
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const ref = opts?.ref ?? (await resolvePublishedRef(entry, runner));
+  if (!ref) return [];
+
+  const indexRel = await resolveIndexPathAtRef(entry, cleanSlug, ref, runner);
+  if (!indexRel) return [];
+
+  const limit = Math.max(1, Math.min(200, opts?.limit ?? 50));
+  const format = `${COMMIT_SEP}%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%ae${FIELD_SEP}%aI${FIELD_SEP}%s`;
+  const res = await runner(
+    'git',
+    ['log', '--follow', '--name-only', `--format=${format}`, '-n', String(limit), ref, '--', indexRel],
+    { cwd: entry.repoRoot },
+  );
+  if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+
+  const blocks = res.stdout.split(COMMIT_SEP).filter((b) => b.trim().length > 0);
+  const summaries: PageRevisionSummary[] = [];
+
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/).filter((l) => l.length > 0);
+    const header = lines[0];
+    if (!header) continue;
+    const [sha, shortSha, authorName, authorEmail, date, subject] = header.split(FIELD_SEP);
+    if (!sha || !shortSha) continue;
+
+    const followedFile =
+      lines
+        .slice(1)
+        .find((l) => l.trim().length > 0)
+        ?.trim() ?? indexRel;
+    const historicalDir = dirnamePosix(followedFile);
+    const metaChanged = await listMetaChangesInCommit(entry.repoRoot, sha, historicalDir, runner);
+    const prNumber = extractPrNumber(subject ?? '');
+
+    summaries.push({
+      sha,
+      shortSha,
+      authorName: authorName ?? '',
+      authorEmail: authorEmail ?? '',
+      date: date ?? '',
+      subject: subject ?? '',
+      ...(prNumber !== undefined ? { prNumber } : {}),
+      historicalDir,
+      metaChanged,
+    });
+  }
+
+  log.debug('listed page history', { wiki, slug: cleanSlug, ref, count: summaries.length });
+  return summaries;
+}
+
+/**
+ * Read a historical snapshot of a page and its colocated tracked `.meta/records/`
+ * at an exact Git commit SHA without touching the working tree. Memoized by SHA.
+ */
+export async function readPageRevision(
+  wiki: string,
+  slug: string,
+  sha: string,
+  opts?: ReadPageRevisionOptions,
+): Promise<PageRevisionSnapshot | null> {
+  if (!SHA_RE.test(sha.trim())) {
+    throw new InvalidTargetError(sha, 'expected a 7 to 40 character hexadecimal Git commit SHA');
+  }
+  const entry = await findWiki(wiki);
+  if (!entry) throw new WikiNotFoundError(wiki);
+  const cleanSlug = normaliseSlug(slug);
+  const runner = opts?.runner ?? defaultCommandRunner;
+
+  const fullSha = await gitRevParse(entry.repoRoot, `${sha.trim()}^{commit}`, runner);
+  if (!fullSha) return null;
+
+  const cacheKey = `${entry.repoRoot}:${cleanSlug}:${fullSha}`;
+  const cached = revisionSnapshotCache.get(cacheKey);
+  if (cached) return cached;
+
+  // Locate the page's historical directory at `fullSha` (supporting renames via --follow).
+  const history = await listPageHistory(wiki, cleanSlug, { ref: opts?.ref, limit: 200, runner });
+  let revision = history.find((item) => item.sha === fullSha);
+  let indexRel: string | undefined;
+
+  if (revision) {
+    indexRel = await resolveIndexPathInDirAtRef(entry.repoRoot, revision.historicalDir, fullSha, runner);
+  } else {
+    indexRel = await resolveIndexPathAtRef(entry, cleanSlug, fullSha, runner);
+    if (indexRel) {
+      const historicalDir = dirnamePosix(indexRel);
+      revision = await readSingleCommitSummary(entry.repoRoot, fullSha, historicalDir, runner);
+    }
+  }
+
+  if (!revision || !indexRel) return null;
+
+  const rawMarkdown = await gitShow(entry.repoRoot, fullSha, indexRel, runner);
+  if (rawMarkdown === undefined) return null;
+
+  const parsed = parseArticle(rawMarkdown);
+  const title = parsed.title?.trim() || (cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : (entry.title ?? wiki));
+  const { html, toc } = await renderArticle(parsed.body, {
+    wiki: entry.slug,
+    slug: cleanSlug,
+    isIndex: true,
+  });
+
+  const metaRecords = await readMetaRecordsAtCommit(
+    entry.repoRoot,
+    entry.slug,
+    cleanSlug,
+    fullSha,
+    revision.historicalDir,
+    revision.metaChanged,
+    runner,
+  );
+
+  const snapshot: PageRevisionSnapshot = {
+    revision,
+    rawMarkdown,
+    doc: {
+      wiki: entry.slug,
+      slug: cleanSlug,
+      title,
+      tags: parsed.tags,
+      ...(parsed.audience === 'private' ? { audience: parsed.audience } : {}),
+      ...(parsed.status === 'draft' ? { status: parsed.status } : {}),
+      html,
+      toc,
+      path: `/${entry.slug}${cleanSlug ? `/${cleanSlug}` : ''}`,
+      updated: revision.date,
+      graph: { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] },
+    },
+    metaRecords,
+  };
+
+  revisionSnapshotCache.set(cacheKey, snapshot);
+  return snapshot;
+}
+
+/**
+ * Checkout-free page reader at any Git ref (`main`, `origin/main`, `user/<name>`,
+ * `learning/<topic>`, or a commit SHA). Never switches branches or modifies disk.
+ */
+export async function readPageAtRef(
+  wiki: string,
+  slug: string,
+  ref: string,
+  opts?: ReadPageAtRefOptions,
+): Promise<PageData | null> {
+  const entry = await findWiki(wiki);
+  if (!entry) return null;
+  const cleanSlug = normaliseSlug(slug);
+  const runner = opts?.runner ?? defaultCommandRunner;
+
+  const resolvedSha = await gitRevParse(entry.repoRoot, ref, runner);
+  if (!resolvedSha) return null;
+
+  const indexRel = await resolveIndexPathAtRef(entry, cleanSlug, resolvedSha, runner);
+  if (indexRel) {
+    const raw = await gitShow(entry.repoRoot, resolvedSha, indexRel, runner);
+    if (raw === undefined) return null;
+    const parsed = parseArticle(raw);
+    const title =
+      parsed.title?.trim() || (cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : (entry.title ?? wiki));
+    const { html, toc } = await renderArticle(parsed.body, {
+      wiki: entry.slug,
+      slug: cleanSlug,
+      isIndex: true,
+    });
+    const timestamps = await refFileTimestamps(entry.repoRoot, resolvedSha, indexRel, runner);
+    const graph: LocalGraph = opts?.localGraph ?? { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] };
+    return {
+      kind: 'doc',
+      wiki: entry.slug,
+      slug: cleanSlug,
+      title,
+      tags: parsed.tags,
+      ...(parsed.audience === 'private' ? { audience: parsed.audience } : {}),
+      ...(parsed.status === 'draft' ? { status: parsed.status } : {}),
+      html,
+      toc,
+      path: `/${entry.slug}${cleanSlug ? `/${cleanSlug}` : ''}`,
+      created: timestamps.created,
+      updated: timestamps.updated,
+      graph,
+    };
+  }
+
+  // Fallback to directory listing at `ref` if child article directories exist.
+  const dirRel = joinSubPath(entry.subPath, cleanSlug);
+  const childNames = await gitLsTree(entry.repoRoot, resolvedSha, { dirPath: dirRel, runner });
+  const visibleChildren = childNames.filter((name) => !name.startsWith('.'));
+  if (visibleChildren.length === 0) return null;
+
+  const entries: ListingEntry[] = [];
+  for (const name of visibleChildren.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
+    const childSlug = cleanSlug ? `${cleanSlug}/${name}` : name;
+    const childIndex = await resolveIndexPathAtRef(entry, childSlug, resolvedSha, runner);
+    const childDirRel = joinSubPath(entry.subPath, childSlug);
+    const grandChildren = (await gitLsTree(entry.repoRoot, resolvedSha, { dirPath: childDirRel, runner })).filter(
+      (n) => !n.startsWith('.') && !INDEX_RE.test(n),
+    );
+    if (!childIndex && grandChildren.length === 0) continue;
+    let title = name;
+    if (childIndex) {
+      const childRaw = await gitShow(entry.repoRoot, resolvedSha, childIndex, runner);
+      if (childRaw) {
+        const parsed = parseArticle(childRaw);
+        if (parsed.title?.trim()) title = parsed.title.trim();
+      }
+    }
+    entries.push({
+      name,
+      title,
+      path: `/${entry.slug}/${childSlug}`,
+      isDir: grandChildren.length > 0,
+    });
+  }
+
+  if (entries.length === 0) return null;
+  return {
+    kind: 'listing',
+    wiki: entry.slug,
+    slug: cleanSlug,
+    title: cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : (entry.title ?? entry.slug),
+    entries,
+  };
+}
+
+// helpers ---------------------------------------------------------------------
+
+function normaliseSlug(slug: string): string {
+  const cleaned = slug.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const segs = cleaned.split('/').filter(Boolean);
+  if (segs.some((s) => s === '.' || s === '..' || s.startsWith('.'))) {
+    throw new InvalidTargetError(slug, 'path traversal or dot-prefixed segment detected');
+  }
+  return segs.join('/');
+}
+
+function joinSubPath(subPath: string, slug: string): string {
+  const base = subPath === '.' ? '' : subPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!base) return slug || '.';
+  if (!slug) return base;
+  return `${base}/${slug}`;
+}
+
+function dirnamePosix(relPath: string): string {
+  const dir = path.posix.dirname(relPath.replace(/\\/g, '/'));
+  return dir === '' ? '.' : dir;
+}
+
+function pickIndexFile(names: string[]): string | undefined {
+  const rank = (n: string): number => {
+    const lower = n.toLowerCase();
+    const base = lower.startsWith('index') ? 0 : 1;
+    const ext = lower.endsWith('.mdx') ? 0 : 1;
+    return base * 2 + ext;
+  };
+  return names.filter((n) => INDEX_RE.test(n)).sort((a, b) => rank(a) - rank(b))[0];
+}
+
+async function resolveIndexPathAtRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'subPath'>,
+  slug: string,
+  ref: string,
+  runner: CommandRunner,
+): Promise<string | undefined> {
+  const dirRel = joinSubPath(entry.subPath, slug);
+  return resolveIndexPathInDirAtRef(entry.repoRoot, dirRel, ref, runner);
+}
+
+async function resolveIndexPathInDirAtRef(
+  repoRoot: string,
+  dirRel: string,
+  ref: string,
+  runner: CommandRunner,
+): Promise<string | undefined> {
+  const names = await gitLsTree(repoRoot, ref, { dirPath: dirRel, runner });
+  const idx = pickIndexFile(names);
+  if (!idx) return undefined;
+  return dirRel === '.' || dirRel === '' ? idx : `${dirRel}/${idx}`;
+}
+
+async function listMetaChangesInCommit(
+  repoRoot: string,
+  sha: string,
+  historicalDir: string,
+  runner: CommandRunner,
+): Promise<PageMetaChange[]> {
+  const recordsPrefix =
+    historicalDir === '.' || historicalDir === '' ? '.meta/records' : `${historicalDir}/.meta/records`;
+  const res = await runner(
+    'git',
+    ['diff-tree', '--no-commit-id', '-r', '--name-status', '--root', sha, '--', recordsPrefix],
+    { cwd: repoRoot },
+  );
+  if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+  const changes: PageMetaChange[] = [];
+  for (const line of res.stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split('\t');
+    const rawStatus = parts[0]?.[0];
+    const filePath = parts[parts.length - 1];
+    if (!filePath || !filePath.endsWith('.md')) continue;
+    const status: 'A' | 'M' | 'D' = rawStatus === 'A' ? 'A' : rawStatus === 'D' ? 'D' : 'M';
+    changes.push({ path: filePath, status });
+  }
+  return changes;
+}
+
+async function readSingleCommitSummary(
+  repoRoot: string,
+  fullSha: string,
+  historicalDir: string,
+  runner: CommandRunner,
+): Promise<PageRevisionSummary | undefined> {
+  const format = `%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%ae${FIELD_SEP}%aI${FIELD_SEP}%s`;
+  const res = await runner('git', ['show', '-s', `--format=${format}`, fullSha], { cwd: repoRoot });
+  if (res.exitCode !== 0 || !res.stdout.trim()) return undefined;
+  const [sha, shortSha, authorName, authorEmail, date, subject] = res.stdout.trim().split(FIELD_SEP);
+  if (!sha || !shortSha) return undefined;
+  const metaChanged = await listMetaChangesInCommit(repoRoot, sha, historicalDir, runner);
+  const prNumber = extractPrNumber(subject ?? '');
+  return {
+    sha,
+    shortSha,
+    authorName: authorName ?? '',
+    authorEmail: authorEmail ?? '',
+    date: date ?? '',
+    subject: subject ?? '',
+    ...(prNumber !== undefined ? { prNumber } : {}),
+    historicalDir,
+    metaChanged,
+  };
+}
+
+async function readMetaRecordsAtCommit(
+  repoRoot: string,
+  wikiSlug: string,
+  articleSlug: string,
+  sha: string,
+  historicalDir: string,
+  metaChanged: PageMetaChange[],
+  runner: CommandRunner,
+): Promise<MetaRecordSnapshot[]> {
+  const recordsDir = historicalDir === '.' || historicalDir === '' ? '.meta/records' : `${historicalDir}/.meta/records`;
+  const files = (await gitLsTree(repoRoot, sha, { dirPath: recordsDir, runner }))
+    .filter((f) => f.endsWith('.md'))
+    .sort();
+  const changeByPath = new Map(metaChanged.map((c) => [c.path, c.status]));
+  const records: MetaRecordSnapshot[] = [];
+
+  for (const fileName of files) {
+    const repoRel = `${recordsDir}/${fileName}`;
+    const raw = await gitShow(repoRoot, sha, repoRel, runner);
+    if (raw === undefined) continue;
+    const parsed = parseMetaRecordRaw(raw, fileName.replace(/\.md$/, ''));
+    const rendered = await renderArticle(parsed.body, { wiki: wikiSlug, slug: articleSlug, isIndex: true });
+    const changeInCommit = changeByPath.get(repoRel);
+    records.push({
+      id: parsed.id,
+      path: repoRel,
+      kind: parsed.kind,
+      ...(parsed.title ? { title: parsed.title } : {}),
+      status: parsed.status,
+      ...(parsed.capturedAt ? { capturedAt: parsed.capturedAt } : {}),
+      body: parsed.body,
+      html: rendered.html,
+      ...(changeInCommit ? { changeInCommit } : {}),
+    });
+  }
+
+  return records;
+}
+
+function parseMetaRecordRaw(
+  raw: string,
+  id: string,
+): { id: string; kind: string; title?: string; status: 'active' | 'deprecated'; capturedAt?: string; body: string } {
+  const fence = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  if (!fence) {
+    return { id, kind: 'unknown', status: 'active', body: raw };
+  }
+  const body = raw.slice(fence[0].length);
+  try {
+    const data = parseDocument(fence[1]).toJS() as Record<string, unknown> | null;
+    const kind = typeof data?.kind === 'string' && data.kind.trim() ? data.kind.trim() : 'unknown';
+    const title = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : undefined;
+    const status = data?.status === 'deprecated' ? 'deprecated' : 'active';
+    const capturedAt = typeof data?.captured_at === 'string' ? data.captured_at : undefined;
+    return { id, kind, title, status, capturedAt, body };
+  } catch {
+    return { id, kind: 'unknown', status: 'active', body };
+  }
+}
+
+async function refFileTimestamps(
+  repoRoot: string,
+  ref: string,
+  repoRelPath: string,
+  runner: CommandRunner,
+): Promise<{ created?: string; updated?: string }> {
+  const [addRes, lastRes] = await Promise.all([
+    runner('git', ['log', '--follow', '--diff-filter=A', '--format=%aI', ref, '--', repoRelPath], { cwd: repoRoot }),
+    runner('git', ['log', '-1', '--format=%aI', ref, '--', repoRelPath], { cwd: repoRoot }),
+  ]);
+  const created =
+    addRes.exitCode === 0
+      ? addRes.stdout
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .pop()
+      : undefined;
+  const updated = lastRes.exitCode === 0 && lastRes.stdout.trim() ? lastRes.stdout.trim() : undefined;
+  return { created, updated };
+}
+
+function extractPrNumber(subject: string): number | undefined {
+  const squash = /\(#(\d+)\)/.exec(subject);
+  if (squash?.[1]) return Number.parseInt(squash[1], 10);
+  const merge = /Merge pull request #(\d+)/i.exec(subject);
+  if (merge?.[1]) return Number.parseInt(merge[1], 10);
+  return undefined;
+}

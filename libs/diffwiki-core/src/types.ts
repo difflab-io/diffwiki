@@ -349,6 +349,44 @@ export interface ListingEntry {
 export type PageData =
   ({ kind: 'doc' } & DocData) | { kind: 'listing'; wiki: string; slug: string; title: string; entries: ListingEntry[] };
 
+// ── Version history & provenance snapshot types ──────────────────────────────
+
+export interface PageMetaChange {
+  path: string;
+  status: 'A' | 'M' | 'D';
+}
+
+export interface PageRevisionSummary {
+  sha: string;
+  shortSha: string;
+  authorName: string;
+  authorEmail: string;
+  date: string;
+  subject: string;
+  prNumber?: number;
+  historicalDir: string;
+  metaChanged: PageMetaChange[];
+}
+
+export interface MetaRecordSnapshot {
+  id: string;
+  path: string;
+  kind: string;
+  title?: string;
+  status: 'active' | 'deprecated';
+  capturedAt?: string;
+  body: string;
+  html: string;
+  changeInCommit?: 'A' | 'M' | 'D';
+}
+
+export interface PageRevisionSnapshot {
+  revision: PageRevisionSummary;
+  doc: DocData;
+  rawMarkdown: string;
+  metaRecords: MetaRecordSnapshot[];
+}
+
 // ── Knowledge graph view types (consumed by the wiki app + static exporter) ───
 
 export interface GraphNode {

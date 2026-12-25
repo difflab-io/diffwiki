@@ -40,6 +40,7 @@ export * from './articles';
 export * from './repo';
 export * from './project';
 export * from './git';
+export * from './history';
 export * from './forge';
 export * from './sync';
 export * from './site';
