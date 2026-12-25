@@ -30,6 +30,21 @@ export function wikiRepoDir(slug: string, home = resolveHome()): string {
   return path.join(wikiDir(slug, home), 'repo');
 }
 
+/** Root directory for managed linked worktrees of a wiki (`~/.diffwiki/wikis/<slug>/worktrees`). */
+export function wikiWorktreesDir(slug: string, home = resolveHome()): string {
+  return path.join(wikiDir(slug, home), 'worktrees');
+}
+
+/** Managed linked worktree path for editing a non-active branch (`~/.diffwiki/wikis/<slug>/worktrees/<branch-slug>`). */
+export function wikiWorktreeDir(slug: string, branch: string, home = resolveHome()): string {
+  const safeBranch = branch
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '');
+  return path.join(wikiWorktreesDir(slug, home), safeBranch || 'branch');
+}
+
 /** Legacy pre-0.27.0 centralized metadata mirror (`~/.diffwiki/wikis/<slug>/meta`); used only by migration. */
 export function wikiMetaDir(slug: string, home = resolveHome()): string {
   return path.join(wikiDir(slug, home), 'meta');

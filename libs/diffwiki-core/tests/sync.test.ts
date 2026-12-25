@@ -199,7 +199,7 @@ describe('forge resolution', () => {
     expect(() => resolveForge('https://gitlab.example/group/wiki.git')).toThrow(UnsupportedForgeError);
   });
 
-  it('throws ForgeUnavailableError when gh is unauthenticated on push', { timeout: 30_000 }, async () => {
+  it('throws ForgeUnavailableError when gh is unauthenticated on push --pr', { timeout: 30_000 }, async () => {
     // Arrange
     await commitToBareMain(harness.writableBareDir, {
       'diffwiki.yaml': 'path: .\n',
@@ -210,7 +210,7 @@ describe('forge resolution', () => {
     harness.ghAvailable = false;
 
     // Act & Assert
-    await expect(pushWiki(entry.slug, { runner: harness.runner })).rejects.toThrow(ForgeUnavailableError);
+    await expect(pushWiki(entry.slug, { openPr: true, runner: harness.runner })).rejects.toThrow(ForgeUnavailableError);
   });
 });
 
@@ -230,28 +230,39 @@ describe('per-wiki and batch sync', () => {
     }, 30_000);
 
     describe('when creating published and draft articles and pushing', () => {
-      it('then excludes drafts by default, pushes user/<name>, and creates one PR', { timeout: 30_000 }, async () => {
-        // Arrange
-        await fs.writeFile(path.join(wikiPath, 'notes/pub.md'), '---\ntitle: Pub\n---\n# Pub\n', 'utf8');
-        await fs.writeFile(
-          path.join(wikiPath, 'notes/draft.md'),
-          '---\ntitle: Draft\nstatus: draft\n---\n# Draft\n',
-          'utf8',
-        );
+      it(
+        'then default push syncs all drafts to user/<name> without opening a PR, while openPr creates one PR excluding drafts',
+        { timeout: 30_000 },
+        async () => {
+          // Arrange
+          await fs.writeFile(path.join(wikiPath, 'notes/pub.md'), '---\ntitle: Pub\n---\n# Pub\n', 'utf8');
+          await fs.writeFile(
+            path.join(wikiPath, 'notes/draft.md'),
+            '---\ntitle: Draft\nstatus: draft\n---\n# Draft\n',
+            'utf8',
+          );
 
-        // Act
-        const first = await pushWiki(wikiSlug, { runner: harness.runner });
-        await fs.writeFile(path.join(wikiPath, 'notes/pub2.md'), '---\ntitle: Pub 2\n---\n# Pub 2\n', 'utf8');
-        const second = await pushWiki(wikiSlug, { runner: harness.runner });
+          // Act: bare push syncs user/<name> branch-only with no PR
+          const branchSync = await pushWiki(wikiSlug, { runner: harness.runner });
+          expect(branchSync.branch).toMatch(/^user\//);
+          expect(branchSync.pushed).toBe(true);
+          expect(branchSync.prCreated).toBe(false);
+          expect(branchSync.prNumber).toBeUndefined();
+          expect(branchSync.excludedDrafts).toEqual([]);
 
-        // Assert
-        expect(first.branch).toMatch(/^user\//);
-        expect(first.pushed).toBe(true);
-        expect(first.prCreated).toBe(true);
-        expect(first.excludedDrafts).toContain('notes/draft.md');
-        expect(second.prCreated).toBe(false);
-        expect(second.prNumber).toBe(first.prNumber);
-      });
+          // Act: opt-in openPr creates one PR and excludes drafts unless includeDrafts is set
+          await fs.writeFile(path.join(wikiPath, 'notes/pub2.md'), '---\ntitle: Pub 2\n---\n# Pub 2\n', 'utf8');
+          const firstPr = await pushWiki(wikiSlug, { openPr: true, runner: harness.runner });
+          await fs.writeFile(path.join(wikiPath, 'notes/pub3.md'), '---\ntitle: Pub 3\n---\n# Pub 3\n', 'utf8');
+          const secondPr = await pushWiki(wikiSlug, { openPr: true, runner: harness.runner });
+
+          // Assert
+          expect(firstPr.prCreated).toBe(true);
+          expect(firstPr.excludedDrafts).toContain('notes/draft.md');
+          expect(secondPr.prCreated).toBe(false);
+          expect(secondPr.prNumber).toBe(firstPr.prNumber);
+        },
+      );
     });
 
     describe('when upstream advances and manual rebase conflicts', () => {
@@ -273,21 +284,30 @@ describe('per-wiki and batch sync', () => {
     });
 
     describe('when syncing with local work and checking status', () => {
-      it('then pulls, pushes, and reports open PR in wikiSyncStatus', { timeout: 30_000 }, async () => {
-        // Arrange
-        await fs.writeFile(path.join(wikiPath, 'notes/fresh.md'), '---\ntitle: Fresh\n---\n# Fresh\n', 'utf8');
+      it(
+        'then default sync pushes user/<name> without opening a PR, and openPr reports open PR in wikiSyncStatus',
+        { timeout: 30_000 },
+        async () => {
+          // Arrange
+          await fs.writeFile(path.join(wikiPath, 'notes/fresh.md'), '---\ntitle: Fresh\n---\n# Fresh\n', 'utf8');
 
-        // Act
-        const synced = await syncWiki(wikiSlug, { runner: harness.runner });
-        const status = await wikiSyncStatus(wikiSlug, { runner: harness.runner });
+          // Act
+          const synced = await syncWiki(wikiSlug, { runner: harness.runner });
+          const statusBeforePr = await wikiSyncStatus(wikiSlug, { runner: harness.runner });
+          const syncedPr = await syncWiki(wikiSlug, { openPr: true, runner: harness.runner });
+          const statusAfterPr = await wikiSyncStatus(wikiSlug, { runner: harness.runner });
 
-        // Assert
-        expect(synced.pull.rebased).toBe(true);
-        expect(synced.push?.pushed).toBe(true);
-        expect(status.linked).toBe(true);
-        expect(status.writable).toBe(true);
-        expect(status.openPr?.number).toBe(11);
-      });
+          // Assert
+          expect(synced.pull.rebased).toBe(true);
+          expect(synced.push?.pushed).toBe(true);
+          expect(synced.push?.prNumber).toBeUndefined();
+          expect(statusBeforePr.openPr).toBeUndefined();
+          expect(syncedPr.push?.prNumber).toBe(11);
+          expect(statusAfterPr.linked).toBe(true);
+          expect(statusAfterPr.writable).toBe(true);
+          expect(statusAfterPr.openPr?.number).toBe(11);
+        },
+      );
     });
   });
 

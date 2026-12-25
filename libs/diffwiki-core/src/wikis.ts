@@ -37,6 +37,7 @@ import { readRegistry, registerWiki, unregisterWiki } from './registry';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';
+import { isManagedWorktreePath } from './worktrees';
 
 // types -----------------------------------------------------------------------
 
@@ -218,7 +219,7 @@ export async function checkWikiWritePolicy(
     });
   }
 
-  const forge = opts?.forge ?? tryResolveForge(entry.source.remoteUrl, runner);
+  const forge = opts?.forge;
   const canPush = forge ? await forge.canPush().catch(() => false) : entry.writable;
   let actor = opts?.actor;
   if (!actor && forge && protectedConfig?.contributions?.contributors?.length) {
@@ -276,7 +277,7 @@ export async function openWikiByUrl(opts: OpenWikiUrlOptions): Promise<OpenWikiU
 export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
   const cwd = await fs.realpath(path.resolve(opts.cwd)).catch(() => path.resolve(opts.cwd));
   const root = await ensureGitRepo(cwd);
-  if (await isLinkedWorktree(cwd)) throw new WorktreeNotAllowedError(root);
+  if ((await isLinkedWorktree(cwd)) && !isManagedWorktreePath(cwd)) throw new WorktreeNotAllowedError(root);
 
   const wikiRel = normalizeSubPath(opts.wikiPath ?? 'wiki');
   const absContent = path.resolve(cwd, wikiRel);
@@ -424,7 +425,7 @@ async function isExistingLocalDir(target: string): Promise<boolean> {
 async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<WikiEntry> {
   const absTarget = await fs.realpath(path.resolve(targetDir)).catch(() => path.resolve(targetDir));
   const root = await ensureGitRepo(absTarget);
-  if (await isLinkedWorktree(absTarget)) throw new WorktreeNotAllowedError(root);
+  if ((await isLinkedWorktree(absTarget)) && !isManagedWorktreePath(absTarget)) throw new WorktreeNotAllowedError(root);
 
   const relFromTarget = path.relative(root, absTarget).split(path.sep).join('/');
   const requestedSub = opts.subPath ?? (relFromTarget && relFromTarget !== '.' ? relFromTarget : undefined);

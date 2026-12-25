@@ -6,7 +6,6 @@ import {
   readPageRevision,
   removeArticle,
   resolveDefaultWiki,
-  updateArticle,
   type Audience,
   type PublishStatus,
 } from 'diffwiki-core';
@@ -54,17 +53,6 @@ export function registerArticleCommands(program: Command): void {
     .action(withErrors((target: string, opts: ArticleMetaOpts) => createArticleAction(target, opts)));
 
   article
-    .command('update')
-    .description("Update an article's display title, body, tags, audience, and/or status")
-    .argument('<target>', '"wiki[/folder]:slug"')
-    .option('--title <title>', 'set the display title without renaming the file')
-    .option('-b, --body <markdown>', 'replace the article body')
-    .option('-t, --tag <tag>', 'replace all tags (repeatable, comma-separated)', collect, [])
-    .addOption(new Option('--audience <audience>', 'set visibility').choices(['public', 'private', 'system']))
-    .addOption(new Option('--status <status>', 'set publish status').choices(['draft', 'published', 'deprecated']))
-    .action(withErrors((target: string, opts: ArticleMetaOpts) => updateArticleAction(target, opts)));
-
-  article
     .command('remove')
     .description('Delete an article from a writable wiki')
     .argument('<target>', '"[wiki[/folder]:]slug"')
@@ -99,24 +87,6 @@ async function createArticleAction(target: string, opts: ArticleMetaOpts): Promi
     status: opts.status,
   });
   console.log(article.path);
-}
-
-async function updateArticleAction(target: string, opts: ArticleMetaOpts): Promise<void> {
-  const tagList = splitTags(opts.tag);
-  const hasMeta = opts.audience !== undefined || opts.status !== undefined;
-  if (opts.title === undefined && opts.body === undefined && tagList.length === 0 && !hasMeta) {
-    console.error('Nothing to update — pass --title, -b/--body, -t/--tag, --audience, and/or --status.');
-    process.exitCode = 1;
-    return;
-  }
-  const article = await updateArticle(target, {
-    title: opts.title,
-    body: opts.body,
-    ...(tagList.length ? { tags: tagList } : {}),
-    audience: opts.audience,
-    status: opts.status,
-  });
-  console.log(`Updated ${article.path}`);
 }
 
 async function removeArticleAction(target: string): Promise<void> {

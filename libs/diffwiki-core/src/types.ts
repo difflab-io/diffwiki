@@ -387,6 +387,91 @@ export interface PageRevisionSnapshot {
   metaRecords: MetaRecordSnapshot[];
 }
 
+// ── Drafts, rolling learning PRs, and single-page publish types ──────────────
+
+export type DraftSelector =
+  | { scope: 'personal' }
+  | { scope: 'learning'; topic: string }
+  | { scope: 'pr'; prNumber: number }
+  | { scope: 'branch'; branch: string };
+
+export interface ResolvedDraftRef {
+  scope: 'personal' | 'learning' | 'branch';
+  branch: string;
+  topic?: string;
+  prNumber?: number;
+  prUrl?: string;
+}
+
+export interface DraftBranchInfo {
+  branch: string;
+  ahead: number;
+  behind: number;
+  baseSha?: string;
+  changedSlugs: string[];
+  outOfDate: boolean;
+}
+
+export interface LearningPrInfo {
+  topic: string;
+  branch: string;
+  prNumber?: number;
+  prUrl?: string;
+  title?: string;
+  conflictFree: boolean;
+  baseSha?: string;
+  changedSlugs: string[];
+}
+
+export interface OverlapInfo {
+  slug: string;
+  branches: string[];
+  prNumbers: number[];
+}
+
+export interface DraftListResult {
+  wiki: string;
+  baseBranch: string;
+  personal: DraftBranchInfo;
+  learning: LearningPrInfo[];
+  overlaps: OverlapInfo[];
+}
+
+export interface LearningPushResult {
+  wiki: string;
+  topic: string;
+  branch: string;
+  commitSha?: string;
+  pushed: boolean;
+  prNumber?: number;
+  prUrl?: string;
+  prCreated: boolean;
+  mergedRemoteCommits: boolean;
+}
+
+export interface DiscardResult {
+  wiki: string;
+  slug: string;
+  branch: string;
+  action: 'reverted' | 'deleted';
+  commitSha?: string;
+  pushed: boolean;
+  prClosed: boolean;
+  prNumber?: number;
+}
+
+export interface PublishPageResult {
+  wiki: string;
+  slug: string;
+  sourceBranch: string;
+  prNumber?: number;
+  prUrl?: string;
+  status: 'published' | 'pending-review';
+  reconciledLearningBranches: string[];
+  rebasedPersonalBranch: boolean;
+  brokenLinkWarnings: string[];
+}
+
 // ── Knowledge graph view types (consumed by the wiki app + static exporter) ───
 
 export interface GraphNode {

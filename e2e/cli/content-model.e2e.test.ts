@@ -48,12 +48,12 @@ describe('article lifecycle, audience, paths, and title updates', () => {
       'title: index\n# Preserve metadata\ncustom: human',
     );
     await fs.writeFile(file, raw);
-    const title = await run(['article', 'update', 'kb:index.md', '--title', 'Knowledge Base']);
+    const title = await run(['draft', 'update', 'kb:index.md', '--title', 'Knowledge Base']);
     expect(title.ok).toBe(true);
     expect(title.out).toContain(file);
     expect(await fs.readFile(file, 'utf8')).toBe(raw.replace('title: index', 'title: Knowledge Base'));
     const combined = await run([
-      'article',
+      'draft',
       'update',
       'kb:index.md',
       '--title',
@@ -69,7 +69,7 @@ describe('article lifecycle, audience, paths, and title updates', () => {
     expect(next).toContain('# Preserve metadata');
     expect(next).toContain('status: deprecated');
     expect(next).toContain('new body');
-    expect((await run(['article', 'update', 'kb:index.md', '--title', '   '])).ok).toBe(false);
+    expect((await run(['draft', 'update', 'kb:index.md', '--title', '   '])).ok).toBe(false);
   });
 
   it('writes status: deprecated', async () => {
@@ -98,15 +98,7 @@ describe('article lifecycle, audience, paths, and title updates', () => {
       'system',
     ]);
     expect(created.ok).toBe(true);
-    const upd = await run([
-      'article',
-      'update',
-      'transcripts:Demo/Session One',
-      '-b',
-      'second',
-      '--audience',
-      'system',
-    ]);
+    const upd = await run(['draft', 'update', 'transcripts:Demo/Session One', '-b', 'second', '--audience', 'system']);
     expect(upd.ok).toBe(true);
     expect(await fs.readFile(created.out.trim(), 'utf8')).toContain('second');
   });

@@ -319,7 +319,7 @@ describe('CLI e2e: wikis, read-only guards, batch sync, and safe removal', () =>
         const res = await runCli(['--log', 'debug', 'sync', '--json'], { env });
         const batch = JSON.parse(res.stdout) as {
           pulled: Array<{ wiki: string; updated: boolean }>;
-          pushed: Array<{ wiki: string; prUrl?: string }>;
+          pushed: Array<{ wiki: string; branch: string; pushed: boolean; prUrl?: string }>;
           skipped: Array<{ wiki: string; reason: string }>;
           errors: unknown[];
         };
@@ -331,7 +331,9 @@ describe('CLI e2e: wikis, read-only guards, batch sync, and safe removal', () =>
         expect(batch.errors).toEqual([]);
         expect(batch.pulled.map((p) => p.wiki).sort()).toEqual(['public-docs', 'team-wiki']);
         expect(batch.pushed.map((p) => p.wiki)).toEqual(['team-wiki']);
-        expect(batch.pushed[0]?.prUrl).toContain('https://github.com/acme/team-wiki/pull/');
+        expect(batch.pushed[0]?.pushed).toBe(true);
+        expect(batch.pushed[0]?.branch).toMatch(/^user\//);
+        expect(batch.pushed[0]?.prUrl).toBeUndefined();
         expect(batch.skipped).toContainEqual({ wiki: 'public-docs', reason: 'read-only' });
         expect(logText).toContain('batch sync skipping push for read-only wiki "public-docs"');
         await expect(

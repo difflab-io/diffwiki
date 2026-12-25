@@ -97,6 +97,7 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
       canPush: async () => true,
       resolveDefaultUser: async () => 'bob',
       findOpenChangeRequest: async () => null,
+      listOpenChangeRequests: async () => [],
       createChangeRequest: async () => {
         throw new Error('unused');
       },
@@ -104,6 +105,7 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
         throw new Error('unused');
       },
       squashMergeChangeRequest: async () => undefined,
+      closeChangeRequest: async () => undefined,
     };
 
     // Act

@@ -41,6 +41,8 @@ export * from './repo';
 export * from './project';
 export * from './git';
 export * from './history';
+export * from './worktrees';
+export * from './learning-pr';
 export * from './forge';
 export * from './sync';
 export * from './site';

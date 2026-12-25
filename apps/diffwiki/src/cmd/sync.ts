@@ -6,7 +6,9 @@ import {
   pullAllWikis,
   pullWiki,
   pushAllWikis,
+  pushLearningTopic,
   pushWiki,
+  resolveDefaultWiki,
   syncAllWikis,
   SyncConflictError,
   syncWiki,
@@ -14,7 +16,7 @@ import {
   type RebasePreference,
   type SyncStatusResult,
 } from 'diffwiki-core';
-import { withErrors } from '../runtime';
+import { collect, withErrors } from '../runtime';
 
 // types -----------------------------------------------------------------------
 
@@ -36,6 +38,11 @@ interface PullCliOpts {
 
 interface PushCliOpts {
   wiki?: string;
+  pr?: boolean;
+  learning?: string;
+  session?: string;
+  source?: 'local' | 'remote';
+  path: string[];
   includeDrafts?: boolean;
   merge?: boolean;
   prefer: RebasePreference;
@@ -86,10 +93,15 @@ export function registerSyncCommands(program: Command): void {
 
   program
     .command('push')
-    .description('Push writable remote wikis with local changes (or one wiki with -w)')
+    .description('Sync personal drafts to origin/user/<username> (no PR by default), or push a rolling learning PR')
     .option('-w, --wiki <slug>', 'target a single wiki (rejects read-only wikis with WikiReadOnlyError)')
-    .option('--include-drafts', 'stage and push status: draft articles too')
-    .option('--merge', 'squash-merge the pull request into main when conflict-free')
+    .option('--pr', 'opt-in: open or update a pull request from user/<username> -> main')
+    .option('--learning <topic>', 'push into a topic-isolated rolling learning/<topic> pull request')
+    .option('--session <id>', 'Diffwiki-Session commit trailer for --learning pushes')
+    .addOption(new Option('--source <source>', 'Diffwiki-Source commit trailer').choices(['local', 'remote']))
+    .option('--path <relpath>', 'relative file or article directory to include in --learning push', collect, [])
+    .option('--include-drafts', 'stage and push status: draft articles when --pr is enabled')
+    .option('--merge', 'squash-merge the pull request into main when conflict-free (implies --pr)')
     .addOption(
       new Option('--prefer <side>', 'conflict preference when rebasing onto origin/main')
         .choices(['remote', 'local', 'manual'])
@@ -103,8 +115,9 @@ export function registerSyncCommands(program: Command): void {
 
   program
     .command('sync')
-    .description('Pull all remote wikis and push writable wikis with changes (or one wiki with -w)')
+    .description('Pull all remote wikis and push personal drafts to origin/user/<username> (no PR by default)')
     .option('-w, --wiki <slug>', 'target a single wiki instead of all remote wikis')
+    .option('--pr', 'opt-in: open or update a pull request from user/<username> -> main')
     .addOption(
       new Option('--prefer <side>', 'conflict preference during rebase')
         .choices(['remote', 'local', 'manual'])
@@ -112,8 +125,8 @@ export function registerSyncCommands(program: Command): void {
     )
     .option('--autostash', 'stash dirty files before rebasing (default)')
     .option('--no-autostash', 'skip auto-stashing dirty files before rebasing')
-    .option('--include-drafts', 'stage and push status: draft articles too')
-    .option('--merge', 'squash-merge the pull request into main when conflict-free')
+    .option('--include-drafts', 'stage and push status: draft articles when --pr is enabled')
+    .option('--merge', 'squash-merge the pull request into main when conflict-free (implies --pr)')
     .option('-m, --message <msg>', 'commit message for staged local changes')
     .option('--title <title>', 'pull request title (creates or updates the open PR)')
     .option('--body <body>', 'pull request description body (creates or updates the open PR)')
@@ -174,7 +187,34 @@ async function pullAction(opts: PullCliOpts): Promise<void> {
 }
 
 async function pushAction(opts: PushCliOpts): Promise<void> {
+  if (opts.learning) {
+    const entry = await resolveDefaultWiki(opts.wiki);
+    const result = await pushLearningTopic(entry.slug, {
+      topic: opts.learning,
+      paths: opts.path.length > 0 ? opts.path : undefined,
+      message: opts.message ?? `docs(${opts.learning}): update topic learnings`,
+      title: opts.title,
+      body: opts.body,
+      sessionId: opts.session,
+      source: opts.source ?? 'local',
+    });
+    if (opts.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    if (result.prUrl) {
+      const action = result.prCreated ? 'Created learning PR' : 'Updated learning PR';
+      console.log(`${action} #${result.prNumber} on ${result.branch}: ${result.prUrl}`);
+    } else if (result.pushed) {
+      console.log(`Pushed ${result.branch} for "${result.wiki}".`);
+    } else {
+      console.log(`Nothing new to push on ${result.branch} for "${result.wiki}".`);
+    }
+    return;
+  }
+
   const pushOpts = {
+    openPr: opts.pr,
     includeDrafts: opts.includeDrafts,
     merge: opts.merge,
     prefer: opts.prefer,
@@ -198,6 +238,7 @@ async function pushAction(opts: PushCliOpts): Promise<void> {
 
 async function syncAction(opts: SyncCliOpts): Promise<void> {
   const syncOpts = {
+    openPr: opts.pr,
     prefer: opts.prefer,
     autostash: opts.autostash,
     includeDrafts: opts.includeDrafts,
@@ -245,6 +286,10 @@ function printSinglePushResult(result: Awaited<ReturnType<typeof pushWiki>>, asJ
     const action = result.prCreated ? 'Created PR' : 'Joined open PR';
     console.log(`${action} #${result.prNumber} for "${result.wiki}": ${result.prUrl}`);
     if (result.merged) console.log(`Merged PR #${result.prNumber} into main and synced ${result.branch}.`);
+  } else if (result.pushed) {
+    console.log(
+      `Synced personal branch ${result.branch} for "${result.wiki}" (no PR opened; use \`diffwiki draft publish\` to publish individual pages).`,
+    );
   } else {
     console.log(`Nothing new to push for "${result.wiki}" on ${result.branch}.`);
   }
@@ -333,6 +378,19 @@ function printSingleStatus(result: SyncStatusResult): void {
   if (result.openPr) {
     const state = result.openPr.conflictFree ? 'mergeable' : 'conflicting';
     console.log(`  Open PR: #${result.openPr.number} (${state}) ${result.openPr.url}`);
+  }
+  if (result.learningPrs && result.learningPrs.length > 0) {
+    console.log(`  Learning PRs: ${result.learningPrs.length}`);
+    for (const pr of result.learningPrs) {
+      const ref = pr.prNumber ? `#${pr.prNumber}` : pr.branch;
+      console.log(`    - ${pr.topic} (${ref}): ${pr.changedSlugs.join(', ') || 'no diffs'}`);
+    }
+  }
+  if (result.overlaps && result.overlaps.length > 0) {
+    console.log('  Overlap warnings:');
+    for (const o of result.overlaps) {
+      console.log(`    ! ${o.slug}: modified on ${o.branches.join(', ')}`);
+    }
   }
   if (result.rebaseInProgress) {
     console.log(
