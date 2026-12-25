@@ -8,6 +8,7 @@ import {
   InvalidTargetError,
   listDrafts,
   parseAddTarget,
+  publishPage,
   resolveDefaultWiki,
   resolveDraftRef,
   resolveEditorCommand,
@@ -53,6 +54,11 @@ interface DraftEditCliOpts extends SelectorCliOpts {
 }
 
 interface DraftDiscardCliOpts extends SelectorCliOpts {
+  message?: string;
+  json?: boolean;
+}
+
+interface DraftPublishCliOpts extends SelectorCliOpts {
   message?: string;
   json?: boolean;
 }
@@ -145,6 +151,15 @@ export function registerDraftCommands(program: Command): void {
       .option('-m, --message <msg>', 'commit message for the deletion commit')
       .option('--json', 'output delete summary as JSON'),
   ).action(withErrors((target: string, opts: DraftDiscardCliOpts) => discardDraftAction(target, opts, true)));
+
+  addSelectorOptions(
+    draft
+      .command('publish')
+      .description('Publish a single page into main via publish/<slug> PR and reconcile affected learning PRs')
+      .argument('<target>', '"[wiki[/folder]:]slug"')
+      .option('-m, --message <msg>', 'commit message for the published page')
+      .option('--json', 'output publish summary as JSON'),
+  ).action(withErrors((target: string, opts: DraftPublishCliOpts) => publishDraftAction(target, opts)));
 }
 
 /** Parse and validate mutually exclusive DraftSelector CLI flags (`--personal` default). */
@@ -305,4 +320,34 @@ async function discardDraftAction(target: string, opts: DraftDiscardCliOpts, del
   }
   const closed = res.prClosed ? ` and closed PR #${res.prNumber}` : '';
   console.log(`${res.action === 'deleted' ? 'Deleted' : 'Discarded'} ${res.slug} on ${res.branch}${closed}`);
+}
+
+async function publishDraftAction(target: string, opts: DraftPublishCliOpts): Promise<void> {
+  const hasExplicitSelector =
+    Boolean(opts.personal) || opts.learning !== undefined || opts.pr !== undefined || opts.branch !== undefined;
+  const selector = hasExplicitSelector ? parseDraftSelector(opts) : undefined;
+  const { wiki: rawWiki, title: slug } = parseAddTarget(target);
+  const entry = await resolveDefaultWiki(rawWiki);
+
+  const res = await publishPage(entry.slug, slug, {
+    selector,
+    message: opts.message,
+  });
+
+  if (opts.json) {
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+  if (res.status === 'pending-review') {
+    console.log(`Opened publish PR #${res.prNumber} for ${res.slug} (awaiting review): ${res.prUrl}`);
+  } else {
+    const prNote = res.prNumber ? ` via PR #${res.prNumber}` : '';
+    console.log(`Published ${res.slug} from ${res.sourceBranch} into main${prNote}.`);
+    if (res.reconciledLearningBranches.length > 0) {
+      console.log(`Reconciled learning PR(s): ${res.reconciledLearningBranches.join(', ')}`);
+    }
+  }
+  for (const warning of res.brokenLinkWarnings) {
+    console.error(`! warning: ${warning}`);
+  }
 }

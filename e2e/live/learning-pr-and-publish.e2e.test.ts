@@ -1,10 +1,20 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addWiki, discardDraftArticle, pushLearningTopic, writeDraftArticle, type WikiEntry } from 'diffwiki-core';
+import {
+  addWiki,
+  discardDraftArticle,
+  listPageHistory,
+  publishPage,
+  pushLearningTopic,
+  WikiReadOnlyError,
+  writeDraftArticle,
+  type WikiEntry,
+} from 'diffwiki-core';
 import {
   cleanupLiveRunContext,
   createLiveRunContext,
+  runCmd,
   runCmdChecked,
   writeLiveArtifact,
   type LiveRunContext,
@@ -12,10 +22,11 @@ import {
 
 let ctx: LiveRunContext;
 let entry: WikiEntry;
+let publishedCleanupSlug: string | undefined;
 const prevHome = process.env.DIFFWIKI_HOME;
 
 beforeAll(async () => {
-  ctx = await createLiveRunContext('phase3');
+  ctx = await createLiveRunContext('phase4');
   process.env.DIFFWIKI_HOME = ctx.homeDir;
   entry = await addWiki({ target: ctx.repo, slug: 'live-lpr' });
   await runCmdChecked('git', ['config', 'user.name', 'diffwiki-e2e'], { cwd: entry.repoRoot });
@@ -25,12 +36,34 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  if (prevHome === undefined) delete process.env.DIFFWIKI_HOME;
-  else process.env.DIFFWIKI_HOME = prevHome;
-  if (ctx) await cleanupLiveRunContext(ctx);
-}, 60_000);
+  try {
+    // Clean up any test article published to main during live publish test so diffwiki-e2e main stays spotless.
+    if (ctx && publishedCleanupSlug && entry) {
+      const cleanupDir = path.join(ctx.workDir, 'cleanup-main');
+      await runCmdChecked('git', ['clone', '-b', 'main', ctx.remoteUrl, cleanupDir]);
+      await runCmdChecked('git', ['config', 'user.name', 'diffwiki-e2e'], { cwd: cleanupDir });
+      await runCmdChecked('git', ['config', 'user.email', 'diffwiki-e2e@users.noreply.github.com'], {
+        cwd: cleanupDir,
+      });
+      const targetDir = path.join(cleanupDir, publishedCleanupSlug);
+      await runCmd('git', ['rm', '-rf', '--ignore-unmatch', '--', publishedCleanupSlug], { cwd: cleanupDir });
+      await fs.rm(targetDir, { recursive: true, force: true });
+      const dirty = await runCmd('git', ['status', '--porcelain'], { cwd: cleanupDir });
+      if (dirty.stdout.trim()) {
+        await runCmdChecked('git', ['commit', '-m', `chore(e2e): clean up ${publishedCleanupSlug}`], {
+          cwd: cleanupDir,
+        });
+        await runCmdChecked('git', ['push', 'origin', 'main'], { cwd: cleanupDir });
+      }
+    }
+  } finally {
+    if (prevHome === undefined) delete process.env.DIFFWIKI_HOME;
+    else process.env.DIFFWIKI_HOME = prevHome;
+    if (ctx) await cleanupLiveRunContext(ctx);
+  }
+}, 90_000);
 
-describe('given a live run-scoped rolling learning/<run-topic> PR on difflab-io/diffwiki-e2e', () => {
+describe('given a live run-scoped rolling learning/<run-topic> PR and personal branch on difflab-io/diffwiki-e2e', () => {
   let topic: string;
   let branch: string;
   let prNumber: number;
@@ -116,15 +149,67 @@ describe('given a live run-scoped rolling learning/<run-topic> PR on difflab-io/
     expect(commitBodies).toContain(`Diffwiki-Session: ${ctx.runId}-s2`);
   }, 90_000);
 
-  it('when discarding all remaining articles from learning/<run-topic>, then the live GitHub PR closes cleanly', async () => {
-    // Act: discard all three articles one by one (the last discard closes the live PR)
-    const d1 = await discardDraftArticle('live-lpr', `recipes/${ctx.runId}-item-a`, {
+  it('when publishing one page via publishPage --pr <n>, then publish/<slug> merges to main, origin/main merges forward into learning/<run-topic>, and live gh pr view --json files no longer lists <slug>', async () => {
+    // Arrange
+    const slugToPublish = `recipes/${ctx.runId}-item-a`;
+    publishedCleanupSlug = slugToPublish;
+
+    const beforeView = JSON.parse(
+      (
+        await runCmdChecked('gh', ['pr', 'view', String(prNumber), '--repo', ctx.repo, '--json', 'number,url,files'], {
+          cwd: entry.repoRoot,
+        })
+      ).stdout,
+    ) as { files: Array<{ path: string }> };
+    expect(beforeView.files.some((f) => f.path.startsWith(`${slugToPublish}/`))).toBe(true);
+
+    // Act
+    const published = await publishPage('live-lpr', slugToPublish, {
+      selector: { scope: 'pr', prNumber },
+      message: `docs(e2e): single-page publish ${slugToPublish}`,
+    });
+
+    // GitHub recomputes PR diffs asynchronously after a merge commit is pushed; poll briefly until updated.
+    let afterView: { number: number; url: string; state: string; files: Array<{ path: string }> } = {
+      number: prNumber,
+      url: '',
+      state: 'OPEN',
+      files: [],
+    };
+    for (let attempt = 0; attempt < 10; attempt++) {
+      afterView = JSON.parse(
+        (
+          await runCmdChecked(
+            'gh',
+            ['pr', 'view', String(prNumber), '--repo', ctx.repo, '--json', 'number,url,state,files'],
+            { cwd: entry.repoRoot },
+          )
+        ).stdout,
+      ) as { number: number; url: string; state: string; files: Array<{ path: string }> };
+      if (!afterView.files.some((f) => f.path.startsWith(`${slugToPublish}/`))) break;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+
+    await writeLiveArtifact(
+      'phase4-single-page-publish.json',
+      `${JSON.stringify({ published, learningPrFilesBefore: beforeView.files.map((f) => f.path), learningPrFilesAfter: afterView.files.map((f) => f.path) }, null, 2)}\n`,
+    );
+
+    // Assert
+    expect(published.status).toBe('published');
+    expect(published.prNumber).toBeDefined();
+    expect(published.reconciledLearningBranches).toContain(branch);
+    expect(afterView.state).toBe('OPEN');
+    expect(afterView.files.some((f) => f.path.startsWith(`${slugToPublish}/`))).toBe(false);
+    expect(afterView.files.some((f) => f.path === `recipes/${ctx.runId}-item-b/index.md`)).toBe(true);
+  }, 120_000);
+
+  it('when discarding the remaining articles from learning/<run-topic>, then the live GitHub PR closes cleanly', async () => {
+    // Act: discard remaining two articles on PR (item-a was already dropped by reconciliation!)
+    const d1 = await discardDraftArticle('live-lpr', `recipes/${ctx.runId}-human-edit`, {
       selector: { scope: 'pr', prNumber },
     });
-    const d2 = await discardDraftArticle('live-lpr', `recipes/${ctx.runId}-human-edit`, {
-      selector: { scope: 'pr', prNumber },
-    });
-    const d3 = await discardDraftArticle('live-lpr', `recipes/${ctx.runId}-item-b`, {
+    const d2 = await discardDraftArticle('live-lpr', `recipes/${ctx.runId}-item-b`, {
       selector: { scope: 'pr', prNumber },
     });
 
@@ -136,13 +221,51 @@ describe('given a live run-scoped rolling learning/<run-topic> PR on difflab-io/
     const prJson = JSON.parse(prView.stdout) as { number: number; url: string; state: string; files: unknown[] };
     await writeLiveArtifact(
       'phase3-discard-close.json',
-      `${JSON.stringify({ discards: [d1, d2, d3], prAfter: prJson }, null, 2)}\n`,
+      `${JSON.stringify({ discards: [d1, d2], prAfter: prJson }, null, 2)}\n`,
     );
 
     // Assert
     expect(d1.prClosed).toBe(false);
-    expect(d2.prClosed).toBe(false);
-    expect(d3.prClosed).toBe(true);
+    expect(d2.prClosed).toBe(true);
     expect(prJson.state).toBe('CLOSED');
   }, 90_000);
+
+  it('when opening the repo without push access, then writes reject with WikiReadOnlyError while history reading succeeds', async () => {
+    // Arrange: clone as read-only via stub forge with canPush() = false
+    const roForge = {
+      kind: 'github' as const,
+      repoSlug: ctx.repo,
+      remoteUrl: ctx.remoteUrl,
+      ensureAvailable: async () => undefined,
+      canPush: async () => false,
+      resolveDefaultUser: async () => 'outsider',
+      findOpenChangeRequest: async () => null,
+      listOpenChangeRequests: async () => [],
+      createChangeRequest: async () => {
+        throw new Error('must not create PR');
+      },
+      updateChangeRequest: async () => undefined,
+      squashMergeChangeRequest: async () => undefined,
+      closeChangeRequest: async () => undefined,
+    };
+    const roHome = path.join(ctx.workDir, 'ro-home');
+    process.env.DIFFWIKI_HOME = roHome;
+    try {
+      const roEntry = await addWiki({ target: ctx.repo, slug: 'ro-live', forge: roForge });
+      expect(roEntry.writable).toBe(false);
+
+      // Act & Assert: write/publish rejected, history reading succeeds
+      await expect(
+        writeDraftArticle('ro-live', 'recipes/setup', {
+          selector: { scope: 'personal' },
+          body: '# Unauthorized\n',
+          forge: roForge,
+        }),
+      ).rejects.toThrow(WikiReadOnlyError);
+      const history = await listPageHistory('ro-live', 'recipes/setup');
+      expect(history.length).toBeGreaterThan(0);
+    } finally {
+      process.env.DIFFWIKI_HOME = ctx.homeDir;
+    }
+  }, 60_000);
 });

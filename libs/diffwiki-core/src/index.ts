@@ -43,6 +43,7 @@ export * from './git';
 export * from './history';
 export * from './worktrees';
 export * from './learning-pr';
+export * from './publish';
 export * from './forge';
 export * from './sync';
 export * from './site';
