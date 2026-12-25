@@ -496,5 +496,6 @@ run = 'echo "Completed @smoke E2E specs."'
 
 [tasks."e2e:live"]
 description = "Run live GitHub E2E specs against DIFFWIKI_E2E_REPO (default difflab-io/diffwiki-e2e)"
+env = { DIFFWIKI_LIVE_E2E = "1" }
 depends = ["//e2e/live:test"]
 run = 'echo "Completed live GitHub E2E specs. Inspect retained outputs under e2e/outputs/live/."'
