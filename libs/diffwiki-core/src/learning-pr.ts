@@ -306,23 +306,8 @@ export async function writeDraftArticle(
   const resolved = await resolveDraftRef(entry.slug, opts.selector, { forge: opts.forge, runner });
   const baseBranch = entry.source.defaultBranch ?? 'main';
   const hasGit = await pathExists(path.join(entry.repoRoot, '.git'));
+  const workRepoRoot = await prepareDraftWorkRoot(entry, resolved, baseBranch, hasGit, runner);
 
-  let workRepoRoot = entry.repoRoot;
-  if (resolved.scope === 'personal') {
-    if (hasGit && (await gitRevParse(entry.repoRoot, 'HEAD', runner))) {
-      const cur = await currentShortBranch(entry.repoRoot, runner);
-      if (cur === baseBranch || cur === 'main' || cur === 'master') {
-        await runGitChecked(entry.repoRoot, ['checkout', '-B', resolved.branch], runner);
-      }
-    }
-  } else {
-    if (!hasGit) {
-      throw new DiffwikiError(`wiki "${entry.slug}" is not a Git repository; cannot edit branch "${resolved.branch}"`);
-    }
-    workRepoRoot = await ensureManagedWorktree(entry, resolved.branch, { runner });
-  }
-
-  // Optimistic concurrency guard when `baseSha` is provided.
   if (opts.baseSha && hasGit) {
     const currentHead = await gitRevParse(workRepoRoot, 'HEAD', runner);
     if (currentHead && currentHead !== opts.baseSha) {
@@ -332,42 +317,7 @@ export async function writeDraftArticle(
 
   const contentRoot = entry.subPath === '.' ? workRepoRoot : path.join(workRepoRoot, entry.subPath);
   const articleFile = await resolveDraftFilePath(contentRoot, cleanSlug, opts.create === true);
-
-  let nextRaw: string;
-  if (opts.create) {
-    const title = opts.title?.trim() || leafTitle(cleanSlug);
-    const body = opts.body ?? `# ${title}\n`;
-    nextRaw = serializeArticle({
-      title,
-      tags: opts.tags ?? [],
-      body,
-      audience: opts.audience,
-      status: opts.status ?? 'draft',
-    });
-  } else {
-    const existing = await fs.readFile(articleFile, 'utf8').catch(() => undefined);
-    if (existing !== undefined) {
-      const fields: Record<string, unknown> = {};
-      if (opts.title !== undefined) {
-        if (!opts.title.trim()) throw new InvalidTargetError(opts.title, 'title cannot be empty');
-        fields.title = opts.title.trim();
-      }
-      if (opts.tags !== undefined) fields.tags = Array.from(new Set(opts.tags));
-      if (opts.audience !== undefined) fields.audience = opts.audience === 'public' ? undefined : opts.audience;
-      if (opts.status !== undefined) fields.status = opts.status === 'published' ? undefined : opts.status;
-      nextRaw = patchArticle(existing, fields, opts.body);
-    } else {
-      const title = opts.title?.trim() || leafTitle(cleanSlug);
-      const body = opts.body ?? `# ${title}\n`;
-      nextRaw = serializeArticle({
-        title,
-        tags: opts.tags ?? [],
-        body,
-        audience: opts.audience,
-        status: opts.status,
-      });
-    }
-  }
+  const nextRaw = await buildNextDraftMarkdown(articleFile, cleanSlug, opts);
 
   await fs.mkdir(path.dirname(articleFile), { recursive: true });
   await fs.writeFile(articleFile, nextRaw, 'utf8');
@@ -376,55 +326,10 @@ export async function writeDraftArticle(
 
   const parsed = parseArticle(nextRaw);
   const shouldCommit = opts.commit ?? resolved.scope !== 'personal';
-  let commitSha: string | undefined;
-  let pushed = false;
-  let prNumber = resolved.prNumber;
-  let prUrl = resolved.prUrl;
-
-  if (hasGit && shouldCommit) {
-    await ensureGitIdentity(workRepoRoot, runner);
-    const repoRelDir = joinPosix(entry.subPath === '.' ? '' : entry.subPath, cleanSlug);
-    await runGitChecked(workRepoRoot, ['add', '--', repoRelDir], runner);
-    // Also stage wiki root .meta/META.md if updated.
-    const rootMeta = joinPosix(entry.subPath === '.' ? '' : entry.subPath, '.meta', 'META.md');
-    if (await pathExists(path.join(workRepoRoot, rootMeta))) {
-      await runGit(workRepoRoot, ['add', '--', rootMeta], runner);
-    }
-
-    const hasStaged = (await runGit(workRepoRoot, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
-    if (hasStaged) {
-      const subject = opts.message?.trim() || `docs(${cleanSlug || entry.slug}): update draft`;
-      const fullMessage = appendCommitTrailers(subject, opts.source, opts.sessionId);
-      await runGitChecked(workRepoRoot, ['commit', '-m', fullMessage], runner);
-    }
-    commitSha = await gitRevParse(workRepoRoot, 'HEAD', runner);
-
-    const shouldPush = opts.push ?? resolved.scope !== 'personal';
-    if (shouldPush && entry.source.remoteUrl) {
-      if (resolved.scope === 'personal') {
-        await runGitChecked(workRepoRoot, ['push', '--force-with-lease', 'origin', resolved.branch], runner);
-        pushed = true;
-      } else {
-        const pushRes = await pushFastForwardWithRetry(workRepoRoot, resolved.branch, runner);
-        pushed = true;
-        commitSha = pushRes.headSha;
-        const forge = resolveOptionalForge(entry, opts.forge, runner);
-        if (forge) {
-          const ensured = await ensureLearningChangeRequest({
-            forge,
-            branch: resolved.branch,
-            baseBranch,
-            topic: resolved.topic ?? resolved.branch,
-            wikiSlug: entry.slug,
-            title: opts.prTitle,
-            body: opts.prBody,
-          });
-          prNumber = ensured.number;
-          prUrl = ensured.url;
-        }
-      }
-    }
-  }
+  const syncOutcome =
+    hasGit && shouldCommit
+      ? await commitAndPushDraft({ entry, resolved, workRepoRoot, cleanSlug, baseBranch, opts, runner })
+      : { pushed: false, prNumber: resolved.prNumber, prUrl: resolved.prUrl };
 
   const finalHead = hasGit ? await gitRevParse(workRepoRoot, 'HEAD', runner) : undefined;
   return {
@@ -435,11 +340,11 @@ export async function writeDraftArticle(
     path: articleFile,
     title: parsed.title || leafTitle(cleanSlug),
     tags: parsed.tags,
-    ...(commitSha ? { commitSha } : {}),
+    ...(syncOutcome.commitSha ? { commitSha: syncOutcome.commitSha } : {}),
     ...(finalHead ? { baseSha: finalHead } : {}),
-    pushed,
-    ...(prNumber !== undefined ? { prNumber } : {}),
-    ...(prUrl ? { prUrl } : {}),
+    pushed: syncOutcome.pushed,
+    ...(syncOutcome.prNumber !== undefined ? { prNumber: syncOutcome.prNumber } : {}),
+    ...(syncOutcome.prUrl ? { prUrl: syncOutcome.prUrl } : {}),
   };
 }
 
@@ -675,6 +580,115 @@ export async function discardDraftArticle(
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function prepareDraftWorkRoot(
+  entry: WikiEntry,
+  resolved: ResolvedDraftRef,
+  baseBranch: string,
+  hasGit: boolean,
+  runner: CommandRunner,
+): Promise<string> {
+  if (resolved.scope === 'personal') {
+    if (hasGit && (await gitRevParse(entry.repoRoot, 'HEAD', runner))) {
+      const cur = await currentShortBranch(entry.repoRoot, runner);
+      if (cur === baseBranch || cur === 'main' || cur === 'master') {
+        await runGitChecked(entry.repoRoot, ['checkout', '-B', resolved.branch], runner);
+      }
+    }
+    return entry.repoRoot;
+  }
+  if (!hasGit) {
+    throw new DiffwikiError(`wiki "${entry.slug}" is not a Git repository; cannot edit branch "${resolved.branch}"`);
+  }
+  return ensureManagedWorktree(entry, resolved.branch, { runner });
+}
+
+async function buildNextDraftMarkdown(
+  articleFile: string,
+  cleanSlug: string,
+  opts: WriteDraftArticleOptions,
+): Promise<string> {
+  if (!opts.create) {
+    const existing = await fs.readFile(articleFile, 'utf8').catch(() => undefined);
+    if (existing !== undefined) {
+      const fields: Record<string, unknown> = {};
+      if (opts.title !== undefined) {
+        if (!opts.title.trim()) throw new InvalidTargetError(opts.title, 'title cannot be empty');
+        fields.title = opts.title.trim();
+      }
+      if (opts.tags !== undefined) fields.tags = Array.from(new Set(opts.tags));
+      if (opts.audience !== undefined) fields.audience = opts.audience === 'public' ? undefined : opts.audience;
+      if (opts.status !== undefined) fields.status = opts.status === 'published' ? undefined : opts.status;
+      return patchArticle(existing, fields, opts.body);
+    }
+  }
+  const title = opts.title?.trim() || leafTitle(cleanSlug);
+  const body = opts.body ?? `# ${title}\n`;
+  return serializeArticle({
+    title,
+    tags: opts.tags ?? [],
+    body,
+    audience: opts.audience,
+    status: opts.create ? (opts.status ?? 'draft') : opts.status,
+  });
+}
+
+async function commitAndPushDraft(args: {
+  entry: WikiEntry;
+  resolved: ResolvedDraftRef;
+  workRepoRoot: string;
+  cleanSlug: string;
+  baseBranch: string;
+  opts: WriteDraftArticleOptions;
+  runner: CommandRunner;
+}): Promise<{ commitSha?: string; pushed: boolean; prNumber?: number; prUrl?: string }> {
+  const { entry, resolved, workRepoRoot, cleanSlug, baseBranch, opts, runner } = args;
+  await ensureGitIdentity(workRepoRoot, runner);
+  const repoRelDir = joinPosix(entry.subPath === '.' ? '' : entry.subPath, cleanSlug);
+  await runGitChecked(workRepoRoot, ['add', '--', repoRelDir], runner);
+  const rootMeta = joinPosix(entry.subPath === '.' ? '' : entry.subPath, '.meta', 'META.md');
+  if (await pathExists(path.join(workRepoRoot, rootMeta))) {
+    await runGit(workRepoRoot, ['add', '--', rootMeta], runner);
+  }
+
+  const hasStaged = (await runGit(workRepoRoot, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
+  if (hasStaged) {
+    const subject = opts.message?.trim() || `docs(${cleanSlug || entry.slug}): update draft`;
+    const fullMessage = appendCommitTrailers(subject, opts.source, opts.sessionId);
+    await runGitChecked(workRepoRoot, ['commit', '-m', fullMessage], runner);
+  }
+  let commitSha = await gitRevParse(workRepoRoot, 'HEAD', runner);
+  let pushed = false;
+  let prNumber = resolved.prNumber;
+  let prUrl = resolved.prUrl;
+
+  const shouldPush = opts.push ?? resolved.scope !== 'personal';
+  if (shouldPush && entry.source.remoteUrl) {
+    if (resolved.scope === 'personal') {
+      await runGitChecked(workRepoRoot, ['push', '--force-with-lease', 'origin', resolved.branch], runner);
+      pushed = true;
+    } else {
+      const pushRes = await pushFastForwardWithRetry(workRepoRoot, resolved.branch, runner);
+      pushed = true;
+      commitSha = pushRes.headSha;
+      const forge = resolveOptionalForge(entry, opts.forge, runner);
+      if (forge) {
+        const ensured = await ensureLearningChangeRequest({
+          forge,
+          branch: resolved.branch,
+          baseBranch,
+          topic: resolved.topic ?? resolved.branch,
+          wikiSlug: entry.slug,
+          title: opts.prTitle,
+          body: opts.prBody,
+        });
+        prNumber = ensured.number;
+        prUrl = ensured.url;
+      }
+    }
+  }
+  return { commitSha, pushed, prNumber, prUrl };
+}
 
 async function requireWiki(slug: string): Promise<WikiEntry> {
   const entry = await findWiki(slug);

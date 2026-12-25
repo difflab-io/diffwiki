@@ -73,17 +73,7 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
 
   // Ambiguity check when caller did not specify an explicit selector.
   if (!opts?.selector) {
-    const drafts = await listDrafts(entry.slug, { forge, runner });
-    const modifiedOnPersonal = drafts.personal.changedSlugs.includes(cleanSlug);
-    if (!modifiedOnPersonal) {
-      const matchingLearning = drafts.learning.filter((pr) => pr.changedSlugs.includes(cleanSlug));
-      if (matchingLearning.length > 0) {
-        throw new AmbiguousDraftError(
-          cleanSlug,
-          matchingLearning.map((m) => ({ branch: m.branch, prNumber: m.prNumber, topic: m.topic })),
-        );
-      }
-    }
+    await assertUnambiguousPublish(entry.slug, cleanSlug, forge, runner);
   }
 
   const resolved = await resolveDraftRef(entry.slug, opts?.selector, { forge, runner });
@@ -100,18 +90,13 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
     throw new DiffwikiError(`article "${cleanSlug}" has no files to publish on "${resolved.branch}"`);
   }
 
-  // Strip `status: draft` on index.md and inspect broken links against published baseRef.
-  const indexEntry = filesToPublish.find((f) => INDEX_RE.test(path.posix.basename(f.repoRelPath)));
-  let brokenLinkWarnings: string[] = [];
-  if (indexEntry) {
-    const rawText = indexEntry.content.toString('utf8');
-    const parsed = parseArticle(rawText);
-    brokenLinkWarnings = await detectBrokenPublishedLinks(entry, cleanSlug, parsed.body, baseRef, runner);
-    if (parsed.status === 'draft') {
-      const publishedRaw = patchArticle(rawText, { status: undefined });
-      indexEntry.content = Buffer.from(publishedRaw, 'utf8');
-    }
-  }
+  const { indexEntry, brokenLinkWarnings } = await preparePublishIndexContent(
+    entry,
+    cleanSlug,
+    filesToPublish,
+    baseRef,
+    runner,
+  );
 
   await ensureGitIdentity(entry.repoRoot, runner);
   const commitMsg = opts?.message?.trim() || `docs(${cleanSlug || entry.slug}): publish page`;
@@ -126,29 +111,15 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
 
   // Local-only wiki (no remote): advance local baseBranch directly.
   if (!hasRemote || !forge) {
-    const current = await currentShortBranch(entry.repoRoot, runner);
-    if (current === baseBranch) {
-      await runGitChecked(entry.repoRoot, ['reset', '--hard', publishCommitSha], runner);
-    } else {
-      await runGitChecked(entry.repoRoot, ['update-ref', `refs/heads/${baseBranch}`, publishCommitSha], runner);
-    }
-    const rebasedPersonalBranch = await rebasePersonalBranchOnto(
+    return publishLocally({
       entry,
+      cleanSlug,
       baseBranch,
-      `refs/heads/${baseBranch}`,
-      false,
-      runner,
-    );
-    invalidateTimestampCache(entry.repoRoot);
-    return {
-      wiki: entry.slug,
-      slug: cleanSlug,
       sourceBranch: resolved.branch,
-      status: 'published',
-      reconciledLearningBranches: [],
-      rebasedPersonalBranch,
+      publishCommitSha,
       brokenLinkWarnings,
-    };
+      runner,
+    });
   }
 
   // Remote-linked wiki: push ephemeral publish/<slug> branch and open PR -> main.
@@ -242,6 +213,79 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function assertUnambiguousPublish(
+  wikiSlug: string,
+  cleanSlug: string,
+  forge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<void> {
+  const drafts = await listDrafts(wikiSlug, { forge, runner });
+  if (drafts.personal.changedSlugs.includes(cleanSlug)) return;
+  const matchingLearning = drafts.learning.filter((pr) => pr.changedSlugs.includes(cleanSlug));
+  if (matchingLearning.length > 0) {
+    throw new AmbiguousDraftError(
+      cleanSlug,
+      matchingLearning.map((m) => ({ branch: m.branch, prNumber: m.prNumber, topic: m.topic })),
+    );
+  }
+}
+
+async function preparePublishIndexContent(
+  entry: WikiEntry,
+  cleanSlug: string,
+  filesToPublish: StagedBlobFile[],
+  baseRef: string,
+  runner: CommandRunner,
+): Promise<{ indexEntry?: StagedBlobFile; brokenLinkWarnings: string[] }> {
+  const indexEntry = filesToPublish.find((f) => INDEX_RE.test(path.posix.basename(f.repoRelPath)));
+  let brokenLinkWarnings: string[] = [];
+  if (indexEntry) {
+    const rawText = indexEntry.content.toString('utf8');
+    const parsed = parseArticle(rawText);
+    brokenLinkWarnings = await detectBrokenPublishedLinks(entry, cleanSlug, parsed.body, baseRef, runner);
+    if (parsed.status === 'draft') {
+      const publishedRaw = patchArticle(rawText, { status: undefined });
+      indexEntry.content = Buffer.from(publishedRaw, 'utf8');
+    }
+  }
+  return { indexEntry, brokenLinkWarnings };
+}
+
+async function publishLocally(args: {
+  entry: WikiEntry;
+  cleanSlug: string;
+  baseBranch: string;
+  sourceBranch: string;
+  publishCommitSha: string;
+  brokenLinkWarnings: string[];
+  runner: CommandRunner;
+}): Promise<PublishPageResult> {
+  const { entry, cleanSlug, baseBranch, sourceBranch, publishCommitSha, brokenLinkWarnings, runner } = args;
+  const current = await currentShortBranch(entry.repoRoot, runner);
+  if (current === baseBranch) {
+    await runGitChecked(entry.repoRoot, ['reset', '--hard', publishCommitSha], runner);
+  } else {
+    await runGitChecked(entry.repoRoot, ['update-ref', `refs/heads/${baseBranch}`, publishCommitSha], runner);
+  }
+  const rebasedPersonalBranch = await rebasePersonalBranchOnto(
+    entry,
+    baseBranch,
+    `refs/heads/${baseBranch}`,
+    false,
+    runner,
+  );
+  invalidateTimestampCache(entry.repoRoot);
+  return {
+    wiki: entry.slug,
+    slug: cleanSlug,
+    sourceBranch,
+    status: 'published',
+    reconciledLearningBranches: [],
+    rebasedPersonalBranch,
+    brokenLinkWarnings,
+  };
+}
 
 interface StagedBlobFile {
   repoRelPath: string;

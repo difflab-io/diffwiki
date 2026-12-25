@@ -379,6 +379,15 @@ function printSingleStatus(result: SyncStatusResult): void {
     const state = result.openPr.conflictFree ? 'mergeable' : 'conflicting';
     console.log(`  Open PR: #${result.openPr.number} (${state}) ${result.openPr.url}`);
   }
+  printLearningAndOverlaps(result);
+  if (result.rebaseInProgress) {
+    console.log(
+      `  Rebase in progress (${result.conflicts.length} conflict(s)) — run \`diffwiki pull -w ${result.wiki} --continue\` or \`--abort\`.`,
+    );
+  }
+}
+
+function printLearningAndOverlaps(result: SyncStatusResult): void {
   if (result.learningPrs && result.learningPrs.length > 0) {
     console.log(`  Learning PRs: ${result.learningPrs.length}`);
     for (const pr of result.learningPrs) {
@@ -391,11 +400,6 @@ function printSingleStatus(result: SyncStatusResult): void {
     for (const o of result.overlaps) {
       console.log(`    ! ${o.slug}: modified on ${o.branches.join(', ')}`);
     }
-  }
-  if (result.rebaseInProgress) {
-    console.log(
-      `  Rebase in progress (${result.conflicts.length} conflict(s)) — run \`diffwiki pull -w ${result.wiki} --continue\` or \`--abort\`.`,
-    );
   }
 }
 

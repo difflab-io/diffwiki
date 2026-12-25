@@ -109,18 +109,7 @@ async function historyArticleAction(target: string, opts: ArticleHistoryOpts): P
       console.log(JSON.stringify(snapshot, null, 2));
       return;
     }
-    const rev = snapshot.revision;
-    console.log(`${rev.shortSha} ${rev.date} ${rev.authorName} — ${rev.subject}`);
-    console.log(`Title: ${snapshot.doc.title}`);
-    console.log('');
-    console.log(snapshot.rawMarkdown.trimEnd());
-    console.log('');
-    console.log(`Provenance records (${snapshot.metaRecords.length}):`);
-    for (const rec of snapshot.metaRecords) {
-      const tag = rec.changeInCommit ? `[${rec.changeInCommit}] ` : '';
-      const status = rec.status === 'deprecated' ? ' (deprecated)' : '';
-      console.log(`  - ${tag}${rec.kind}: ${rec.title ?? rec.id}${status} (${rec.path})`);
-    }
+    printRevisionSnapshot(snapshot);
     return;
   }
 
@@ -133,8 +122,31 @@ async function historyArticleAction(target: string, opts: ArticleHistoryOpts): P
     console.log(JSON.stringify(revisions, null, 2));
     return;
   }
+  printRevisionList(entry.slug, slug, revisions);
+}
+
+function printRevisionSnapshot(snapshot: Awaited<ReturnType<typeof readPageRevision>> & {}): void {
+  const rev = snapshot.revision;
+  console.log(`${rev.shortSha} ${rev.date} ${rev.authorName} — ${rev.subject}`);
+  console.log(`Title: ${snapshot.doc.title}`);
+  console.log('');
+  console.log(snapshot.rawMarkdown.trimEnd());
+  console.log('');
+  console.log(`Provenance records (${snapshot.metaRecords.length}):`);
+  for (const rec of snapshot.metaRecords) {
+    const tag = rec.changeInCommit ? `[${rec.changeInCommit}] ` : '';
+    const status = rec.status === 'deprecated' ? ' (deprecated)' : '';
+    console.log(`  - ${tag}${rec.kind}: ${rec.title ?? rec.id}${status} (${rec.path})`);
+  }
+}
+
+function printRevisionList(
+  wikiSlug: string,
+  slug: string,
+  revisions: Awaited<ReturnType<typeof listPageHistory>>,
+): void {
   if (revisions.length === 0) {
-    console.log(`No Git history found for ${entry.slug}:${slug}`);
+    console.log(`No Git history found for ${wikiSlug}:${slug}`);
     return;
   }
   for (const rev of revisions) {
