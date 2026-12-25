@@ -94,7 +94,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     restoreFixture();
   });
 
-  test('when opening the History drawer and selecting an older commit, then historical prose and linked .meta/records render', async ({
+  test('when opening History in the right sidebar and selecting an older commit, then URL ?rev=<sha> renders historical prose in the main UI with provenance in the right sidebar and survives reload', async ({
     page,
     request,
   }) => {
@@ -103,7 +103,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
     await expect(page.getByText('Latest updated prose from commit three.')).toBeVisible();
 
-    // Act
+    // Act — open History in the nested right sidebar from TopNav
     const openBtn = page.getByTestId('open-history-button');
     const drawer = page.getByTestId('version-history-drawer');
     await expect(async () => {
@@ -114,11 +114,12 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     const items = page.getByTestId('history-revision-item');
     await expect(items).toHaveCount(3);
 
-    // Select the oldest pre-rename commit (sha1)
+    // Select the oldest pre-rename commit (sha1) -> updates URL ?rev=<sha1>
     await page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha1}"]`).click();
 
-    // Assert
-    await expect(page.getByTestId('history-revision-detail')).toContainText('Legacy Setup Guide');
+    // Assert — main editorial UI renders historical revision via ?rev=<sha1> + right sidebar shows provenance
+    await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}`));
+    await expect(page.getByRole('heading', { level: 1, name: 'Legacy Setup Guide' })).toBeVisible();
     await expect(page.getByTestId('history-revision-prose')).toContainText(
       'Original pre-rename prose from commit one.',
     );
@@ -132,6 +133,20 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
       path: path.join(E2E_SCREENSHOTS_DIR, 'version-history-drawer.png'),
       fullPage: true,
     });
+
+    // Reload directly on ?rev=<sha1> and verify full hydration in the same article UI
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Legacy Setup Guide' })).toBeVisible();
+    await expect(page.getByTestId('history-revision-prose')).toContainText(
+      'Original pre-rename prose from commit one.',
+    );
+    await expect(page.getByTestId('history-revision-meta')).toContainText('Seed Session Evidence');
+
+    // Return to latest clears ?rev and restores the current version
+    await page.getByTestId('history-return-latest').click();
+    await expect(page).not.toHaveURL(/[?&]rev=/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
+    await expect(page.getByText('Latest updated prose from commit three.')).toBeVisible();
 
     const revApi = await request.get(`/api/doc/${HIST_SLUG}/recipes/setup/revisions/${shas.sha1}`);
     expect(revApi.status()).toBe(200);

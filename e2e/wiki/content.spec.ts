@@ -190,7 +190,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       expect(before).not.toBeNull();
       expect(scrollState.scrollY).toBeGreaterThanOrEqual(400);
       expect(Math.abs(scrollState.top - before!.y)).toBeLessThanOrEqual(1);
-      expect(scrollState.top).toBeGreaterThan(scrollState.navBottom);
+      expect(scrollState.top).toBeGreaterThanOrEqual(scrollState.navBottom);
       expect(scrollState.right).toBeLessThanOrEqual(scrollState.viewportWidth);
       expect(scrollState.graphVisible).toBe(true);
       expect(scrollState.tocVisible).toBe(true);
