@@ -4,8 +4,23 @@ import { wikiService, type OpenRemoteWikiResult, type OpenWikiHttpError } from '
 // types -----------------------------------------------------------------------
 
 export type { OpenRemoteWikiResult, OpenWikiHttpError };
+export type RemoteAutoCloneGuard = (url: string) => Promise<boolean> | boolean;
 
 // api -------------------------------------------------------------------------
+
+let remoteAutoCloneGuard: RemoteAutoCloneGuard | undefined;
+
+/** Configure an optional host-provided guard controlling remote Git URL auto-cloning. */
+export function configureRemoteAutoCloneGuard(guard: RemoteAutoCloneGuard | undefined): void {
+  remoteAutoCloneGuard = guard;
+}
+
+/** Check whether auto-cloning `url` from a browser route is permitted. */
+export async function isRemoteAutoCloneAllowed(url: string): Promise<boolean> {
+  if (process.env.DIFFWIKI_DISABLE_AUTO_CLONE === '1') return false;
+  if (!remoteAutoCloneGuard) return true;
+  return Boolean(await remoteAutoCloneGuard(url));
+}
 
 export function getWikis(): Promise<WikiInfo[]> {
   return wikiService.listWikis();

@@ -1,10 +1,12 @@
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
 import {
+  DraftConflictError,
   HomeVersionTooNewError,
   InvalidTargetError,
   LegacyMigrationRequiredError,
   WikiNotFoundError,
+  WikiReadOnlyError,
   type HomeVersionStatus,
   type LinkGraph,
   type PageData,
@@ -17,9 +19,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleChange } from '../watch';
 import { createApiApp } from './app';
 import {
+  DraftService,
   HealthService,
   SearchService,
   WikiService,
+  type DraftServiceOptions,
   type HealthServiceOptions,
   type SearchServiceOptions,
   type WikiServiceOptions,
@@ -116,11 +120,80 @@ function makeSearchOptions(overrides: SearchServiceOptions = {}): SearchServiceO
   };
 }
 
+function makeDraftOptions(overrides: DraftServiceOptions = {}): DraftServiceOptions {
+  return {
+    isStatic: () => false,
+    findWiki: vi.fn(async () => makeWikiEntry('notes')),
+    listDrafts: vi.fn(async () => ({
+      wiki: 'notes',
+      baseBranch: 'main',
+      personal: { branch: 'user/alice', ahead: 0, behind: 0, changedSlugs: [], outOfDate: false },
+      learning: [
+        {
+          topic: 'recipes',
+          branch: 'learning/recipes',
+          prNumber: 42,
+          prUrl: 'https://github.com/acme/notes/pull/42',
+          conflictFree: true,
+          baseSha: '1111111111111111111111111111111111111111',
+          changedSlugs: ['recipes/setup'],
+        },
+      ],
+      overlaps: [],
+    })),
+    resolveDraftRef: vi.fn(async (_w, sel) => ({
+      scope: sel?.scope === 'personal' || !sel ? ('personal' as const) : ('learning' as const),
+      branch: sel?.scope === 'learning' ? `learning/${sel.topic}` : 'user/alice',
+      ...(sel?.scope === 'pr' ? { prNumber: sel.prNumber } : {}),
+    })),
+    readPageAtRef: vi.fn(async (wiki, slug) => makeDocPage(wiki, slug)),
+    resolvePage: vi.fn(async (wiki, slug) => makeDocPage(wiki, slug)),
+    writeDraftArticle: vi.fn(async (wiki, slug, opts) => ({
+      wiki,
+      slug,
+      branch: opts?.selector?.scope === 'learning' ? `learning/${opts.selector.topic}` : 'user/alice',
+      scope: opts?.selector?.scope === 'learning' ? ('learning' as const) : ('personal' as const),
+      path: `/tmp/${wiki}/${slug}/index.md`,
+      title: opts?.title ?? slug,
+      tags: opts?.tags ?? [],
+      commitSha: '2222222222222222222222222222222222222222',
+      baseSha: '2222222222222222222222222222222222222222',
+      pushed: true,
+      prNumber: 42,
+    })),
+    discardDraftArticle: vi.fn(async (wiki, slug) => ({
+      wiki,
+      slug,
+      branch: 'learning/recipes',
+      action: 'reverted' as const,
+      commitSha: '3333333333333333333333333333333333333333',
+      pushed: true,
+      prClosed: true,
+      prNumber: 42,
+    })),
+    publishPage: vi.fn(async (wiki, slug) => ({
+      wiki,
+      slug,
+      sourceBranch: 'learning/recipes',
+      prNumber: 43,
+      prUrl: 'https://github.com/acme/notes/pull/43',
+      status: 'published' as const,
+      reconciledLearningBranches: ['learning/recipes'],
+      rebasedPersonalBranch: true,
+      brokenLinkWarnings: [],
+    })),
+    invalidateLinkGraph: vi.fn(),
+    invalidateTimestampCache: vi.fn(),
+    ...overrides,
+  };
+}
+
 function makeTestApp(
   opts: {
     health?: HealthServiceOptions;
     wiki?: WikiServiceOptions;
     search?: SearchServiceOptions;
+    draft?: DraftServiceOptions;
     watchHeartbeatMs?: number;
   } = {},
 ) {
@@ -128,6 +201,7 @@ function makeTestApp(
     healthService: new HealthService(makeHealthOptions(opts.health)),
     wikiService: new WikiService(makeWikiOptions(opts.wiki)),
     searchService: new SearchService(makeSearchOptions(opts.search)),
+    draftService: new DraftService(makeDraftOptions(opts.draft)),
     watchHeartbeatMs: opts.watchHeartbeatMs ?? 60_000,
   });
 }
@@ -427,5 +501,180 @@ describe('given the Hono /api/* application', () => {
           r.properties.error === 'qmd unavailable, fell back to native',
       ),
     ).toBe(true);
+  });
+
+  describe('given a writable wiki with an open learning/recipes PR', () => {
+    it('when PUT /api/drafts includes a stale baseSha, then API returns 409 Conflict', async () => {
+      // Arrange
+      const app = makeTestApp({
+        draft: {
+          writeDraftArticle: vi.fn(async () => {
+            throw new DraftConflictError('learning/recipes', 'aaaaaaa', 'bbbbbbb');
+          }),
+        },
+      });
+
+      // Act
+      const res = await app.request('/api/drafts/notes/recipes/setup', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          body: '# Stale edit\n',
+          selector: { scope: 'learning', topic: 'recipes' },
+          baseSha: 'aaaaaaa',
+        }),
+      });
+
+      // Assert
+      expect(res.status).toBe(409);
+      const payload = await res.json();
+      expect(payload.code).toBe('DraftConflictError');
+      expect(payload.actualSha).toBe('bbbbbbb');
+    });
+
+    it('when PUT /api/drafts targets scope=learning topic=recipes with current baseSha, then commit lands on learning/recipes', async () => {
+      // Arrange
+      const writeDraftArticle = vi.fn(async () => ({
+        wiki: 'notes',
+        slug: 'recipes/setup',
+        branch: 'learning/recipes',
+        scope: 'learning' as const,
+        path: '/tmp/notes/recipes/setup/index.md',
+        title: 'Setup',
+        tags: [],
+        commitSha: '2222222',
+        baseSha: '2222222',
+        pushed: true,
+        prNumber: 42,
+      }));
+      const app = makeTestApp({ draft: { writeDraftArticle } });
+
+      // Act
+      const res = await app.request('/api/drafts/notes/recipes/setup', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Setup',
+          body: '# Setup\n\nUpdated.\n',
+          selector: { scope: 'learning', topic: 'recipes' },
+          baseSha: '1111111',
+        }),
+      });
+
+      // Assert
+      expect(res.status).toBe(200);
+      const payload = await res.json();
+      expect(payload.branch).toBe('learning/recipes');
+      expect(payload.prNumber).toBe(42);
+      expect(writeDraftArticle).toHaveBeenCalledWith(
+        'notes',
+        'recipes/setup',
+        expect.objectContaining({ selector: { scope: 'learning', topic: 'recipes' }, baseSha: '1111111' }),
+      );
+    });
+
+    it('when DELETE /api/drafts discards an article from learning/recipes, then article reverts and empty PR closes', async () => {
+      // Arrange
+      const app = makeTestApp();
+
+      // Act
+      const res = await app.request('/api/drafts/notes/recipes/setup?scope=learning&topic=recipes', {
+        method: 'DELETE',
+      });
+
+      // Assert
+      expect(res.status).toBe(200);
+      const payload = await res.json();
+      expect(payload.action).toBe('reverted');
+      expect(payload.prClosed).toBe(true);
+    });
+
+    it('when POST /api/drafts/:wiki/*/publish targets scope=pr, then publish/<slug> lands and learning/recipes reconciles', async () => {
+      // Arrange
+      const app = makeTestApp();
+
+      // Act
+      const res = await app.request('/api/drafts/notes/recipes/setup/publish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ selector: { scope: 'pr', prNumber: 42 } }),
+      });
+
+      // Assert
+      expect(res.status).toBe(200);
+      const payload = await res.json();
+      expect(payload.status).toBe('published');
+      expect(payload.reconciledLearningBranches).toContain('learning/recipes');
+    });
+  });
+
+  it('given a read-only wiki, when mutating /api/drafts, then API returns 403 while /api/doc and history return 200', async () => {
+    // Arrange
+    const app = makeTestApp({
+      wiki: { listPageHistory: vi.fn(async () => []) },
+      draft: {
+        writeDraftArticle: vi.fn(async () => {
+          throw new WikiReadOnlyError('notes', 'edit draft');
+        }),
+      },
+    });
+
+    // Act
+    const putRes = await app.request('/api/drafts/notes/recipes/setup', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body: '# Blocked\n' }),
+    });
+    const docRes = await app.request('/api/doc/notes/recipes/setup');
+    const histRes = await app.request('/api/doc/notes/recipes/setup/history');
+
+    // Assert
+    expect(putRes.status).toBe(403);
+    expect(docRes.status).toBe(200);
+    expect(histRes.status).toBe(200);
+  });
+
+  it('when authMiddleware and resolveActor DI hooks are supplied to createApiApp, then actor flows into DraftService', async () => {
+    // Arrange
+    const writeDraftArticle = vi.fn(async () => ({
+      wiki: 'notes',
+      slug: 'recipes/setup',
+      branch: 'user/di-actor',
+      scope: 'personal' as const,
+      path: '/tmp/notes/recipes/setup/index.md',
+      title: 'Setup',
+      tags: [],
+      commitSha: '9999999',
+      baseSha: '9999999',
+      pushed: false,
+    }));
+    const app = createApiApp({
+      healthService: new HealthService(makeHealthOptions()),
+      wikiService: new WikiService(makeWikiOptions()),
+      searchService: new SearchService(makeSearchOptions()),
+      draftService: new DraftService(makeDraftOptions({ writeDraftArticle })),
+      authMiddleware: async (c, next) => {
+        if (c.req.header('x-test-auth') !== 'ok') return c.json({ error: 'Unauthorized' }, 401);
+        await next();
+      },
+      resolveActor: () => ({ username: 'di-actor', teams: ['@difflab-io/core'] }),
+    });
+
+    // Act
+    const unauth = await app.request('/api/drafts/notes');
+    const authed = await app.request('/api/drafts/notes/recipes/setup', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-test-auth': 'ok' },
+      body: JSON.stringify({ body: '# Authenticated edit\n' }),
+    });
+
+    // Assert
+    expect(unauth.status).toBe(401);
+    expect(authed.status).toBe(200);
+    expect(writeDraftArticle).toHaveBeenCalledWith(
+      'notes',
+      'recipes/setup',
+      expect.objectContaining({ actor: 'di-actor' }),
+    );
   });
 });

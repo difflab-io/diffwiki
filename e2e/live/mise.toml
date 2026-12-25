@@ -14,7 +14,7 @@ run = "bunx tsc --noEmit"
 
 [tasks.test]
 description = "Run live GitHub E2E specs against DIFFWIKI_E2E_REPO"
-depends = ["install", "//apps/diffwiki:build", "//libs/diffwiki-core:build"]
+depends = ["install", "//apps/diffwiki:build", "//apps/wiki:build", "//libs/diffwiki-core:build"]
 run = "bun run test"
 
 [tasks.lint]
