@@ -4,43 +4,47 @@ Use this workflow when writing or maintaining articles. Article commands create 
 
 ## Storage layout
 
-Every article is a directory with its metadata colocated in `.meta/`:
+Every article is a directory with its metadata colocated in `.meta/`. Structured learning records are **Git-tracked** so PR reviewers can inspect evidence alongside the article, while raw transcripts, scratch extracts, and binary attachments stay **Git-ignored** under `.meta/local/` and `.meta/attachments/`:
 
 ```text
 <wiki-root>/
 ├── .meta/
-│   ├── META.md                          # wiki-wide index (active + ## Deprecated)
-│   ├── records/YYYYMMDD-<slug>.md       # wiki-wide records
-│   └── attachments/YYYYMMDD-<slug>/     # optional raw captures (transcripts, diffs, logs)
+│   ├── META.md                                # wiki-wide index (Git-tracked)
+│   ├── records/YYYYMMDD-<slug>.md             # Git-tracked learning records
+│   ├── local/records/YYYYMMDD-<slug>.md       # Git-ignored local logs & summaries
+│   └── attachments/YYYYMMDD-<slug>/           # Git-ignored raw transcripts, diffs, logs
 └── <topic>/<article-slug>/
-    ├── index.md                         # or index.mdx
+    ├── index.md                               # or index.mdx
     └── .meta/
-        ├── META.md                      # article-scoped index (active + ## Deprecated)
-        ├── records/YYYYMMDD-<slug>.md   # article-scoped records
-        └── attachments/YYYYMMDD-<slug>/ # optional raw captures
+        ├── META.md                            # article-scoped index (Git-tracked)
+        ├── records/YYYYMMDD-<slug>.md         # Git-tracked learning records
+        ├── local/records/YYYYMMDD-<slug>.md   # Git-ignored local logs & extracts
+        └── attachments/YYYYMMDD-<slug>/       # Git-ignored raw captures
 ```
 
-`.meta/` is excluded from navigation, search, link graphs, lint, exports, and Git sync (deferred to `DIFF-403`).
+`.meta/` is excluded from navigation, search, link graphs, lint, and static exports. Git sync tracks `<slug>/.meta/META.md` and `<slug>/.meta/records/*.md`, and ignores `**/.meta/local/` and `**/.meta/attachments/`.
 
 ## Workflow
 
 1. **Retain original inputs first.** Before drafting, save the exact user messages, role-labeled session/tool outputs, human PR/MR review comments, `.difflab/plans/*/revisions/*.md` feedback, real Before/After code or markdown snippets from commits/revisions, and retrieved external excerpts. Keep capture time separate from event time. Mark unknown fields, omissions, and redactions.
 2. **Read existing colocated metadata before updating.** Read `<wiki-root>/.meta/META.md` and `<article-dir>/.meta/META.md`, then read the cited records. Treat records marked `status: deprecated` as historical context only — never cite deprecated guidance as current authority.
-3. **Write articles through the CLI.** Cite real URLs, commits, file locations, or session locators in the article's `## References` section before metadata allocation. Do not link `.meta/` paths from article prose. Use the exact path returned by the CLI (`<slug>/index.md`), never a guessed path.
+3. **Write drafts through the CLI.** Use `diffwiki draft create|update` with `--personal` (default, local user-scoped branch `user/<username>`) or `--learning <topic>` (shared rolling PR branch `learning/<topic>`). Cite real URLs, commits, file locations, or session locators in the article's `## References` section before metadata allocation. Do not link `.meta/` paths from article prose. Use the exact path returned by the CLI (`<slug>/index.md`), never a guessed path.
 4. **Pick the right `category: meta` template and allocate a record.** Discover all bundled and user templates with:
    ```sh
    diffwiki templates list --category meta --json
    ```
-   Choose the template matching the source:
-   - `session-summary` — concise end-of-session digest with verbatim user requests and outcomes
-   - `session-learning` — reusable pattern learned live during a session
-   - `pr-learning` — human PR/MR or plan-revision review feedback with Before/After diffs
-   - `external-source-learning` — reusable takeaway distilled from external docs, papers, or posts
-   - `codebase-learning` — pattern or gotcha extracted from reading a codebase
-   - `incident-learning` — production or debugging incident with root cause and prevention
-   - `history` — raw chronological session/request/command evidence
-   - `external-source-extract` — verbatim static extract from an external URL
-   - `dream-learning` — maintenance change recorded by `dw-dream`
+   Choose the template matching the source (Git-tracked records go to `.meta/records/`; local-only records go to `.meta/local/records/` automatically):
+   - **Git-tracked (`.meta/records/`):**
+     - `session-learning` — reusable pattern learned live during a session
+     - `pr-learning` — human PR/MR or plan-revision review feedback with Before/After diffs
+     - `external-source-learning` — reusable takeaway distilled from external docs, papers, or posts
+     - `codebase-learning` — pattern or gotcha extracted from reading a codebase
+     - `incident-learning` — production or debugging incident with root cause and prevention
+     - `dream-learning` — maintenance change recorded by `dw-dream`
+   - **Git-ignored local (`.meta/local/records/`):**
+     - `session-summary` — concise end-of-session digest with verbatim user requests and outcomes
+     - `history` — raw chronological session/request/command evidence
+     - `external-source-extract` — verbatim static extract from an external URL
 
    Allocate the record with a descriptive `--title` so the CLI creates `YYYYMMDD-<slug>.md`:
    ```sh
