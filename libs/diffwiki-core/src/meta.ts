@@ -11,6 +11,8 @@ import { findWiki, listWikis } from './wikis';
 // types -----------------------------------------------------------------------
 
 export type MetaKind = (typeof META_KINDS)[number];
+export type TrackedMetaKind = (typeof TRACKED_META_KINDS)[number];
+export type LocalMetaKind = (typeof LOCAL_META_KINDS)[number];
 export type MetaStatus = 'active' | 'deprecated';
 type WikiTarget = Pick<WikiEntry, 'slug' | 'path'>;
 
@@ -60,17 +62,23 @@ interface ParsedRecord {
 
 // api -------------------------------------------------------------------------
 
-export const META_KINDS = [
-  'history',
-  'external-source-extract',
-  'dream-learning',
-  'session-summary',
-  'session-learning',
+export const TRACKED_META_KINDS = [
   'pr-learning',
-  'external-source-learning',
   'codebase-learning',
+  'external-source-learning',
+  'session-learning',
   'incident-learning',
+  'dream-learning',
 ] as const;
+
+export const LOCAL_META_KINDS = ['history', 'session-summary', 'external-source-extract'] as const;
+
+export const META_KINDS = [...LOCAL_META_KINDS, ...TRACKED_META_KINDS] as const;
+
+/** True when a metadata kind is raw/local-only and belongs under gitignored `.meta/local/`. */
+export function isLocalMetaKind(kind: string): boolean {
+  return (LOCAL_META_KINDS as readonly string[]).includes(kind);
+}
 
 const log = getLogger('meta');
 
@@ -187,7 +195,8 @@ export async function reindexMeta(wikiOrEntries?: string | WikiTarget[]): Promis
       }
 
       const articleDirs = await discoverArticleAndMetaDirs(wikiRoot);
-      const allRecords = await collectAllRecords(wikiRoot, entry.slug, articleDirs, result.warnings);
+      const allRecords = await collectAllRecords(wikiRoot, entry.slug, articleDirs, result.warnings, 'tracked');
+      const localRecords = await collectAllRecords(wikiRoot, entry.slug, articleDirs, result.warnings, 'local');
       const pageBuckets = new Map<string, { active: ParsedRecord[]; deprecated: ParsedRecord[] }>();
       for (const dir of articleDirs) {
         pageBuckets.set(dir, { active: [], deprecated: [] });
@@ -265,6 +274,10 @@ export async function reindexMeta(wikiOrEntries?: string | WikiTarget[]): Promis
           : ['No article metadata manifests yet.']),
       );
       await listing(wikiRoot, wikiIndex, `Sources for ${entry.slug}`, wikiBody);
+
+      if (localRecords.length > 0) {
+        await updateLocalMetaManifests(wikiRoot, entry.slug, localRecords);
+      }
       result.index_paths.push(wikiIndex);
       log.debug('reindexed colocated metadata', {
         wiki: entry.slug,
@@ -345,7 +358,9 @@ export async function createMetaRecord(
 
   const capturedAt = new Date().toISOString();
   const title = opts?.title?.trim() || undefined;
-  const recordsDir = await checkedInRoot(wikiRoot, path.join(colocatedMetaDir(wikiRoot, articleDir), 'records'));
+  const metaDir = colocatedMetaDir(wikiRoot, articleDir);
+  const recordsSubdir = isLocalMetaKind(kind) ? path.join(metaDir, 'local', 'records') : path.join(metaDir, 'records');
+  const recordsDir = await checkedInRoot(wikiRoot, recordsSubdir);
   await fs.mkdir(recordsDir, { recursive: true });
 
   const header: Record<string, string> = {
@@ -390,9 +405,12 @@ export async function deprecateMetaRecord(
   if (!rel || /[\\\0]/.test(rel) || rel.split('/').some((p) => !p || p === '.' || p === '..')) {
     throw new InvalidTargetError(recordRelPath, 'invalid metadata record path');
   }
-  const match = /^(?:(.+)\/)?\.meta\/records\/([^/]+)\.md$/.exec(rel);
+  const match = /^(?:(.+)\/)?\.meta\/(?:local\/)?records\/([^/]+)\.md$/.exec(rel);
   if (!match) {
-    throw new InvalidTargetError(recordRelPath, 'expected a path under .meta/records/<id>.md');
+    throw new InvalidTargetError(
+      recordRelPath,
+      'expected a path under .meta/records/<id>.md or .meta/local/records/<id>.md',
+    );
   }
   const articleDir = match[1] ?? '.';
   const id = match[2];
@@ -650,11 +668,13 @@ async function collectAllRecords(
   wikiSlug: string,
   articleDirs: string[],
   warnings: string[],
+  tier: 'tracked' | 'local' = 'tracked',
 ): Promise<ParsedRecord[]> {
   const scopes = ['.', ...articleDirs];
   const parsed: ParsedRecord[] = [];
   for (const scopeDir of scopes) {
-    const recordsDir = path.join(colocatedMetaDir(wikiRoot, scopeDir), 'records');
+    const metaBase = colocatedMetaDir(wikiRoot, scopeDir);
+    const recordsDir = tier === 'local' ? path.join(metaBase, 'local', 'records') : path.join(metaBase, 'records');
     let files: string[];
     try {
       await checkedInRoot(wikiRoot, recordsDir);
@@ -706,6 +726,39 @@ async function collectAllRecords(
     }
   }
   return parsed;
+}
+
+async function updateLocalMetaManifests(
+  wikiRoot: string,
+  wikiSlug: string,
+  localRecords: ParsedRecord[],
+): Promise<void> {
+  const wikiLocalManifest = path.join(colocatedMetaDir(wikiRoot), 'local', 'META.md');
+  const byDir = new Map<string, ParsedRecord[]>();
+  for (const rec of localRecords) {
+    if (rec.articleDir !== '.') {
+      const list = byDir.get(rec.articleDir) ?? [];
+      list.push(rec);
+      byDir.set(rec.articleDir, list);
+    }
+  }
+  for (const [dir, recs] of [...byDir.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const manifest = path.join(colocatedMetaDir(wikiRoot, dir), 'local', 'META.md');
+    const active = recs.filter((r) => r.status !== 'deprecated').map((r) => formatRecordBullet(manifest, r, false));
+    const dep = recs.filter((r) => r.status === 'deprecated').map((r) => formatRecordBullet(manifest, r, false));
+    const body = ['## Active', '', ...(active.length ? active : ['No local source logs captured.'])];
+    if (dep.length > 0) body.push('', '## Deprecated', '', ...dep);
+    await listing(wikiRoot, manifest, `Local sources for ${wikiSlug}:${dir}`, body);
+  }
+  const activeAll = localRecords
+    .filter((r) => r.status !== 'deprecated')
+    .map((r) => formatRecordBullet(wikiLocalManifest, r, true));
+  const depAll = localRecords
+    .filter((r) => r.status === 'deprecated')
+    .map((r) => formatRecordBullet(wikiLocalManifest, r, true));
+  const wikiBody = ['## Local logs', '', ...(activeAll.length ? activeAll : ['No local source logs captured.'])];
+  if (depAll.length > 0) wikiBody.push('', '## Deprecated', '', ...depAll);
+  await listing(wikiRoot, wikiLocalManifest, `Local sources for ${wikiSlug}`, wikiBody);
 }
 
 function formatRecordBullet(fromFile: string, rec: ParsedRecord, includeScope: boolean): string {

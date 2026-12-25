@@ -32,11 +32,11 @@ import {
 } from './git';
 import { getLogger } from './logger';
 import { wikiDir, wikiRepoDir } from './paths';
-import { PROJECT_CONFIG_FILE } from './project';
+import { evaluateContributionAccess, PROJECT_CONFIG_FILE, readProtectedProjectConfig } from './project';
 import { readRegistry, registerWiki, unregisterWiki } from './registry';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
 import { slugify } from '@diffwiki/tsutils/slug';
-import type { Audience, WikiEntry, WikiSource } from './types';
+import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';
 
 // types -----------------------------------------------------------------------
 
@@ -80,6 +80,12 @@ export interface RefreshWikiOptions {
 export interface CheckWritableOptions {
   forge?: ForgeAdapter;
   runner?: CommandRunner;
+  /** Optional repo root to enforce protected `origin/main:diffwiki.yaml` contributions policy. */
+  repoRoot?: string;
+  /** Optional explicit actor handle for `contributions.contributors` allowlist checks. */
+  actor?: string;
+  /** Optional actor team slugs (e.g. `@difflab-io/core`) for allowlist checks. */
+  actorTeams?: string[];
 }
 
 export interface OpenWikiUrlOptions {
@@ -138,32 +144,91 @@ export function assertWikiWritable(entry: Pick<WikiEntry, 'slug' | 'writable'>, 
 
 /**
  * Determine whether the current user can push branches to a wiki's Git source:
- * - Local-only repository (no remoteUrl): writable = true
- * - Remote repository with supported ForgeAdapter: forge.canPush()
+ * - Local-only repository (no remoteUrl): writable = true (unless `diffwiki.yaml` sets `contributions.mode: read-only`)
+ * - Remote repository with supported ForgeAdapter: `forge.canPush()` intersected with protected `origin/main:diffwiki.yaml` policy
  * - Remote repository without a forge adapter: writable = false
  */
 export async function checkWikiWritable(source: WikiSource, opts?: CheckWritableOptions): Promise<boolean> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const protectedConfig = opts?.repoRoot
+    ? await readProtectedProjectConfig(opts.repoRoot, { baseBranch: source.defaultBranch, runner }).catch(
+        () => undefined,
+      )
+    : undefined;
+
   if (!source.remoteUrl) {
-    log.debug('wiki source has no remote URL; marking writable=true');
-    return true;
+    const policy = evaluateContributionAccess(protectedConfig?.contributions, {
+      canPush: true,
+      actor: opts?.actor,
+      actorTeams: opts?.actorTeams,
+    });
+    log.debug(`wiki source has no remote URL; policy mode=${policy.mode}, allowed=${policy.allowed}`);
+    return policy.allowed && !policy.requiresFork;
   }
   if (/^file:\/\//i.test(source.remoteUrl) && !opts?.forge) {
     log.debug(`file:// remote ${source.remoteUrl} has no forge adapter; marking writable=false`);
     return false;
   }
-  const forge = opts?.forge ?? tryResolveForge(source.remoteUrl, opts?.runner ?? defaultCommandRunner);
+  const forge = opts?.forge ?? tryResolveForge(source.remoteUrl, runner);
   if (!forge) {
     log.debug(`no forge adapter for remote ${source.remoteUrl}; marking writable=false`);
     return false;
   }
   try {
     const canPush = await forge.canPush();
-    log.debug(`forge permission check for ${source.remoteUrl}: writable=${canPush}`);
-    return canPush;
+    let actor = opts?.actor;
+    if (!actor && protectedConfig?.contributions?.contributors?.length) {
+      actor = await forge.resolveDefaultUser().catch(() => undefined);
+    }
+    const policy = evaluateContributionAccess(protectedConfig?.contributions, {
+      canPush,
+      actor,
+      actorTeams: opts?.actorTeams,
+    });
+    const writable = canPush && policy.allowed && !policy.requiresFork;
+    log.debug(
+      `forge permission check for ${source.remoteUrl}: canPush=${canPush}, policy=${policy.mode}, writable=${writable}`,
+    );
+    return writable;
   } catch (err) {
     log.debug(`forge permission check failed for ${source.remoteUrl}: ${String(err)}; marking writable=false`);
     return false;
   }
+}
+
+/**
+ * Evaluate full protected `origin/main:diffwiki.yaml` write access for an existing
+ * wiki entry, distinguishing direct contributor writes from `fork-pr` and `read-only`.
+ */
+export async function checkWikiWritePolicy(
+  entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source' | 'writable'>,
+  opts?: CheckWritableOptions,
+): Promise<ContributionAccessResult> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const protectedConfig = await readProtectedProjectConfig(entry.repoRoot, {
+    baseBranch: entry.source.defaultBranch,
+    runner,
+  }).catch(() => undefined);
+
+  if (!entry.source.remoteUrl) {
+    return evaluateContributionAccess(protectedConfig?.contributions, {
+      canPush: true,
+      actor: opts?.actor,
+      actorTeams: opts?.actorTeams,
+    });
+  }
+
+  const forge = opts?.forge ?? tryResolveForge(entry.source.remoteUrl, runner);
+  const canPush = forge ? await forge.canPush().catch(() => false) : entry.writable;
+  let actor = opts?.actor;
+  if (!actor && forge && protectedConfig?.contributions?.contributors?.length) {
+    actor = await forge.resolveDefaultUser().catch(() => undefined);
+  }
+  return evaluateContributionAccess(protectedConfig?.contributions, {
+    canPush,
+    actor,
+    actorTeams: opts?.actorTeams,
+  });
 }
 
 /**
@@ -236,7 +301,7 @@ export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
     ...(forgeAdapter ? { forge: forgeAdapter.kind } : {}),
     ...(remoteUrl ? { defaultBranch: await defaultRemoteBranch(root) } : {}),
   };
-  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner });
+  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner, repoRoot: root });
 
   const baseName = opts.slug ?? (await repoRemoteName(root)) ?? path.basename(cwd);
   const slug = await allocateSlug(baseName, opts.slug !== undefined);
@@ -278,7 +343,11 @@ export async function refreshWiki(slug?: string, opts?: RefreshWikiOptions): Pro
         log.debug(`refresh pull skipped/failed for wiki "${entry.slug}": ${String(err)}`);
       }
     }
-    const writable = await checkWikiWritable(entry.source, { forge: opts?.forge, runner });
+    const writable = await checkWikiWritable(entry.source, {
+      forge: opts?.forge,
+      runner,
+      repoRoot: entry.repoRoot,
+    });
     const next: WikiEntry = {
       ...entry,
       source: { ...entry.source, ...(defaultBranch ? { defaultBranch } : {}) },
@@ -373,7 +442,7 @@ async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<Wi
     ...(forgeAdapter ? { forge: forgeAdapter.kind } : {}),
     ...(remoteUrl ? { defaultBranch: await defaultRemoteBranch(root) } : {}),
   };
-  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner });
+  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner, repoRoot: root });
 
   const defaultBase =
     opts.slug ??
@@ -440,7 +509,7 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
       ...(parsed.forge ? { forge: parsed.forge } : {}),
       defaultBranch,
     };
-    const writable = await checkWikiWritable(source, { forge: opts.forge, runner });
+    const writable = await checkWikiWritable(source, { forge: opts.forge, runner, repoRoot: destRepo });
 
     const entry: WikiEntry = {
       id,

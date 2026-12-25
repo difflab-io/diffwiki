@@ -169,7 +169,8 @@ export interface BatchSyncResult {
 const log = getLogger('sync');
 
 export const SYNC_GITIGNORE_ENTRIES = [
-  '.meta/',
+  '**/.meta/attachments/',
+  '**/.meta/local/',
   '/meta/',
   '/qmd/',
   '/stripped/',
@@ -605,7 +606,8 @@ function stripIgnoreAffixes(entry: string): string {
   return entry.replace(/^\//, '').replace(/\/$/, '');
 }
 
-const IGNORED_TOP_NAMES = new Set(SYNC_GITIGNORE_ENTRIES.map(stripIgnoreAffixes));
+const LEGACY_BLANKET_META_IGNORES = new Set(['.meta/', '**/.meta/', '/.meta/', '.meta']);
+const IGNORED_TOP_NAMES = new Set(SYNC_GITIGNORE_ENTRIES.filter((e) => !e.startsWith('**/')).map(stripIgnoreAffixes));
 const CANONICAL_IGNORE_BY_NAME = new Map(SYNC_GITIGNORE_ENTRIES.map((e) => [stripIgnoreAffixes(e), e]));
 
 async function requireWiki(slug: string): Promise<WikiEntry> {
@@ -900,21 +902,31 @@ async function writeSyncGitignoreFile(repoRoot: string): Promise<void> {
   }
   const seen = new Set<string>();
   let upgraded = false;
-  const rewrittenLines = raw.length
-    ? raw.split(/\r?\n/).map((line) => {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) return line;
-        const bare = stripIgnoreAffixes(trimmed);
-        const canonical = CANONICAL_IGNORE_BY_NAME.get(bare);
-        if (!canonical) return line;
-        seen.add(bare);
-        if (trimmed !== canonical) {
-          upgraded = true;
-          return canonical;
-        }
-        return line;
-      })
-    : [];
+  const rewrittenLines: string[] = [];
+  for (const line of raw.length ? raw.split(/\r?\n/) : []) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) {
+      rewrittenLines.push(line);
+      continue;
+    }
+    if (LEGACY_BLANKET_META_IGNORES.has(trimmed)) {
+      upgraded = true;
+      continue;
+    }
+    const bare = stripIgnoreAffixes(trimmed);
+    const canonical = CANONICAL_IGNORE_BY_NAME.get(bare);
+    if (!canonical) {
+      rewrittenLines.push(line);
+      continue;
+    }
+    seen.add(bare);
+    if (trimmed !== canonical) {
+      upgraded = true;
+      rewrittenLines.push(canonical);
+    } else {
+      rewrittenLines.push(line);
+    }
+  }
 
   const missing = SYNC_GITIGNORE_ENTRIES.filter((entry) => !seen.has(stripIgnoreAffixes(entry)));
   if (!upgraded && missing.length === 0 && raw.length > 0) return;
@@ -929,8 +941,19 @@ async function writeSyncGitignoreFile(repoRoot: string): Promise<void> {
 async function untrackIgnoredPaths(repoRoot: string, runner: CommandRunner): Promise<void> {
   const hasHead = await refExists(repoRoot, 'HEAD', runner);
   if (!hasHead) return;
-  const targets = SYNC_GITIGNORE_ENTRIES.map(stripIgnoreAffixes);
-  await runGit(repoRoot, ['rm', '-r', '--cached', '--ignore-unmatch', '--', ...targets], runner);
+  const topTargets = [...IGNORED_TOP_NAMES];
+  if (topTargets.length > 0) {
+    await runGit(repoRoot, ['rm', '-r', '--cached', '--ignore-unmatch', '--', ...topTargets], runner);
+  }
+  const tracked = await runGit(repoRoot, ['ls-files'], runner);
+  if (tracked.exitCode !== 0 || !tracked.stdout.trim()) return;
+  const nestedIgnored = tracked.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /(?:^|\/)\.meta\/(?:attachments|local)\//.test(line));
+  if (nestedIgnored.length > 0) {
+    await runGit(repoRoot, ['rm', '--cached', '--ignore-unmatch', '--', ...nestedIgnored], runner);
+  }
 }
 
 async function ensureSyncGitignore(repoRoot: string, runner: CommandRunner): Promise<void> {

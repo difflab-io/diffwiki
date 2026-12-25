@@ -436,36 +436,56 @@ describe('per-wiki and batch sync', () => {
 
   describe('given directory articles with colocated .meta/', () => {
     describe('when pushing', () => {
-      it('then article index.md commits and .meta/ remains git-ignored', { timeout: 30_000 }, async () => {
-        // Arrange
-        await commitToBareMain(harness.writableBareDir, { 'diffwiki.yaml': 'title: Writable\npath: .\n' }, 'seed');
-        const entry = await addWiki({
-          target: 'https://github.com/acme/writable.git',
-          runner: harness.runner,
-        });
-        const articleDir = path.join(entry.path, 'colocated-note');
-        await fs.mkdir(path.join(articleDir, '.meta', 'records'), { recursive: true });
-        await fs.writeFile(
-          path.join(articleDir, 'index.md'),
-          '---\ntitle: Colocated Note\ntags: [recipe]\n---\n# Colocated Note\n',
-          'utf8',
-        );
-        await fs.writeFile(
-          path.join(articleDir, '.meta', 'records', '20261221-local-secret.md'),
-          '---\nkind: history\nwiki: writable\ncaptured_at: "2026-12-21T00:00:00.000Z"\n---\nLocal evidence.\n',
-          'utf8',
-        );
+      it(
+        'then structured .meta/records/ commits while .meta/local/ and .meta/attachments/ remain git-ignored',
+        { timeout: 30_000 },
+        async () => {
+          // Arrange
+          await commitToBareMain(harness.writableBareDir, { 'diffwiki.yaml': 'title: Writable\npath: .\n' }, 'seed');
+          const entry = await addWiki({
+            target: 'https://github.com/acme/writable.git',
+            runner: harness.runner,
+          });
+          const articleDir = path.join(entry.path, 'colocated-note');
+          await fs.mkdir(path.join(articleDir, '.meta', 'records'), { recursive: true });
+          await fs.mkdir(path.join(articleDir, '.meta', 'local', 'records'), { recursive: true });
+          await fs.mkdir(path.join(articleDir, '.meta', 'attachments'), { recursive: true });
+          await fs.writeFile(
+            path.join(articleDir, 'index.md'),
+            '---\ntitle: Colocated Note\ntags: [recipe]\n---\n# Colocated Note\n',
+            'utf8',
+          );
+          await fs.writeFile(
+            path.join(articleDir, '.meta', 'META.md'),
+            '# Sources for writable:colocated-note\n',
+            'utf8',
+          );
+          await fs.writeFile(
+            path.join(articleDir, '.meta', 'records', '20261221-learning.md'),
+            '---\nkind: session-learning\nwiki: writable\ncaptured_at: "2026-12-21T00:00:00.000Z"\n---\nTracked learning.\n',
+            'utf8',
+          );
+          await fs.writeFile(
+            path.join(articleDir, '.meta', 'local', 'records', '20261221-local-secret.md'),
+            '---\nkind: history\nwiki: writable\ncaptured_at: "2026-12-21T00:00:00.000Z"\n---\nLocal evidence.\n',
+            'utf8',
+          );
+          await fs.writeFile(path.join(articleDir, '.meta', 'attachments', 'raw.jsonl'), '{"raw":true}\n', 'utf8');
 
-        // Act
-        await pushWiki(entry.slug, { runner: harness.runner });
-        const committed = await defaultCommandRunner('git', ['ls-tree', '-r', '--name-only', 'HEAD'], {
-          cwd: entry.repoRoot,
-        });
+          // Act
+          await pushWiki(entry.slug, { runner: harness.runner });
+          const committed = await defaultCommandRunner('git', ['ls-tree', '-r', '--name-only', 'HEAD'], {
+            cwd: entry.repoRoot,
+          });
 
-        // Assert
-        expect(committed.stdout).toContain('colocated-note/index.md');
-        expect(committed.stdout).not.toContain('.meta/');
-      });
+          // Assert
+          expect(committed.stdout).toContain('colocated-note/index.md');
+          expect(committed.stdout).toContain('colocated-note/.meta/META.md');
+          expect(committed.stdout).toContain('colocated-note/.meta/records/20261221-learning.md');
+          expect(committed.stdout).not.toContain('.meta/local/');
+          expect(committed.stdout).not.toContain('.meta/attachments/');
+        },
+      );
     });
   });
 });

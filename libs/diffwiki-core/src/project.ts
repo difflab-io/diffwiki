@@ -3,10 +3,36 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse as parseYaml, parseDocument } from 'yaml';
 import { WikiSourceNotFoundError } from './errors';
-import { gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from './git';
+import { defaultCommandRunner, type CommandRunner } from './forge';
+import { defaultRemoteBranch, gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from './git';
 import { slugify } from '@diffwiki/tsutils/slug';
 import { resolveTargetVersion } from './migrate';
-import type { HomeCard, ProjectConfig, ProjectContext, SiteConfig, SiteCopyright, SiteHome, WikiEntry } from './types';
+import type {
+  ContributionAccessResult,
+  ContributionMode,
+  ContributionsPolicy,
+  HomeCard,
+  LearningPolicy,
+  ProjectConfig,
+  ProjectContext,
+  SiteConfig,
+  SiteCopyright,
+  SiteHome,
+  WikiEntry,
+} from './types';
+
+// types -----------------------------------------------------------------------
+
+export interface ReadProtectedConfigOptions {
+  baseBranch?: string;
+  runner?: CommandRunner;
+}
+
+export interface EvaluateContributionAccessOptions {
+  canPush: boolean;
+  actor?: string;
+  actorTeams?: string[];
+}
 
 // api -------------------------------------------------------------------------
 
@@ -25,17 +51,90 @@ export async function readProjectConfig(dir: string): Promise<ProjectConfig | un
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw err;
   }
-  const parsed = (parseYaml(raw) ?? {}) as Record<string, unknown>;
-  const title = typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : undefined;
-  const wikiPath = typeof parsed.path === 'string' && parsed.path.trim() ? parsed.path.trim() : '.';
-  const site = normaliseSite(parsed.site);
-  const context = normaliseContext(parsed.context);
-  return {
-    ...(title ? { title } : {}),
-    path: wikiPath,
-    ...(site ? { site } : {}),
-    ...(context ? { context } : {}),
-  };
+  return parseProjectConfigYaml(raw);
+}
+
+/**
+ * Read `diffwiki.yaml` strictly from protected `origin/<baseBranch>` when a
+ * remote base ref exists in `repoRoot`, preventing unmerged branches from
+ * loosening policy. Falls back to working-tree `diffwiki.yaml` for local-only
+ * repositories without a remote base ref.
+ */
+export async function readProtectedProjectConfig(
+  repoRoot: string,
+  opts?: ReadProtectedConfigOptions,
+): Promise<ProjectConfig | undefined> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const baseBranch = opts?.baseBranch ?? (await detectProtectedBaseBranch(repoRoot, runner));
+  if (baseBranch) {
+    const ref = `refs/remotes/origin/${baseBranch}`;
+    const hasRef = await runner('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repoRoot });
+    if (hasRef.exitCode === 0) {
+      const show = await runner('git', ['show', `${ref}:${PROJECT_CONFIG_FILE}`], { cwd: repoRoot });
+      if (show.exitCode === 0) {
+        return parseProjectConfigYaml(show.stdout);
+      }
+      // Protected base ref exists but has no diffwiki.yaml -> do not trust unmerged working tree policy.
+      return undefined;
+    }
+  }
+  return readProjectConfig(repoRoot);
+}
+
+/**
+ * Evaluate whether an actor may write directly or via fork-PR under the
+ * repository's protected `origin/main:diffwiki.yaml` contribution policy.
+ */
+export function evaluateContributionAccess(
+  policy: ContributionsPolicy | undefined,
+  opts: EvaluateContributionAccessOptions,
+): ContributionAccessResult {
+  const mode: ContributionMode = policy?.mode ?? 'contributors-only';
+  if (mode === 'read-only') {
+    return {
+      allowed: false,
+      mode,
+      requiresFork: false,
+      reason: 'wiki policy contributions.mode is read-only',
+    };
+  }
+
+  const allowlist = policy?.contributors?.filter((entry) => entry.trim().length > 0) ?? [];
+  const inAllowlist = allowlist.length === 0 || matchesContributorAllowlist(allowlist, opts.actor, opts.actorTeams);
+
+  if (mode === 'contributors-only') {
+    if (!opts.canPush) {
+      return {
+        allowed: false,
+        mode,
+        requiresFork: false,
+        reason: 'push permission on the remote repository is required',
+      };
+    }
+    if (!inAllowlist) {
+      return {
+        allowed: false,
+        mode,
+        requiresFork: false,
+        reason: `actor "${opts.actor ?? 'unknown'}" is not listed in origin/main:diffwiki.yaml contributions.contributors`,
+      };
+    }
+    return { allowed: true, mode, requiresFork: false };
+  }
+
+  // fork-pr mode
+  if (opts.canPush) {
+    if (!inAllowlist) {
+      return {
+        allowed: false,
+        mode,
+        requiresFork: false,
+        reason: `actor "${opts.actor ?? 'unknown'}" is not listed in origin/main:diffwiki.yaml contributions.contributors`,
+      };
+    }
+    return { allowed: true, mode, requiresFork: false };
+  }
+  return { allowed: true, mode, requiresFork: true };
 }
 
 /** The `context` block from `diffwiki.yaml`, or undefined when absent. */
@@ -155,6 +254,89 @@ export async function seedProjectHome(dir: string): Promise<{ home: string; wiki
 }
 
 // helpers ---------------------------------------------------------------------
+
+const CONTRIBUTION_MODES = new Set<ContributionMode>(['contributors-only', 'fork-pr', 'read-only']);
+
+function parseProjectConfigYaml(raw: string): ProjectConfig {
+  const parsed = (parseYaml(raw) ?? {}) as Record<string, unknown>;
+  const title = typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : undefined;
+  const wikiPath = typeof parsed.path === 'string' && parsed.path.trim() ? parsed.path.trim() : '.';
+  const site = normaliseSite(parsed.site);
+  const context = normaliseContext(parsed.context);
+  const contributions = normaliseContributions(parsed.contributions);
+  const learning = normaliseLearning(parsed.learning);
+  return {
+    ...(title ? { title } : {}),
+    path: wikiPath,
+    ...(site ? { site } : {}),
+    ...(context ? { context } : {}),
+    ...(contributions ? { contributions } : {}),
+    ...(learning ? { learning } : {}),
+  };
+}
+
+function normaliseContributions(raw: unknown): ContributionsPolicy | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const rawMode = typeof r.mode === 'string' ? r.mode.trim() : '';
+  const mode: ContributionMode = CONTRIBUTION_MODES.has(rawMode as ContributionMode)
+    ? (rawMode as ContributionMode)
+    : 'contributors-only';
+  const contributors = Array.isArray(r.contributors)
+    ? r.contributors.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map((c) => c.trim())
+    : undefined;
+  if (!rawMode && (!contributors || contributors.length === 0)) return undefined;
+  return {
+    mode,
+    ...(contributors && contributors.length > 0 ? { contributors } : {}),
+  };
+}
+
+function normaliseLearning(raw: unknown): LearningPolicy | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const rawPrefix = typeof r.branchPrefix === 'string' && r.branchPrefix.trim() ? r.branchPrefix.trim() : 'learning/';
+  const branchPrefix = rawPrefix.endsWith('/') ? rawPrefix : `${rawPrefix}/`;
+  const topics: Record<string, string[]> = {};
+  if (r.topics && typeof r.topics === 'object' && !Array.isArray(r.topics)) {
+    for (const [key, value] of Object.entries(r.topics as Record<string, unknown>)) {
+      const topic = key.trim();
+      if (!topic || !Array.isArray(value)) continue;
+      const globs = value.filter((g): g is string => typeof g === 'string' && g.trim().length > 0).map((g) => g.trim());
+      if (globs.length > 0) topics[topic] = globs;
+    }
+  }
+  return { branchPrefix, topics };
+}
+
+function normaliseHandle(value: string): string {
+  return value.trim().replace(/^@+/, '').toLowerCase();
+}
+
+function matchesContributorAllowlist(allowlist: string[], actor?: string, actorTeams?: string[]): boolean {
+  const candidates = new Set<string>();
+  if (actor && actor.trim()) candidates.add(normaliseHandle(actor));
+  for (const team of actorTeams ?? []) {
+    if (team.trim()) candidates.add(normaliseHandle(team));
+  }
+  if (candidates.size === 0) return false;
+  return allowlist.some((entry) => candidates.has(normaliseHandle(entry)));
+}
+
+async function detectProtectedBaseBranch(repoRoot: string, runner: CommandRunner): Promise<string | undefined> {
+  const headRef = await runner('git', ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: repoRoot });
+  if (headRef.exitCode === 0 && headRef.stdout.trim()) {
+    const match = /^refs\/remotes\/origin\/(.+)$/.exec(headRef.stdout.trim());
+    if (match?.[1]) return match[1];
+  }
+  for (const candidate of ['main', 'master']) {
+    const res = await runner('git', ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${candidate}`], {
+      cwd: repoRoot,
+    });
+    if (res.exitCode === 0) return candidate;
+  }
+  return defaultRemoteBranch(repoRoot);
+}
 
 function normaliseSite(raw: unknown): SiteConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined;

@@ -152,6 +152,31 @@ export interface ProjectContext {
   paths?: string[];
 }
 
+export type ContributionMode = 'contributors-only' | 'fork-pr' | 'read-only';
+
+/** Repository-level contribution policy from protected `origin/main:diffwiki.yaml`. */
+export interface ContributionsPolicy {
+  mode: ContributionMode;
+  /** Optional narrowing allowlist of handles or team slugs (e.g. "@alice", "@org/team"). */
+  contributors?: string[];
+}
+
+/** Topic-isolated rolling learning PR configuration from `diffwiki.yaml`. */
+export interface LearningPolicy {
+  /** Branch prefix for rolling topic PRs (default "learning/"). */
+  branchPrefix: string;
+  /** Map of topic slug -> path glob patterns (e.g. { recipes: ['recipes/**'] }). */
+  topics: Record<string, string[]>;
+}
+
+/** Result of evaluating protected `diffwiki.yaml` contribution policy for an actor. */
+export interface ContributionAccessResult {
+  allowed: boolean;
+  mode: ContributionMode;
+  requiresFork: boolean;
+  reason?: string;
+}
+
 /** Normalised repo-root `diffwiki.yaml` declaring one wiki root `path`. */
 export interface ProjectConfig {
   title?: string;
@@ -159,6 +184,8 @@ export interface ProjectConfig {
   path: string;
   site?: SiteConfig;
   context?: ProjectContext;
+  contributions?: ContributionsPolicy;
+  learning?: LearningPolicy;
 }
 
 /** A node in a wiki's article tree. Branches have `children`; leaves have `slug`. */

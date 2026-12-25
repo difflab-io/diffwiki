@@ -46,7 +46,7 @@ export * from './site';
 export * from './select';
 
 // Diagnostics
-export { doctor, type DoctorOptions } from './doctor';
+export { doctor, inspectRepoGovernance, type DoctorOptions } from './doctor';
 
 // Linter
 export { lintArticle, lintWikis } from './lint';

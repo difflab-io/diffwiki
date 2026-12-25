@@ -2,7 +2,7 @@
   "name": "diffwiki-core",
   "version": "0.20.0",
   "description": "Core configuration, registry, and article management for diffwiki",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/difflab-io/diffwiki.git",
