@@ -1,3 +1,5 @@
+// types -----------------------------------------------------------------------
+
 export interface ArticleEditorProps {
   /** Initial article display title. */
   title: string;

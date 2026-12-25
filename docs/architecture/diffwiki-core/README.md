@@ -4,21 +4,21 @@
 
 `diffwiki-core` (`libs/diffwiki-core`, Apache-2.0) is the domain library powering both the `diffwiki` CLI (`apps/diffwiki`) and the SvelteKit web app (`apps/wiki`). It owns home initialization, `config.json` and `wikis.json` state, versioned migrations, article and colocated metadata storage, checkout-free version history, managed linked worktrees, topic-isolated rolling `learning/<topic>` PRs, single-page `publish/<slug>` PRs with post-publish reconciliation, Git sync, template seeding/refresh, linting, and `doctor` governance diagnostics. Generic filesystem, process, SemVer, and pipeline utilities are delegated to `@diffwiki/tsutils`.
 
-## Requirement
+## Requirements
 
 ### Functional
 
-- FR1: Manage `~/.diffwiki` (or `$DIFFWIKI_HOME`) layout, atomic `config.json` / `wikis.json` persistence, and startup home-version guards.
-- FR2: Run diffwiki-specific SemVer migration scripts via `@diffwiki/tsutils/migrations` and record `version` + `appliedMigrations` in `config.json`.
-- FR3: Provide article CRUD, tracked vs local colocated `.meta/` management, checkout-free Git version history (`git log --follow`, `git show`, `.meta/records/` snapshots), frontmatter parsing, markdown rendering, and static site builders.
-- FR4: Support Git-native editing and publishing: personal branch sync (`user/<username>` without unsolicited PRs), managed worktrees for rolling `learning/<topic>` PRs (fast-forward-safe, structured commit trailers, auto-close on empty discard), and single-page `publish/<slug>` PRs with post-publish reconciliation across `learning/*` and `user/*`.
-- FR5: Evaluate write policies strictly from `origin/<defaultBranch>:diffwiki.yaml` and surface structured health/governance diagnostics through `doctor()` and `inspectRepoGovernance()` without mutating disk.
+- Manage local wiki registration, user preferences, and safe startup version checks across CLI and web hosts.
+- Upgrade local stores deterministically across versions with rollback protection when a step fails.
+- Create, read, render, lint, and export directory-based articles alongside colocated structured provenance records and checkout-free rename-safe version history.
+- Sync personal drafts on user-scoped branches without opening unsolicited pull requests, publish single pages via ephemeral pull requests with automatic reconciliation of overlapping drafts, and maintain fast-forward-safe rolling topic learning pull requests that preserve human commits.
+- Enforce repository contribution policies read strictly from the protected default branch and expose read-only governance and health diagnostics.
 
 ### Non-Functional
 
-- NFR1: Library-only logging via LogTape (`getLogger`); never calls `configure()` so host apps control sinks and stdout cleanliness.
-- NFR2: Publishable Apache-2.0 npm package (ESM + CJS + `.d.ts` via `tsup`) with private `@diffwiki/tsutils` bundled via `noExternal`.
-- NFR3: Safe startup guards prevent older or newer CLIs from silently overwriting incompatible home data.
+- Reliability: prevent incompatible CLI versions from corrupting local state, keep concurrent draft edits protected by optimistic concurrency checks, and never force-push shared learning branches.
+- Isolation: keep library logging passive so host applications control log sinks and stdout cleanliness, and bundle internal utilities so published packages stay self-contained under Apache-2.0.
+- Security: evaluate contributor allowlists only from the protected remote default branch, never from untrusted pull-request trees, and keep raw session logs and attachments excluded from Git history.
 
 ## Design
 
@@ -58,9 +58,9 @@ Normal CLI commands and web API loaders pass through `assertHomeCurrent()` befor
 | `readPageAtRef` | `(wiki: string, slug: string, ref: string, opts?: ReadPageAtRefOptions) => Promise<PageAtRefResult>` | Node | Checkout-free read of `<slug>/index.md` + SHA at any Git ref |
 | `invalidateHistoryCache` | `() => void` | Node | Clear memoized revision and tree caches |
 | `invalidateTimestampCache` | `(pathOrRepoPrefix?: string) => void` | Node | Clear SHA/ref-aware file timestamp cache after commits/merges |
-| `gitRevParse` | `(cwd: string, ref: string) => Promise<string \| undefined>` | Node | Resolve a ref to its full commit SHA |
-| `gitShow` | `(cwd: string, revSpec: string) => Promise<string \| undefined>` | Node | Read a Git object (`<ref>:<path>`) without changing checkout |
-| `gitLsTree` | `(cwd: string, ref: string, treePath?: string) => Promise<string[]>` | Node | List blob paths under `treePath` at `ref` |
+| `gitRevParse` | `(repoRoot: string, ref: string, runner?: CommandRunner) => Promise<string \| undefined>` | Node | Resolve a ref to its full commit SHA |
+| `gitShow` | `(repoRoot: string, ref: string, repoRelPath: string, runner?: CommandRunner) => Promise<string \| undefined>` | Node | Read a UTF-8 blob at `<ref>:<repoRelPath>` without changing checkout |
+| `gitLsTree` | `(repoRoot: string, ref: string, opts?: { dirPath?: string; recursive?: boolean; runner?: CommandRunner }) => Promise<string[]>` | Node | List blob paths under `dirPath` at `ref` |
 
 #### Subpath `diffwiki-core` — Drafts, Managed Worktrees & Rolling Learning PRs (`worktrees.ts`, `learning-pr.ts`)
 
@@ -69,18 +69,18 @@ Normal CLI commands and web API loaders pass through `assertHomeCurrent()` befor
 | `isManagedWorktreePath` | `(targetDir: string, home?: string) => boolean` | Node | Identify internal Diffwiki-managed worktrees under `wikis/<slug>/worktrees/` |
 | `ensureManagedWorktree` | `(entry: WikiEntry, branch: string, opts?: EnsureWorktreeOptions) => Promise<string>` | Node | Create or reuse an isolated linked worktree for `branch` |
 | `pruneManagedWorktree` | `(entry: WikiEntry, branch: string, opts?: PruneWorktreeOptions) => Promise<void>` | Node | Clean up a managed linked worktree and prune Git metadata |
-| `resolveDraftRef` | `(entry: WikiEntry, selector?: DraftSelector, opts?: ResolveDraftRefOptions) => Promise<ResolvedDraftRef>` | Node | Map `personal` \| `learning` \| `pr` \| `branch` selector to branch, PR, and ref |
+| `resolveDraftRef` | `(wiki: string, selector?: DraftSelector, opts?: ResolveDraftRefOptions) => Promise<ResolvedDraftRef>` | Node | Map `personal` \| `learning` \| `pr` \| `branch` selector to branch, PR, and ref |
 | `listDrafts` | `(wiki: string, opts?: ListDraftsOptions) => Promise<DraftListResult>` | Node | List personal drafts, open `learning/*` PRs, and overlapping slugs |
 | `writeDraftArticle` | `(wiki: string, slug: string, opts: WriteDraftArticleOptions) => Promise<WriteDraftArticleResult>` | Node | Write `<slug>/index.md` on a scoped draft branch with `baseSha` conflict guard |
 | `pushLearningTopic` | `(wiki: string, opts: PushLearningTopicOptions) => Promise<LearningPushResult>` | Node | Fast-forward-safe push to `learning/<topic>` with trailers and rolling PR upsert |
-| `discardDraftArticle` | `(wiki: string, slug: string, opts?: DiscardDraftArticleOptions) => Promise<DiscardDraftResult>` | Node | Revert/remove `<slug>/` on a draft branch and auto-close PR if diff becomes empty |
+| `discardDraftArticle` | `(wiki: string, slug: string, opts?: DiscardDraftArticleOptions) => Promise<DiscardResult>` | Node | Revert/remove `<slug>/` on a draft branch and auto-close PR if diff becomes empty |
 
 #### Subpath `diffwiki-core` — Single-Page Publish & Forge (`publish.ts`, `forge.ts`)
 
 | Export | Signature | Runtime | Usage |
 | --- | --- | --- | --- |
 | `publishPage` | `(wiki: string, slug: string, opts?: PublishPageOptions) => Promise<PublishPageResult>` | Node | Extract `<slug>/` via `GIT_INDEX_FILE` + `git commit-tree`, open/merge `publish/<slug>` PR, reconcile `learning/*` & `user/*` |
-| `ForgeAdapter` | `interface` (`canPush`, `findOpenChangeRequest`, `listOpenChangeRequests`, `createChangeRequest`, `updateChangeRequest`, `closeChangeRequest`, `mergeChangeRequest`, `ensureFork`) | Node | Forge abstraction implemented by `GitHubForge` |
+| `ForgeAdapter` | `interface` (`canPush`, `findOpenChangeRequest`, `listOpenChangeRequests`, `createChangeRequest`, `updateChangeRequest`, `closeChangeRequest`, `squashMergeChangeRequest`, `ensureFork`) | Node | Forge abstraction implemented by `GitHubForge` |
 
 #### Web API & Hosted DI Hooks (`apps/wiki` `/api/*`)
 
@@ -88,10 +88,10 @@ Normal CLI commands and web API loaders pass through `assertHomeCurrent()` befor
 | --- | --- | --- | --- |
 | `GET /api/doc/:wiki/:slug/history` | `?limit=&cursor=` → `200 PageHistoryResult` | Node (Hono) | Paginated rename-safe commit history on published `main` |
 | `GET /api/doc/:wiki/:slug/revisions/:sha` | `?diff=` → `200 PageRevisionResult` | Node (Hono) | Historical article snapshot + `.meta/records/` at `sha` |
-| `GET /api/drafts/:wiki` | `?slug=` → `200 DraftListResult` | Node (Hono) | Active personal and rolling learning drafts + overlap metadata |
-| `GET /api/drafts/:wiki/*` | `?scope=&topic=&pr=&branch=` → `200 DraftReadResult` | Node (Hono) | Scoped draft markdown, `baseSha`, and branch/PR metadata |
-| `PUT /api/drafts/:wiki/*` | `{ content, selector?, baseSha?, message? }` → `200` / `403` / `409` | Node (Hono) | Commit draft update with `baseSha` optimistic concurrency |
-| `DELETE /api/drafts/:wiki/*` | `{ selector?, message? }` → `200 DiscardDraftResult` | Node (Hono) | Discard draft article (auto-closing empty learning PRs) |
+| `GET /api/drafts/:wiki` | `?scope=&topic=&fetch=` → `200 DraftListResult` | Node (Hono) | Active personal and rolling learning drafts + overlap metadata |
+| `GET /api/drafts/:wiki/*` | `?scope=&topic=&pr=&branch=` → `200 DraftPageSnapshot` | Node (Hono) | Scoped draft markdown, `baseSha`, and branch/PR metadata |
+| `PUT /api/drafts/:wiki/*` | `{ title?, body, tags?, selector?, baseSha?, message? }` → `200` / `403` / `409` | Node (Hono) | Commit draft update with `baseSha` optimistic concurrency |
+| `DELETE /api/drafts/:wiki/*` | `?scope=&topic=&pr=&branch=` → `200 DiscardResult` | Node (Hono) | Discard draft article (auto-closing empty learning PRs) |
 | `POST /api/drafts/:wiki/*/publish` | `{ selector?, message? }` → `200 PublishPageResult` | Node (Hono) | Single-page publish PR + learning/personal reconciliation |
 | `createApiApp(options?: ApiAppOptions)` | Optional `authMiddleware`, `resolveActor`, `forgeFactory`, `allowRemoteAutoClone` | Node (Hono) | Dependency-injection hooks for hosted integrations (such as Difflab) |
 

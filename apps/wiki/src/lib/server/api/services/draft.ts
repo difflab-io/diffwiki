@@ -30,6 +30,8 @@ import type { ActorContext } from '../types';
 
 // types -----------------------------------------------------------------------
 
+export type { DocData };
+
 export interface DraftPageSnapshot {
   page: PageData;
   rawMarkdown: string;
@@ -72,6 +74,8 @@ export interface DraftServiceOptions {
   readonly publishPage?: typeof publishPage;
   readonly invalidateLinkGraph?: typeof invalidateLinkGraph;
   readonly invalidateTimestampCache?: typeof invalidateTimestampCache;
+  readonly gitRevParse?: typeof gitRevParse;
+  readonly gitShow?: typeof gitShow;
   readonly forgeFactory?: (wiki: WikiEntry, actor?: ActorContext) => ForgeAdapter | undefined;
   readonly logger?: Logger;
 }
@@ -91,6 +95,8 @@ export class DraftService {
   private readonly publishPageFn: typeof publishPage;
   private readonly invalidateLinkGraphFn: typeof invalidateLinkGraph;
   private readonly invalidateTimestampCacheFn: typeof invalidateTimestampCache;
+  private readonly gitRevParseFn: typeof gitRevParse;
+  private readonly gitShowFn: typeof gitShow;
   private readonly forgeFactory?: (wiki: WikiEntry, actor?: ActorContext) => ForgeAdapter | undefined;
   private readonly logger: Logger;
 
@@ -106,6 +112,8 @@ export class DraftService {
     this.publishPageFn = options.publishPage ?? publishPage;
     this.invalidateLinkGraphFn = options.invalidateLinkGraph ?? invalidateLinkGraph;
     this.invalidateTimestampCacheFn = options.invalidateTimestampCache ?? invalidateTimestampCache;
+    this.gitRevParseFn = options.gitRevParse ?? gitRevParse;
+    this.gitShowFn = options.gitShow ?? gitShow;
     this.forgeFactory = options.forgeFactory;
     this.logger = options.logger ?? createLibLogger('diffwiki', 'drafts');
   }
@@ -148,13 +156,13 @@ export class DraftService {
 
     const remoteRef = `refs/remotes/origin/${resolved.branch}`;
     const localRef = `refs/heads/${resolved.branch}`;
-    const targetRef = (await gitRevParse(entry.repoRoot, localRef))
+    const targetRef = (await this.gitRevParseFn(entry.repoRoot, localRef))
       ? localRef
-      : (await gitRevParse(entry.repoRoot, remoteRef))
+      : (await this.gitRevParseFn(entry.repoRoot, remoteRef))
         ? remoteRef
         : 'HEAD';
 
-    const baseSha = await gitRevParse(entry.repoRoot, targetRef);
+    const baseSha = await this.gitRevParseFn(entry.repoRoot, targetRef);
     let page: PageData | null = null;
     let rawMarkdown = '';
 
@@ -170,8 +178,8 @@ export class DraftService {
     if (!page) {
       page = await this.readPageAtRefFn(wiki, slug, targetRef);
       if (page?.kind === 'doc') {
-        const repoRel = buildRepoRelIndexPath(entry.subPath, slug);
-        rawMarkdown = (await gitShow(entry.repoRoot, targetRef, repoRel)) ?? '';
+        rawMarkdown =
+          (await readRefArticleMarkdown(entry.repoRoot, targetRef, entry.subPath, slug, this.gitShowFn)) ?? '';
       }
     }
 
@@ -317,9 +325,18 @@ async function findDiskArticlePath(wikiRoot: string, slug: string): Promise<stri
   return undefined;
 }
 
-function buildRepoRelIndexPath(subPath: string, slug: string): string {
-  const parts = [subPath === '.' ? '' : subPath, slug, 'index.md'].filter(Boolean);
-  return parts.join('/');
+async function readRefArticleMarkdown(
+  repoRoot: string,
+  ref: string,
+  subPath: string,
+  slug: string,
+  showFn: typeof gitShow = gitShow,
+): Promise<string | undefined> {
+  const prefix = subPath === '.' ? '' : subPath;
+  for (const name of ['index.mdx', 'index.md', 'README.mdx', 'README.md']) {
+    const repoRel = [prefix, slug, name].filter(Boolean).join('/');
+    const text = await showFn(repoRoot, ref, repoRel);
+    if (text !== undefined) return text;
+  }
+  return undefined;
 }
-
-export type { DocData };

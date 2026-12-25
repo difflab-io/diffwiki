@@ -677,4 +677,46 @@ describe('given the Hono /api/* application', () => {
       expect.objectContaining({ actor: 'di-actor' }),
     );
   });
+
+  it('given a learning draft backed by index.mdx, when reading via GET /api/drafts/:wiki/*, then returns the parsed mdx markdown body', async () => {
+    // Arrange
+    const app = makeTestApp({
+      draft: {
+        resolveDraftRef: vi.fn(async () => ({
+          scope: 'learning' as const,
+          branch: 'learning/mdx-topic',
+          topic: 'mdx-topic',
+          prNumber: 7,
+        })),
+        gitRevParse: vi.fn(async (_repoRoot, ref) => (ref === 'refs/heads/learning/mdx-topic' ? 'abc1234' : undefined)),
+        gitShow: vi.fn(async (_repoRoot, _ref, repoRel) =>
+          repoRel === 'recipes/mdx-guide/index.mdx'
+            ? '---\ntitle: MDX Guide\n---\n\n# MDX Guide\n\nMDX body.'
+            : undefined,
+        ),
+        readPageAtRef: vi.fn(async () => ({
+          kind: 'doc' as const,
+          wiki: 'notes',
+          slug: 'recipes/mdx-guide',
+          title: 'MDX Guide',
+          tags: [],
+          html: '<p>MDX body.</p>',
+          toc: [],
+          path: '/notes/recipes/mdx-guide',
+          graph: { focus: 'notes/recipes/mdx-guide', nodes: [], edges: [] },
+        })),
+      },
+    });
+
+    // Act
+    const res = await app.request('/api/drafts/notes/recipes/mdx-guide?scope=learning&topic=mdx-topic');
+
+    // Assert
+    expect(res.status).toBe(200);
+    const payload = await res.json();
+    expect(payload.title).toBe('MDX Guide');
+    expect(payload.body).toContain('MDX body.');
+    expect(payload.baseSha).toBe('abc1234');
+    expect(payload.prNumber).toBe(7);
+  });
 });
