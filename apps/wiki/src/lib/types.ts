@@ -1,14 +1,25 @@
 import type {
   Audience,
+  DiscardResult,
   DocData,
+  DraftBranchInfo,
+  DraftListResult,
+  DraftSelector,
   GraphEdge,
   GraphNode,
   HomeCard,
+  LearningPrInfo,
   LinkGraph,
   ListingEntry,
   LocalGraph,
+  MetaRecordSnapshot,
   NodeMeta,
+  OverlapInfo,
   PageData,
+  PageMetaChange,
+  PageRevisionSnapshot,
+  PageRevisionSummary,
+  PublishPageResult,
   PublishStatus,
   SiteConfig,
   SiteCopyright,
@@ -22,15 +33,26 @@ import type {
 
 export type {
   Audience,
+  DiscardResult,
   DocData,
+  DraftBranchInfo,
+  DraftListResult,
+  DraftSelector,
   GraphEdge,
   GraphNode,
   HomeCard,
+  LearningPrInfo,
   LinkGraph,
   ListingEntry,
   LocalGraph,
+  MetaRecordSnapshot,
   NodeMeta,
+  OverlapInfo,
   PageData,
+  PageMetaChange,
+  PageRevisionSnapshot,
+  PageRevisionSummary,
+  PublishPageResult,
   PublishStatus,
   SiteConfig,
   SiteCopyright,
@@ -68,4 +90,25 @@ export interface AppHealthResponse {
   version: string;
   home: string;
   status: HomeVersionStatus;
+}
+
+export interface DraftPageSnapshot {
+  page: PageData;
+  rawMarkdown: string;
+  body: string;
+  title: string;
+  branch: string;
+  scope: 'personal' | 'learning' | 'branch';
+  prNumber?: number;
+  baseSha?: string;
+}
+
+export interface SaveDraftResponse {
+  branch: string;
+  scope: 'personal' | 'learning' | 'branch';
+  prNumber?: number;
+  prUrl?: string;
+  commitSha?: string;
+  baseSha?: string;
+  doc: PageData | null;
 }

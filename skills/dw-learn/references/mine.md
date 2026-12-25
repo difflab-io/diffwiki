@@ -16,8 +16,11 @@ Use `dw-remember` routing (`references/routing.md` in `dw-remember`):
 - Route each candidate to a **writable** wiki (`writable: true`) and organize reusable topics as nested folders (`<wiki>/<topic>/<subtopic>`) — e.g. `personal/react/tanstack`, `personal/python/pydantic`, `personal/typescript/vitest`.
 - Never target a read-only wiki (`writable: false`).
 
-## 3. Dedupe via `dw-recall`
-For each candidate, run `dw-recall` (`diffwiki search query "<keywords>"`). If an existing entry in a writable wiki already covers the topic, mark the candidate `UPDATE (<wiki>:<slug>)` instead of `CREATE`.
+## 3. Dedupe via `dw-recall` and open learning PRs
+For each candidate:
+1. Run `dw-recall` (`diffwiki search query "<keywords>"`) to check published articles on `main`.
+2. Inspect open drafts and rolling learning PRs on target writable wikis via `diffwiki draft list <wiki> --json`.
+3. If an existing published article or open `learning/<topic>` draft already covers the topic, mark the candidate `UPDATE (<wiki>:<slug>)` and attach it to that existing topic rather than creating a duplicate page or duplicate PR.
 
 ## 4. Propose candidates upfront (Approval Gate)
 Before drafting any templates or calling `dw-remember`, check whether auto-drafting is authorized:
@@ -26,23 +29,28 @@ Before drafting any templates or calling `dw-remember`, check whether auto-draft
 
 ```text
 Proposed learning candidates:
-  #  Action  Target Wiki Path         Shape              Title — Summary (Source)
-  1  CREATE  personal/react/tanstack  recipe             Query Invalidation — Invalidate query keys after mutations (session msg #14)
-  2  UPDATE  personal/python/pydantic recipe-with-steps  Custom Validators — Validate cross-field constraints in v2 (.difflab/reviews/...)
-  3  CREATE  personal/ai/agents       guide              Diagram-First Plans — Prefer Mermaid diagrams over prose (.difflab/plans/.../revisions/1.md)
+  #  Action  Target Wiki Path         Scope                   Shape              Title — Summary (Source)
+  1  CREATE  personal/react/tanstack  --personal              recipe             Query Invalidation — Invalidate query keys after mutations (session msg #14)
+  2  UPDATE  team/python/pydantic     --learning python       recipe-with-steps  Custom Validators — Validate cross-field constraints in v2 (.difflab/reviews/...)
+  3  CREATE  personal/ai/agents       --personal              guide              Diagram-First Plans — Prefer Mermaid diagrams over prose (.difflab/plans/.../revisions/1.md)
 ```
 
 Ask the user to:
 1. **Select** one or more candidates (e.g. `1, 3`, `all`, or `none`),
-2. **Adjust** any proposed target wiki/folder path if desired (since folder nesting is a matter of taste), and
+2. **Adjust** any proposed target wiki/folder path or draft scope (`--personal` vs `--learning <topic>`) if desired, and
 3. **Propose additional specific topics** they want captured from the session.
 
 Wait for the user's reply. If the user adds custom topics or changes a target path, incorporate those selections before proceeding.
 
-## 5. Draft approved candidates via `dw-remember`
+## 5. Draft approved candidates (and push topic PRs when scoped to `--learning`)
 For each approved candidate (and any user-added topic):
-- Invoke `dw-remember` with the approved `<wiki>[/<subpath>]:<Title>`, shape, and original evidence packet + colocated `.meta/` carryover links (`status: draft`).
-- Ensure each article's colocated `.meta/` record uses the matching `category: meta` template (`session-learning`, `pr-learning`, `codebase-learning`, `external-source-learning`, `incident-learning`) with `--title`, verbatim quotes, Before/After snippets from commits or `.difflab/plans/*/revisions/*.md`, a conceptual `## Implication` (never an article list), readable Markdown links in bottom `## References`, and `diffwiki meta deprecate` whenever an UPDATE overturns earlier guidance.
+- **Local/personal drafts (`--personal`):** Author via `dw-remember` or `diffwiki draft create|update "<wiki[/subpath]>:<target>" --personal`. Commits stay on `user/<username>` without opening a learning PR.
+- **Shared rolling topic PRs (`--learning <topic>`):** Author into the topic's managed worktree via `diffwiki draft create|update "<wiki[/subpath]>:<target>" --learning <topic>`. Read existing edits on that branch first and preserve any human-authored commits — never force-push or clobber human edits.
+- **Commit Git-tracked learning records:** Allocate and fill the matching tracked `category: meta` template (`session-learning`, `pr-learning`, `codebase-learning`, `external-source-learning`, `incident-learning`) under `<slug>/.meta/records/` with `--title`, verbatim quotes, Before/After snippets from commits or `.difflab/plans/*/revisions/*.md`, a conceptual `## Implication` (never an article list), readable Markdown links in bottom `## References`, and `diffwiki meta deprecate` whenever an UPDATE overturns earlier guidance. Keep raw session transcripts and binary attachments in `.meta/local/` or `.meta/attachments/` (Git-ignored).
+- **Push rolling learning PRs (for `--learning <topic>` candidates on remote wikis):** After drafting all approved candidates in a topic and running `diffwiki meta reindex <wiki>`, push with structured commit trailers:
+  ```bash
+  diffwiki push -w <wiki> --learning <topic> --session "<session-id>" --source local --json
+  ```
 - Ensure `dw-author` and `dw-reviewer` follow `references/technical-writing-guide.md`:
   1. Use `/simple-english` (simple language, short sentences, unambiguous domain diction).
   2. Keep artifacts as terse as possible.
@@ -53,4 +61,4 @@ For each approved candidate (and any user-added topic):
 - Cap a single batch pass at ~8 drafts unless the user selected more.
 
 ## 6. Summarize and lint
-List the transcript and metadata records captured plus the drafts created/updated (with their target wiki paths), then run `diffwiki lint -w <touched wikis>` and report health.
+List the transcript and metadata records captured, the drafts created/updated (with their target wiki paths and `--personal` vs `--learning <topic>` PR URLs), then run `diffwiki lint -w <touched wikis>` and report health.

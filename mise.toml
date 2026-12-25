@@ -12,7 +12,7 @@ bun = "1.4.2"
 node = "24"
 ripgrep = "latest"
 fzf = "latest"
-"npm:@tobilu/qmd" = "2.5.3"
+"npm:@tobilu/qmd" = { version = "2.5.3", trust_policy_excludes = ["stdout-update@4.1.2"] }
 
 [monorepo]
 config_roots = ["apps/*", "libs/*", "e2e/*"]
@@ -493,3 +493,9 @@ run = 'echo "Completed browser E2E specs. Inspect retained outputs under e2e/out
 description = "Run fast @smoke browser end-to-end tests"
 depends = ["//e2e/wiki:smoke"]
 run = 'echo "Completed @smoke E2E specs."'
+
+[tasks."e2e:live"]
+description = "Run live GitHub E2E specs against DIFFWIKI_E2E_REPO (default difflab-io/diffwiki-e2e)"
+env = { DIFFWIKI_LIVE_E2E = "1" }
+depends = ["//e2e/live:test"]
+run = 'echo "Completed live GitHub E2E specs. Inspect retained outputs under e2e/outputs/live/."'

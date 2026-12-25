@@ -1,23 +1,331 @@
 <script lang="ts">
-  import { Badge } from '@cloudvoyant/helical-svelte';
-  import { TableOfContents } from '@diffwiki/ui';
-  import type { PageData } from '$lib/types';
+  import { onDestroy, untrack } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import { Badge, Button } from '@cloudvoyant/helical-svelte';
+  import { ArticleEditor } from '@diffwiki/ui';
+  import {
+    discardDraftPage,
+    IS_STATIC,
+    loadDraftPage,
+    loadDrafts,
+    loadPage,
+    loadPageHistory,
+    loadPageRevision,
+    loadWikis,
+    publishDraftPage,
+    saveDraftPage,
+  } from '$lib/data-source';
+  import {
+    hrefWithLens,
+    hrefWithRev,
+    lensFromParams,
+    lensKey,
+    workspace,
+    type DraftLensValue,
+  } from '$lib/page-workspace.svelte';
+  import type { DraftPageSnapshot, DraftSelector, PageData, PublishPageResult } from '$lib/types';
   import ArticleBody from './ArticleBody.svelte';
   import DirListing from './DirListing.svelte';
-  import KnowledgeGraph from './KnowledgeGraph.svelte';
   import PageLayout from './PageLayout.svelte';
 
   let { pageData }: { pageData: PageData } = $props();
 
-  const tocItems = $derived(
-    pageData.kind === 'doc'
-      ? pageData.toc.map((item) => ({
-          value: item.slug,
-          label: item.text,
-          depth: item.depth,
-        }))
-      : [],
+  let currentPage = $state<PageData | null>(null);
+  let draftSnap = $state<DraftPageSnapshot | null>(null);
+  let editorError = $state<string | null>(null);
+  let statusBanner = $state<string | null>(null);
+  let revError = $state<string | null>(null);
+
+  const urlLens = $derived<DraftLensValue>(IS_STATIC ? 'published' : lensFromParams(page.url.searchParams));
+  const urlRev = $derived<string | null>(IS_STATIC ? null : page.url.searchParams.get('rev'));
+  const urlLensKey = $derived(lensKey(urlLens));
+
+  const activeLens = $derived(workspace.activeLens);
+  const snapshot = $derived(workspace.revisionSnapshot);
+  const viewingRev = $derived(workspace.activeRev !== null && snapshot !== null);
+
+  const basePage = $derived<PageData>(
+    activeLens !== 'published' && draftSnap?.page ? draftSnap.page : (currentPage ?? pageData),
   );
+
+  const view = $derived.by(() => {
+    if (basePage.kind !== 'doc') return null;
+    if (viewingRev && snapshot) {
+      const { title, html, tags, toc, updated } = snapshot.doc;
+      return { ...basePage, title, html, tags, toc, updated };
+    }
+    return basePage;
+  });
+
+  const tocItems = $derived(
+    view ? view.toc.map((item) => ({ value: item.slug, label: item.text, depth: item.depth })) : [],
+  );
+
+  const activeEditSelector = $derived<DraftSelector>(activeLens === 'published' ? { scope: 'personal' } : activeLens);
+
+  const drafts = $derived(workspace.drafts);
+  const pageOverlaps = $derived(drafts && view ? drafts.overlaps.filter((o) => o.slug === view.slug) : []);
+
+  const editorTargetLabel = $derived.by(() => {
+    if (draftSnap) {
+      return draftSnap.prNumber
+        ? `Learning PR #${draftSnap.prNumber} (${draftSnap.branch})`
+        : `${draftSnap.scope === 'personal' ? 'Personal draft' : 'Draft'}: ${draftSnap.branch}`;
+    }
+    if (activeLens === 'published') {
+      return drafts ? `Personal draft: ${drafts.personal.branch}` : 'Personal draft';
+    }
+    if (activeLens.scope === 'learning') return `Learning draft: learning/${activeLens.topic}`;
+    if (activeLens.scope === 'pr') return `Learning PR #${activeLens.prNumber}`;
+    if (activeLens.scope === 'branch') return `Branch: ${activeLens.branch}`;
+    return drafts ? `Personal draft: ${drafts.personal.branch}` : 'Personal draft';
+  });
+
+  // Register / clear the shared workspace for doc vs listing routes.
+  $effect(() => {
+    const incoming = pageData;
+    untrack(() => {
+      currentPage = incoming;
+      draftSnap = null;
+      editorError = null;
+      statusBanner = null;
+      workspace.editing = false;
+      if (incoming.kind !== 'doc') {
+        workspace.clear();
+        return;
+      }
+      workspace.register(
+        { wiki: incoming.wiki, slug: incoming.slug },
+        { selectLens, selectRevision, clearRevision, startEditing, handleDiscard, handlePublish },
+      );
+      workspace.activeLens = 'published';
+      workspace.activeRev = null;
+      workspace.revisionSnapshot = null;
+    });
+    if (IS_STATIC || incoming.kind !== 'doc') {
+      workspace.writable = false;
+      workspace.drafts = null;
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([loadWikis(), loadDrafts(incoming.wiki)])
+      .then(([wikisRes, draftList]) => {
+        if (cancelled) return;
+        workspace.writable = Boolean(wikisRes.wikis.find((w) => w.slug === incoming.wiki)?.writable);
+        workspace.drafts = draftList;
+      })
+      .catch(() => {
+        if (cancelled) return;
+        workspace.writable = false;
+        workspace.drafts = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  // Mirror graph + TOC into the right sidebar.
+  $effect(() => {
+    if (!view) return;
+    workspace.graph = view.graph;
+    workspace.tocItems = tocItems;
+  });
+
+  // Hydrate the draft lens from the URL.
+  $effect(() => {
+    const key = urlLensKey;
+    const lens = urlLens;
+    const doc = pageData;
+    if (IS_STATIC || doc.kind !== 'doc') return;
+    untrack(() => {
+      if (lensKey(workspace.activeLens) === key && (key === 'published' || draftSnap)) return;
+      void applyLens(doc.wiki, doc.slug, lens);
+    });
+  });
+
+  // Hydrate the historical revision from the URL.
+  $effect(() => {
+    const sha = urlRev;
+    const doc = pageData;
+    if (IS_STATIC || doc.kind !== 'doc') return;
+    untrack(() => {
+      if (sha === workspace.activeRev) return;
+      void applyRev(doc.wiki, doc.slug, sha);
+    });
+  });
+
+  // Load the commit timeline when the History tab opens.
+  $effect(() => {
+    const doc = pageData;
+    if (IS_STATIC || doc.kind !== 'doc') return;
+    if (!(workspace.rightSidebarOpen && workspace.rightTab === 'history')) return;
+    untrack(() => {
+      if (workspace.revisions.length > 0 || workspace.loadingHistory) return;
+      void loadHistory(doc.wiki, doc.slug);
+    });
+  });
+
+  onDestroy(() => workspace.clear());
+
+  async function applyLens(wiki: string, slug: string, lens: DraftLensValue): Promise<void> {
+    workspace.activeLens = lens;
+    workspace.editing = false;
+    editorError = null;
+    if (lens === 'published') {
+      draftSnap = null;
+      const fresh = await loadPage(wiki, slug);
+      if (fresh) currentPage = fresh;
+      return;
+    }
+    draftSnap = await loadDraftPage(wiki, slug, lens);
+  }
+
+  async function applyRev(wiki: string, slug: string, sha: string | null): Promise<void> {
+    workspace.activeRev = sha;
+    revError = null;
+    if (!sha) {
+      workspace.revisionSnapshot = null;
+      return;
+    }
+    workspace.editing = false;
+    workspace.rightSidebarOpen = true;
+    workspace.rightTab = 'history';
+    try {
+      const snap = await loadPageRevision(wiki, slug, sha);
+      if (workspace.activeRev !== sha) return;
+      workspace.revisionSnapshot = snap;
+      if (!snap) revError = 'Revision snapshot could not be loaded.';
+    } catch (err: unknown) {
+      workspace.revisionSnapshot = null;
+      revError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function loadHistory(wiki: string, slug: string): Promise<void> {
+    workspace.loadingHistory = true;
+    workspace.historyError = null;
+    try {
+      workspace.revisions = await loadPageHistory(wiki, slug);
+    } catch (err: unknown) {
+      workspace.historyError = err instanceof Error ? err.message : String(err);
+    } finally {
+      workspace.loadingHistory = false;
+    }
+  }
+
+  function navigate(href: string): Promise<void> {
+    return goto(href, { noScroll: true, keepFocus: true });
+  }
+
+  async function selectLens(lens: DraftLensValue): Promise<void> {
+    statusBanner = null;
+    await navigate(hrefWithLens(page.url, lens));
+  }
+
+  async function selectRevision(sha: string): Promise<void> {
+    await navigate(hrefWithRev(page.url, sha));
+  }
+
+  async function clearRevision(): Promise<void> {
+    await navigate(hrefWithRev(page.url, null));
+  }
+
+  async function startEditing(): Promise<void> {
+    if (pageData.kind !== 'doc' || !workspace.writable) return;
+    editorError = null;
+    statusBanner = null;
+    if (!draftSnap || activeLens === 'published') {
+      draftSnap = await loadDraftPage(pageData.wiki, pageData.slug, activeEditSelector);
+    }
+    workspace.editing = true;
+  }
+
+  async function handleSave(draft: { title: string; body: string; message?: string }): Promise<void> {
+    if (pageData.kind !== 'doc') return;
+    workspace.saving = true;
+    editorError = null;
+    try {
+      const selector = activeEditSelector;
+      const saved = await saveDraftPage(pageData.wiki, pageData.slug, {
+        title: draft.title,
+        body: draft.body,
+        selector,
+        baseSha: draftSnap?.baseSha,
+        message: draft.message,
+      });
+      workspace.drafts = await loadDrafts(pageData.wiki);
+      draftSnap = await loadDraftPage(pageData.wiki, pageData.slug, selector);
+      workspace.activeLens = selector;
+      workspace.editing = false;
+      workspace.revisions = [];
+      await navigate(hrefWithLens(page.url, selector));
+      statusBanner = saved.prNumber
+        ? `Saved to ${saved.branch} (PR #${saved.prNumber}).`
+        : `Saved draft to ${saved.branch}.`;
+    } catch (err: unknown) {
+      editorError = err instanceof Error ? err.message : String(err);
+    } finally {
+      workspace.saving = false;
+    }
+  }
+
+  async function returnToPublished(): Promise<void> {
+    if (pageData.kind !== 'doc') return;
+    workspace.drafts = await loadDrafts(pageData.wiki);
+    workspace.activeLens = 'published';
+    workspace.editing = false;
+    workspace.revisions = [];
+    draftSnap = null;
+    const fresh = await loadPage(pageData.wiki, pageData.slug);
+    if (fresh) currentPage = fresh;
+    await navigate(hrefWithLens(page.url, 'published'));
+  }
+
+  async function handleDiscard(): Promise<void> {
+    const lens = workspace.activeLens;
+    if (pageData.kind !== 'doc' || lens === 'published' || workspace.discarding) return;
+    workspace.discarding = true;
+    editorError = null;
+    try {
+      const res = await discardDraftPage(pageData.wiki, pageData.slug, lens);
+      await returnToPublished();
+      statusBanner = res.prClosed
+        ? `Discarded ${res.slug} from ${res.branch} and closed PR #${res.prNumber}.`
+        : `Discarded ${res.slug} from ${res.branch}.`;
+    } catch (err: unknown) {
+      editorError = err instanceof Error ? err.message : String(err);
+    } finally {
+      workspace.discarding = false;
+    }
+  }
+
+  async function handlePublish(): Promise<void> {
+    const lens = workspace.activeLens;
+    if (pageData.kind !== 'doc' || lens === 'published' || workspace.publishing) return;
+    workspace.publishing = true;
+    editorError = null;
+    try {
+      const result = await publishDraftPage(pageData.wiki, pageData.slug, { selector: lens });
+      await returnToPublished();
+      statusBanner = publishMessage(result);
+    } catch (err: unknown) {
+      editorError = err instanceof Error ? err.message : String(err);
+    } finally {
+      workspace.publishing = false;
+    }
+  }
+
+  function publishMessage(result: PublishPageResult): string {
+    if (result.status === 'pending-review') {
+      return `Opened publish PR #${result.prNumber} awaiting review (${result.prUrl ?? ''}).`;
+    }
+    const rec =
+      result.reconciledLearningBranches.length > 0
+        ? ` Reconciled ${result.reconciledLearningBranches.join(', ')}.`
+        : '';
+    return `Published ${result.slug} to main.${rec}`;
+  }
 
   function formatDate(iso: string): string {
     const d = new Date(iso);
@@ -25,35 +333,129 @@
       ? iso
       : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   }
+
+  const notice = 'mb-4 border-l-2 px-3 py-1.5 text-xs';
 </script>
 
-{#if pageData.kind === 'listing'}
+{#if basePage.kind === 'listing'}
   <PageLayout>
-    <DirListing title={pageData.title} entries={pageData.entries} />
+    <DirListing title={basePage.title} entries={basePage.entries} />
   </PageLayout>
-{:else}
+{:else if view}
   <PageLayout>
-    {#snippet aside()}
-      <KnowledgeGraph graph={pageData.graph} />
-      <TableOfContents items={tocItems} />
-    {/snippet}
-
-    <h1 class="mb-3 text-3xl font-bold tracking-tight">{pageData.title}</h1>
-
-    {#if pageData.updated}
-      <p class="mb-4 text-xs text-muted-foreground">Updated {formatDate(pageData.updated)}</p>
+    {#if viewingRev && snapshot}
+      {@const rev = snapshot.revision}
+      <div
+        class="mb-6 flex flex-wrap items-center justify-between gap-2 border-y border-border py-2 text-xs text-muted-foreground"
+        data-testid="history-revision-detail"
+      >
+        <span class="min-w-0">
+          <code class="font-mono text-foreground">{rev.shortSha}</code>
+          · {rev.authorName} · {formatDate(rev.date)}
+          {#if rev.prNumber}· PR #{rev.prNumber}{/if}
+          · Path at commit: <span class="font-mono">{rev.historicalDir}</span>
+        </span>
+        <Button
+          variant="text"
+          size="sm"
+          class="h-7 rounded-sm px-2 text-xs"
+          onclick={clearRevision}
+          data-testid="history-return-latest"
+        >
+          Return to latest
+        </Button>
+      </div>
+    {:else if revError && workspace.activeRev}
+      <div class="{notice} border-destructive text-destructive" role="alert">{revError}</div>
     {/if}
 
-    {#if pageData.tags.length > 0}
-      <div class="mb-6 flex flex-wrap gap-2" data-testid="article-tags">
-        {#each pageData.tags as tag (tag)}
-          <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
-        {/each}
+    {#if statusBanner}
+      <div class="{notice} border-primary text-foreground" role="status" data-testid="article-status-banner">
+        {statusBanner}
       </div>
     {/if}
 
-    {#key `${pageData.wiki}/${pageData.slug}`}
-      <ArticleBody html={pageData.html} />
-    {/key}
+    {#if editorError && !workspace.editing}
+      <div class="{notice} border-destructive text-destructive" role="alert" data-testid="article-error-banner">
+        {editorError}
+      </div>
+    {/if}
+
+    {#if !IS_STATIC && drafts && !viewingRev}
+      {#if drafts.personal.outOfDate}
+        <div
+          class="{notice} border-amber-500 text-amber-900 dark:text-amber-200"
+          role="status"
+          data-testid="personal-out-of-date-banner"
+        >
+          Your personal branch <code>{drafts.personal.branch}</code> is behind <code>{drafts.baseBranch}</code>. Run
+          <code>diffwiki pull</code> to rebase.
+        </div>
+      {/if}
+      {#if pageOverlaps.length > 0}
+        <div
+          class="{notice} border-amber-500 text-amber-900 dark:text-amber-200"
+          role="status"
+          data-testid="draft-overlap-banner"
+        >
+          This page has overlapping drafts across: {pageOverlaps[0].branches.join(', ')}. Select the exact draft from
+          the version menu before editing or publishing.
+        </div>
+      {/if}
+    {/if}
+
+    {#if activeLens !== 'published' && !viewingRev}
+      <div class="mb-3">
+        <Badge
+          variant="outline"
+          class="rounded-full text-[11px] text-muted-foreground"
+          data-testid="active-draft-badge"
+        >
+          Draft ({draftSnap?.branch ?? activeLens.scope})
+        </Badge>
+      </div>
+    {/if}
+
+    {#if !workspace.editing}
+      <h1 class="mb-2 text-3xl font-bold tracking-tight">{view.title}</h1>
+
+      {#if view.updated}
+        <p class="mb-4 text-xs text-muted-foreground">Updated {formatDate(view.updated)}</p>
+      {/if}
+
+      {#if view.tags.length > 0}
+        <div class="mb-6 flex flex-wrap gap-2" data-testid="article-tags">
+          {#each view.tags as tag (tag)}
+            <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
+          {/each}
+        </div>
+      {/if}
+    {/if}
+
+    {#if workspace.editing}
+      <ArticleEditor
+        title={draftSnap?.title ?? view.title}
+        body={draftSnap?.body ?? ''}
+        previewHtml={view.html}
+        targetLabel={editorTargetLabel}
+        saving={workspace.saving}
+        error={editorError}
+        onSave={handleSave}
+        onCancel={() => {
+          workspace.editing = false;
+          editorError = null;
+        }}
+      />
+    {:else if viewingRev && snapshot}
+      {#key snapshot.revision.sha}
+        <div data-testid="history-revision-prose">
+          <ArticleBody html={view.html} />
+        </div>
+      {/key}
+    {:else}
+      {#key `${view.wiki}/${view.slug}:${activeLens === 'published' ? 'pub' : (draftSnap?.baseSha ?? 'draft')}`}
+        <ArticleBody html={view.html} />
+      {/key}
+    {/if}
   </PageLayout>
 {/if}

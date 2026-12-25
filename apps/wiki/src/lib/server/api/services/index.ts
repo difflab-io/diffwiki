@@ -1,5 +1,13 @@
 // api -------------------------------------------------------------------------
 
+export {
+  DraftService,
+  draftService,
+  type DraftPageSnapshot,
+  type DraftServiceOptions,
+  type SaveDraftInput,
+  type SaveDraftResponse,
+} from './draft';
 export { HealthService, healthService, type AppHealthResponse, type HealthServiceOptions } from './health';
 export {
   SearchService,

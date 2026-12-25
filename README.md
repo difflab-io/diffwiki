@@ -4,7 +4,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/difflab-io/diffwiki)](https://github.com/difflab-io/diffwiki/releases)
 [![CI](https://github.com/difflab-io/diffwiki/actions/workflows/on-merge.yml/badge.svg)](https://github.com/difflab-io/diffwiki/actions/workflows/on-merge.yml)
 [![Docs](https://img.shields.io/badge/docs-difflab--io.github.io-blue)](https://difflab-io.github.io/diffwiki/)
-[![License: MIT](https://img.shields.io/npm/l/diffwiki)](https://github.com/difflab-io/diffwiki)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 diffwiki is a git-native knowledge base: each wiki maps directly to one Git repository (or a subdirectory inside one), with zero-config URL loading, push-permission-aware editability, full-text search, and a local SvelteKit web UI.
 

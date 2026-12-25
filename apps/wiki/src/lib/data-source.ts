@@ -2,7 +2,23 @@ import { base } from '$app/paths';
 import { clearGraphLayoutCache } from 'diffwiki-graph/client';
 import { rankDocs, type SearchDoc } from 'diffwiki-search/bm25';
 import type { SearchMode } from 'diffwiki-search';
-import type { AppHealthResponse, LinkGraph, PageData, SearchResultItem, SiteConfig, WikiInfo, WikiTree } from './types';
+import type {
+  AppHealthResponse,
+  DiscardResult,
+  DraftListResult,
+  DraftPageSnapshot,
+  DraftSelector,
+  LinkGraph,
+  PageData,
+  PageRevisionSnapshot,
+  PageRevisionSummary,
+  PublishPageResult,
+  SaveDraftResponse,
+  SearchResultItem,
+  SiteConfig,
+  WikiInfo,
+  WikiTree,
+} from './types';
 
 // types -----------------------------------------------------------------------
 
@@ -147,6 +163,154 @@ export function loadPage(wiki: string, slug: string, fetchFn: typeof fetch = fet
   });
 }
 
+export function loadPageHistory(
+  wiki: string,
+  slug: string,
+  limit = 50,
+  fetchFn: typeof fetch = fetch,
+): Promise<PageRevisionSummary[]> {
+  if (IS_STATIC) return Promise.resolve([]);
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  return readApiJson<{ revisions: PageRevisionSummary[] }>(
+    `/api/doc/${encodedWiki}${encodedSlug}/history?limit=${limit}`,
+    fetchFn,
+  ).then((res) => res.revisions);
+}
+
+export function loadPageRevision(
+  wiki: string,
+  slug: string,
+  sha: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<PageRevisionSnapshot | null> {
+  if (IS_STATIC) return Promise.resolve(null);
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  return readApiJson<PageRevisionSnapshot>(
+    `/api/doc/${encodedWiki}${encodedSlug}/revisions/${encodeURIComponent(sha)}`,
+    fetchFn,
+  ).catch((err: unknown) => {
+    if (err instanceof DataFetchError && err.status === 404) return null;
+    throw err;
+  });
+}
+
+export function loadDrafts(
+  wiki: string,
+  opts?: { scope?: 'all' | 'personal' | 'learning'; topic?: string; fetch?: boolean },
+  fetchFn: typeof fetch = fetch,
+): Promise<DraftListResult | null> {
+  if (IS_STATIC) return Promise.resolve(null);
+  const params = new URLSearchParams();
+  if (opts?.scope) params.set('scope', opts.scope);
+  if (opts?.topic) params.set('topic', opts.topic);
+  if (opts?.fetch) params.set('fetch', '1');
+  const qs = params.toString();
+  return readApiJson<DraftListResult>(`/api/drafts/${encodeURIComponent(wiki)}${qs ? `?${qs}` : ''}`, fetchFn).catch(
+    (err: unknown) => {
+      if (err instanceof DataFetchError && (err.status === 403 || err.status === 404)) return null;
+      throw err;
+    },
+  );
+}
+
+export function loadDraftPage(
+  wiki: string,
+  slug: string,
+  selector: DraftSelector,
+  fetchFn: typeof fetch = fetch,
+): Promise<DraftPageSnapshot | null> {
+  if (IS_STATIC) return Promise.resolve(null);
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const qs = selectorToQuery(selector);
+  return readApiJson<DraftPageSnapshot>(`/api/drafts/${encodedWiki}${encodedSlug}?${qs}`, fetchFn).catch(
+    (err: unknown) => {
+      if (err instanceof DataFetchError && err.status === 404) return null;
+      throw err;
+    },
+  );
+}
+
+export async function saveDraftPage(
+  wiki: string,
+  slug: string,
+  input: {
+    title?: string;
+    body: string;
+    tags?: string[];
+    selector?: DraftSelector;
+    baseSha?: string;
+    message?: string;
+  },
+  fetchFn: typeof fetch = fetch,
+): Promise<SaveDraftResponse> {
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}${encodedSlug}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    code?: string;
+  } & Partial<SaveDraftResponse>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug}`, payload);
+  invalidateGraphCache();
+  return payload as SaveDraftResponse;
+}
+
+export async function discardDraftPage(
+  wiki: string,
+  slug: string,
+  selector: DraftSelector,
+  fetchFn: typeof fetch = fetch,
+): Promise<DiscardResult> {
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const qs = selectorToQuery(selector);
+  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}${encodedSlug}?${qs}`, {
+    method: 'DELETE',
+  });
+  const payload = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & Partial<DiscardResult>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug}`, payload);
+  invalidateGraphCache();
+  return payload as DiscardResult;
+}
+
+export async function publishDraftPage(
+  wiki: string,
+  slug: string,
+  input?: { selector?: DraftSelector; message?: string },
+  fetchFn: typeof fetch = fetch,
+): Promise<PublishPageResult> {
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}${encodedSlug}/publish`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input ?? {}),
+  });
+  const payload = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    code?: string;
+  } & Partial<PublishPageResult>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug}/publish`, payload);
+  invalidateGraphCache();
+  return payload as PublishPageResult;
+}
+
 export async function loadSearch(args: SearchArgs, fetchFn: typeof fetch = fetch): Promise<SearchResponse> {
   if (!IS_STATIC) {
     const params = new URLSearchParams();
@@ -184,6 +348,15 @@ export function loadSearchModes(fetchFn: typeof fetch = fetch): Promise<SearchMo
 
 let staticIndex: Promise<SearchDoc[]> | undefined;
 let cachedGraphPromise: Promise<LinkGraph> | undefined;
+
+function selectorToQuery(selector: DraftSelector): string {
+  const params = new URLSearchParams();
+  params.set('scope', selector.scope);
+  if (selector.scope === 'learning') params.set('topic', selector.topic);
+  if (selector.scope === 'pr') params.set('pr', String(selector.prNumber));
+  if (selector.scope === 'branch') params.set('branch', selector.branch);
+  return params.toString();
+}
 
 function basePrefix(): string {
   return base ? `${base.replace(/\/+$/, '')}/` : '/';

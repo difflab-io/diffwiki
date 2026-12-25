@@ -152,6 +152,31 @@ export interface ProjectContext {
   paths?: string[];
 }
 
+export type ContributionMode = 'contributors-only' | 'fork-pr' | 'read-only';
+
+/** Repository-level contribution policy from protected `origin/main:diffwiki.yaml`. */
+export interface ContributionsPolicy {
+  mode: ContributionMode;
+  /** Optional narrowing allowlist of handles or team slugs (e.g. "@alice", "@org/team"). */
+  contributors?: string[];
+}
+
+/** Topic-isolated rolling learning PR configuration from `diffwiki.yaml`. */
+export interface LearningPolicy {
+  /** Branch prefix for rolling topic PRs (default "learning/"). */
+  branchPrefix: string;
+  /** Map of topic slug -> path glob patterns (e.g. { recipes: ['recipes/**'] }). */
+  topics: Record<string, string[]>;
+}
+
+/** Result of evaluating protected `diffwiki.yaml` contribution policy for an actor. */
+export interface ContributionAccessResult {
+  allowed: boolean;
+  mode: ContributionMode;
+  requiresFork: boolean;
+  reason?: string;
+}
+
 /** Normalised repo-root `diffwiki.yaml` declaring one wiki root `path`. */
 export interface ProjectConfig {
   title?: string;
@@ -159,6 +184,8 @@ export interface ProjectConfig {
   path: string;
   site?: SiteConfig;
   context?: ProjectContext;
+  contributions?: ContributionsPolicy;
+  learning?: LearningPolicy;
 }
 
 /** A node in a wiki's article tree. Branches have `children`; leaves have `slug`. */
@@ -321,6 +348,129 @@ export interface ListingEntry {
 
 export type PageData =
   ({ kind: 'doc' } & DocData) | { kind: 'listing'; wiki: string; slug: string; title: string; entries: ListingEntry[] };
+
+// ── Version history & provenance snapshot types ──────────────────────────────
+
+export interface PageMetaChange {
+  path: string;
+  status: 'A' | 'M' | 'D';
+}
+
+export interface PageRevisionSummary {
+  sha: string;
+  shortSha: string;
+  authorName: string;
+  authorEmail: string;
+  date: string;
+  subject: string;
+  prNumber?: number;
+  historicalDir: string;
+  metaChanged: PageMetaChange[];
+}
+
+export interface MetaRecordSnapshot {
+  id: string;
+  path: string;
+  kind: string;
+  title?: string;
+  status: 'active' | 'deprecated';
+  capturedAt?: string;
+  body: string;
+  html: string;
+  changeInCommit?: 'A' | 'M' | 'D';
+}
+
+export interface PageRevisionSnapshot {
+  revision: PageRevisionSummary;
+  doc: DocData;
+  rawMarkdown: string;
+  metaRecords: MetaRecordSnapshot[];
+}
+
+// ── Drafts, rolling learning PRs, and single-page publish types ──────────────
+
+export type DraftSelector =
+  | { scope: 'personal' }
+  | { scope: 'learning'; topic: string }
+  | { scope: 'pr'; prNumber: number }
+  | { scope: 'branch'; branch: string };
+
+export interface ResolvedDraftRef {
+  scope: 'personal' | 'learning' | 'branch';
+  branch: string;
+  topic?: string;
+  prNumber?: number;
+  prUrl?: string;
+}
+
+export interface DraftBranchInfo {
+  branch: string;
+  ahead: number;
+  behind: number;
+  baseSha?: string;
+  changedSlugs: string[];
+  outOfDate: boolean;
+}
+
+export interface LearningPrInfo {
+  topic: string;
+  branch: string;
+  prNumber?: number;
+  prUrl?: string;
+  title?: string;
+  conflictFree: boolean;
+  baseSha?: string;
+  changedSlugs: string[];
+}
+
+export interface OverlapInfo {
+  slug: string;
+  branches: string[];
+  prNumbers: number[];
+}
+
+export interface DraftListResult {
+  wiki: string;
+  baseBranch: string;
+  personal: DraftBranchInfo;
+  learning: LearningPrInfo[];
+  overlaps: OverlapInfo[];
+}
+
+export interface LearningPushResult {
+  wiki: string;
+  topic: string;
+  branch: string;
+  commitSha?: string;
+  pushed: boolean;
+  prNumber?: number;
+  prUrl?: string;
+  prCreated: boolean;
+  mergedRemoteCommits: boolean;
+}
+
+export interface DiscardResult {
+  wiki: string;
+  slug: string;
+  branch: string;
+  action: 'reverted' | 'deleted';
+  commitSha?: string;
+  pushed: boolean;
+  prClosed: boolean;
+  prNumber?: number;
+}
+
+export interface PublishPageResult {
+  wiki: string;
+  slug: string;
+  sourceBranch: string;
+  prNumber?: number;
+  prUrl?: string;
+  status: 'published' | 'pending-review';
+  reconciledLearningBranches: string[];
+  rebasedPersonalBranch: boolean;
+  brokenLinkWarnings: string[];
+}
 
 // ── Knowledge graph view types (consumed by the wiki app + static exporter) ───
 

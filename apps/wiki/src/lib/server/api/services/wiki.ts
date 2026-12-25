@@ -4,17 +4,25 @@ import {
   buildNavTree,
   buildSiteConfig,
   buildWikis,
+  currentBranch,
+  findWiki,
   InvalidTargetError,
   LegacyMigrationRequiredError,
+  listPageHistory,
   openWikiByUrl,
+  readPageAtRef,
+  readPageRevision,
   refreshWiki,
   resolvePage,
+  resolvePublishedRef,
   showSystemEnabled,
   WikiAlreadyAddedError,
   WikiExistsError,
   WikiSourceNotFoundError,
   type LinkGraph,
   type PageData,
+  type PageRevisionSnapshot,
+  type PageRevisionSummary,
   type SiteConfig,
   type WikiEntry,
   type WikiInfo,
@@ -45,6 +53,12 @@ export interface WikiServiceOptions {
   readonly refreshWiki?: typeof refreshWiki;
   readonly invalidateLinkGraph?: typeof invalidateLinkGraph;
   readonly resolvePage?: typeof resolvePage;
+  readonly findWiki?: typeof findWiki;
+  readonly currentBranch?: typeof currentBranch;
+  readonly resolvePublishedRef?: typeof resolvePublishedRef;
+  readonly readPageAtRef?: typeof readPageAtRef;
+  readonly listPageHistory?: typeof listPageHistory;
+  readonly readPageRevision?: typeof readPageRevision;
   readonly buildLinkGraph?: typeof buildLinkGraph;
   readonly localGraph?: typeof localGraph;
   readonly buildSiteConfig?: typeof buildSiteConfig;
@@ -64,6 +78,12 @@ export class WikiService {
   private readonly refreshWikiFn: typeof refreshWiki;
   private readonly invalidateLinkGraphFn: typeof invalidateLinkGraph;
   private readonly resolvePageFn: typeof resolvePage;
+  private readonly findWikiFn: typeof findWiki;
+  private readonly currentBranchFn: typeof currentBranch;
+  private readonly resolvePublishedRefFn: typeof resolvePublishedRef;
+  private readonly readPageAtRefFn: typeof readPageAtRef;
+  private readonly listPageHistoryFn: typeof listPageHistory;
+  private readonly readPageRevisionFn: typeof readPageRevision;
   private readonly buildLinkGraphFn: typeof buildLinkGraph;
   private readonly localGraphFn: typeof localGraph;
   private readonly buildSiteConfigFn: typeof buildSiteConfig;
@@ -79,6 +99,12 @@ export class WikiService {
     this.refreshWikiFn = options.refreshWiki ?? refreshWiki;
     this.invalidateLinkGraphFn = options.invalidateLinkGraph ?? invalidateLinkGraph;
     this.resolvePageFn = options.resolvePage ?? resolvePage;
+    this.findWikiFn = options.findWiki ?? findWiki;
+    this.currentBranchFn = options.currentBranch ?? currentBranch;
+    this.resolvePublishedRefFn = options.resolvePublishedRef ?? resolvePublishedRef;
+    this.readPageAtRefFn = options.readPageAtRef ?? readPageAtRef;
+    this.listPageHistoryFn = options.listPageHistory ?? listPageHistory;
+    this.readPageRevisionFn = options.readPageRevision ?? readPageRevision;
     this.buildLinkGraphFn = options.buildLinkGraph ?? buildLinkGraph;
     this.localGraphFn = options.localGraph ?? localGraph;
     this.buildSiteConfigFn = options.buildSiteConfig ?? buildSiteConfig;
@@ -134,7 +160,22 @@ export class WikiService {
   }
 
   async readPage(wiki: string, slug: string): Promise<PageData | null> {
-    const page = await this.resolvePageFn(wiki, slug);
+    let page: PageData | null = null;
+    if (!this.isStatic()) {
+      const entry = await this.findWikiFn(wiki).catch(() => undefined);
+      if (entry) {
+        const branch = await this.currentBranchFn(entry.repoRoot).catch(() => undefined);
+        if (branch && (branch.startsWith('user/') || branch.startsWith('learning/'))) {
+          const pubRef = await this.resolvePublishedRefFn(entry).catch(() => undefined);
+          if (pubRef) {
+            page = await this.readPageAtRefFn(wiki, slug, pubRef).catch(() => null);
+          }
+        }
+      }
+    }
+    if (!page) {
+      page = await this.resolvePageFn(wiki, slug);
+    }
     this.logger.debug('read page', { wiki, slug, found: page != null });
     if (page?.kind !== 'doc') return page;
     const fullGraph = await this.buildLinkGraphFn();
@@ -142,6 +183,18 @@ export class WikiService {
       ...page,
       graph: this.localGraphFn(fullGraph, `${page.wiki}/${page.slug}`),
     };
+  }
+
+  async listPageHistory(wiki: string, slug: string, limit?: number): Promise<PageRevisionSummary[]> {
+    const revisions = await this.listPageHistoryFn(wiki, slug, { limit });
+    this.logger.debug('listed page history', { wiki, slug, count: revisions.length });
+    return revisions;
+  }
+
+  async readPageRevision(wiki: string, slug: string, sha: string): Promise<PageRevisionSnapshot | null> {
+    const snapshot = await this.readPageRevisionFn(wiki, slug, sha);
+    this.logger.debug('read page revision', { wiki, slug, sha, found: snapshot != null });
+    return snapshot;
   }
 
   async getLinkGraph(): Promise<LinkGraph> {

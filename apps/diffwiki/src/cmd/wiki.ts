@@ -1,5 +1,14 @@
 import type { Command } from 'commander';
-import { addWiki, initWiki, listWikis, refreshWiki, removeWiki, wikiGitStatus } from 'diffwiki-core';
+import {
+  addWiki,
+  initWiki,
+  listDrafts,
+  listWikis,
+  refreshWiki,
+  removeWiki,
+  resolveDefaultWiki,
+  wikiGitStatus,
+} from 'diffwiki-core';
 import { withErrors } from '../runtime';
 import { editAction } from './shared';
 
@@ -74,10 +83,28 @@ export function registerWikiCommands(program: Command): void {
     .description('Open a wiki or article in your editor (read-only wikis are rejected)')
     .argument('[target]', 'wiki slug or "wiki:slug" (default: cwd wiki or defaultWiki)')
     .option('--editor <cmd>', 'editor command (overrides config `editor`, $VISUAL, $EDITOR)')
-    .action(withErrors((target: string | undefined, opts: { editor?: string }) => editAction(target, opts.editor)));
+    .action(withErrors((target: string | undefined, opts: { editor?: string }) => editWikiAction(target, opts.editor)));
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function editWikiAction(target: string | undefined, editorFlag?: string): Promise<void> {
+  try {
+    const wikiSlug = target?.includes(':') ? target.split(':')[0] : target;
+    const entry = await resolveDefaultWiki(wikiSlug || undefined);
+    const drafts = await listDrafts(entry.slug).catch(() => undefined);
+    if (drafts && drafts.overlaps.length > 0) {
+      for (const o of drafts.overlaps) {
+        console.error(
+          `! overlap warning: "${o.slug}" is also modified on ${o.branches.join(', ')} (use \`diffwiki draft edit\` to edit a learning PR directly)`,
+        );
+      }
+    }
+  } catch {
+    /* let editAction report target resolution errors */
+  }
+  await editAction(target, editorFlag);
+}
 
 async function listWikisAction(opts: { json?: boolean }): Promise<void> {
   const wikis = await listWikis();

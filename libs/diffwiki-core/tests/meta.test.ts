@@ -91,7 +91,10 @@ describe('given colocated .meta/ roots', () => {
     const entry = await seedWiki('notes');
     await createArticle({ target: 'notes:Setup', tags: [], body: 'before' });
     const body = '\n## Summary\n\nSetup note.\n\n## Context\n\n    exact indentation\n';
-    const record = await createMetaRecord(entry, 'setup/index.md', 'history', body, { title: 'Initial Setup' });
+    const record = await createMetaRecord(entry, 'setup/index.md', 'session-learning', body, {
+      title: 'Initial Setup',
+    });
+    const localRecord = await createMetaRecord(entry, 'setup/index.md', 'history', body, { title: 'Raw Log' });
     const original = await fs.readFile(record.path, 'utf8');
 
     // Act
@@ -102,9 +105,15 @@ describe('given colocated .meta/ roots', () => {
     // Assert
     expect(original.endsWith(body)).toBe(true);
     expect(path.basename(record.path)).toMatch(/^\d{8}-initial-setup\.md$/);
+    expect(record.path).toContain(path.join('setup', '.meta', 'records'));
+    expect(localRecord.path).toContain(path.join('setup', '.meta', 'local', 'records'));
     expect(await fs.readFile(record.path, 'utf8')).toBe(original);
     expect(indexed.errors).toEqual([]);
-    expect(await fs.readFile(path.join(colocatedMetaDir(entry.path, 'setup'), 'META.md'), 'utf8')).toContain(record.id);
+    const trackedMeta = await fs.readFile(path.join(colocatedMetaDir(entry.path, 'setup'), 'META.md'), 'utf8');
+    const localMeta = await fs.readFile(path.join(colocatedMetaDir(entry.path, 'setup'), 'local', 'META.md'), 'utf8');
+    expect(trackedMeta).toContain(record.id);
+    expect(trackedMeta).not.toContain(localRecord.id);
+    expect(localMeta).toContain(localRecord.id);
   });
 
   it('when a record has a malformed header, then reindexMeta reports a warning', async () => {
@@ -202,7 +211,7 @@ describe('given colocated .meta/ roots', () => {
     await fs.writeFile(index, '# Sources\n<!-- diffwiki:meta:start -->\n');
 
     // Act
-    const failed = await createMetaRecord(entry, undefined, 'history', '\nOriginal bytes.\n').catch(
+    const failed = await createMetaRecord(entry, undefined, 'session-learning', '\nOriginal bytes.\n').catch(
       (error: Error) => error,
     );
     const records = path.join(colocatedMetaDir(entry.path), 'records');

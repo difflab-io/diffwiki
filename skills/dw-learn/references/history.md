@@ -49,7 +49,7 @@ Keep only sessions belonging to this project; skip sessions already captured in 
    ```bash
    diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>" --template session-summary --title "<short session title>" --json
    ```
-   Copy/attach the verbatim raw session log, session artifacts, and `.difflab` plan/review feedback into `<transcript-article-dir>/.meta/attachments/<record-id>/` (redacting secrets), fill the returned record in `<transcript-article-dir>/.meta/records/YYYYMMDD-<slug>.md` with verbatim quotes, Before/After snippets, conceptual `## Implication`, and readable `## References`, and run:
+   Copy/attach the verbatim raw session log, session artifacts, and `.difflab` plan/review feedback into `<transcript-article-dir>/.meta/attachments/<record-id>/` (Git-ignored; redact secrets), fill the returned local record in `<transcript-article-dir>/.meta/local/records/YYYYMMDD-<slug>.md` with verbatim quotes, Before/After snippets, conceptual `## Implication`, and readable `## References`, and run:
    ```bash
    diffwiki meta reindex transcripts --json
    ```

@@ -3,7 +3,7 @@
   "version": "0.20.0",
   "private": true,
   "description": "Search indexing, BM25 ranking, ripgrep fuzzy search, and qmd semantic/hybrid search for diffwiki",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/difflab-io/diffwiki.git",

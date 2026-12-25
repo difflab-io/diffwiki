@@ -3,7 +3,7 @@
   "version": "0.20.0",
   "private": true,
   "description": "Knowledge graph construction, publishable graph filtering, and client view projection for diffwiki",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/difflab-io/diffwiki.git",

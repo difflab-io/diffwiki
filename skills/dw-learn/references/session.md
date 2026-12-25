@@ -48,8 +48,8 @@ Read `references/source-capture.md`. Allocate a `session-summary` (or `history`)
 ```bash
 diffwiki meta new "transcripts:<project>/<YYYY-MM-DD>-<shortid>" --template session-summary --title "<short session title>" --json
 ```
-1. **Copy or attach the literal raw harness session and session artifacts** into `<transcript-article-dir>/.meta/attachments/<record-id>/` (redacting any secrets/tokens first) and link them in bottom `## References` with readable Markdown link titles.
-2. **Fill the returned metadata record** (`<transcript-article-dir>/.meta/records/YYYYMMDD-<slug>.md`) using the four-section structure (`## Summary`, `## Context`, `## Implication`, `## References`):
+1. **Copy or attach the literal raw harness session and session artifacts** into `<transcript-article-dir>/.meta/attachments/<record-id>/` (Git-ignored; redact any secrets/tokens first) and link them in bottom `## References` with readable Markdown link titles.
+2. **Fill the returned local metadata record** (`<transcript-article-dir>/.meta/local/records/YYYYMMDD-<slug>.md`, Git-ignored) using the four-section structure (`## Summary`, `## Context`, `## Implication`, `## References`):
    - Exact **verbatim** (zero paraphrasing) user requests and stated rationale from the session,
    - Verbatim human reviewer comments and `.difflab/plans/*/revisions/*.md` `## Feedback` + `.difflab/reviews/*/REVIEW.md` excerpts with clear Before/After snippets from real commits or plan revisions,
    - Conceptual takeaways in `## Implication` (diagrams/generalized code where helpful, never an article list; link multi-article captures via carryover `.meta/` links), and

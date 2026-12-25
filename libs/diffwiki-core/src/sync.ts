@@ -23,8 +23,9 @@ import {
 import { parseArticle } from './frontmatter';
 import { defaultRemoteBranch, pullFastForward } from './git';
 import { getLogger } from './logger';
+import { listDrafts } from './learning-pr';
 import { registerWiki } from './registry';
-import type { WikiEntry } from './types';
+import type { LearningPrInfo, OverlapInfo, WikiEntry } from './types';
 import { assertWikiWritable, checkWikiWritable, findWiki, listWikis, resolveDefaultWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
@@ -68,6 +69,8 @@ export interface PullResult {
 }
 
 export interface PushOptions {
+  /** Open or update a bulk PR from `user/<username>` -> `main` (default: false; syncs branch only). */
+  openPr?: boolean;
   includeDrafts?: boolean;
   merge?: boolean;
   prefer?: RebasePreference;
@@ -93,6 +96,8 @@ export interface PushResult {
 }
 
 export interface SyncOptions {
+  /** Open or update a bulk PR from `user/<username>` -> `main` (default: false; syncs branch only). */
+  openPr?: boolean;
   prefer?: RebasePreference;
   autostash?: boolean;
   includeDrafts?: boolean;
@@ -133,6 +138,8 @@ export interface SyncStatusResult {
   rebaseInProgress: boolean;
   conflicts: string[];
   openPr?: { number: number; url: string; conflictFree: boolean };
+  learningPrs?: LearningPrInfo[];
+  overlaps?: OverlapInfo[];
 }
 
 export interface BatchSkip {
@@ -169,7 +176,8 @@ export interface BatchSyncResult {
 const log = getLogger('sync');
 
 export const SYNC_GITIGNORE_ENTRIES = [
-  '.meta/',
+  '**/.meta/attachments/',
+  '**/.meta/local/',
   '/meta/',
   '/qmd/',
   '/stripped/',
@@ -379,11 +387,16 @@ export async function pushWiki(slug: string, opts?: PushOptions): Promise<PushRe
   const entry = await requireWiki(slug);
   assertWikiWritable(entry, 'push');
 
+  const shouldOpenPr = Boolean(opts?.openPr || opts?.merge);
   const runner = opts?.runner ?? defaultCommandRunner;
   const repoRoot = entry.repoRoot;
   const originUrl = await assertLinkedRepo(repoRoot, entry.slug, runner);
-  const forge = opts?.forge ?? resolveForge(originUrl, runner);
-  await forge.ensureAvailable();
+  const forge = shouldOpenPr
+    ? (opts?.forge ?? resolveForge(originUrl, runner))
+    : (opts?.forge ?? tryResolveForge(originUrl, runner));
+  if (shouldOpenPr && forge) {
+    await forge.ensureAvailable();
+  }
 
   const prefer = opts?.prefer ?? 'remote';
   const branch = await resolveActiveUserBranch(repoRoot, runner);
@@ -396,7 +409,14 @@ export async function pushWiki(slug: string, opts?: PushOptions): Promise<PushRe
   }
 
   await preparePushRepo(repoRoot, branch, username, baseBranch, originBaseRef, runner);
-  const { committed, excludedDrafts } = await stageAndCommitPushChanges(entry, originBaseRef, opts, runner);
+  // Personal branch sync pushes all drafts on user/<username>; PR mode keeps includeDrafts filtering.
+  const effectiveIncludeDrafts = shouldOpenPr ? (opts?.includeDrafts ?? false) : true;
+  const { committed, excludedDrafts } = await stageAndCommitPushChanges(
+    entry,
+    originBaseRef,
+    { ...opts, includeDrafts: effectiveIncludeDrafts },
+    runner,
+  );
 
   const isAncestor =
     (await runGit(repoRoot, ['merge-base', '--is-ancestor', originBaseRef, 'HEAD'], runner)).exitCode === 0;
@@ -407,30 +427,38 @@ export async function pushWiki(slug: string, opts?: PushOptions): Promise<PushRe
   const aheadCount = await countAheadCommits(repoRoot, originBaseRef, 'HEAD', runner);
   let pushed = await pushBranchIfAhead(repoRoot, branch, aheadCount, runner);
 
-  const prOutcome = await syncPushChangeRequest({
-    forge,
-    entry,
-    repoRoot,
-    branch,
-    baseBranch,
-    originBaseRef,
-    username,
-    aheadCount,
-    pushed,
-    prefer,
-    opts,
-    runner,
-  });
-  pushed = prOutcome.pushed;
-  const { openPr, prCreated, merged } = prOutcome;
+  let openPr: ForgeChangeRequest | null = null;
+  let prCreated = false;
+  let merged = false;
+
+  if (shouldOpenPr && forge) {
+    const prOutcome = await syncPushChangeRequest({
+      forge,
+      entry,
+      repoRoot,
+      branch,
+      baseBranch,
+      originBaseRef,
+      username,
+      aheadCount,
+      pushed,
+      prefer,
+      opts,
+      runner,
+    });
+    pushed = prOutcome.pushed;
+    openPr = prOutcome.openPr;
+    prCreated = prOutcome.prCreated;
+    merged = prOutcome.merged;
+  }
 
   log.debug(
-    `pushed wiki "${entry.slug}" on ${branch} (committed=${committed}, pushed=${pushed}, prCreated=${prCreated}, merged=${merged})`,
+    `pushed wiki "${entry.slug}" on ${branch} (committed=${committed}, pushed=${pushed}, openPr=${shouldOpenPr}, prCreated=${prCreated}, merged=${merged})`,
   );
   return {
     wiki: entry.slug,
     branch,
-    forge: forge.kind,
+    forge: forge?.kind ?? entry.source.forge ?? 'github',
     committed,
     pushed,
     excludedDrafts,
@@ -453,6 +481,7 @@ export async function syncWiki(slug: string, opts?: SyncOptions): Promise<SyncRe
     return { wiki: entry.slug, pull, skippedPushReason: 'read-only' };
   }
   const push = await pushWiki(entry.slug, {
+    openPr: opts?.openPr,
     includeDrafts: opts?.includeDrafts,
     merge: opts?.merge,
     prefer: opts?.prefer,
@@ -513,7 +542,8 @@ export async function pushAllWikis(opts?: PushOptions): Promise<BatchPushResult>
       continue;
     }
     try {
-      const hasWork = opts?.merge || (await hasLocalPushableWork(entry, opts?.includeDrafts ?? false, runner));
+      const includeDrafts = opts?.openPr || opts?.merge ? (opts?.includeDrafts ?? false) : true;
+      const hasWork = opts?.merge || (await hasLocalPushableWork(entry, includeDrafts, runner));
       if (!hasWork) {
         log.debug(`batch push skipping clean wiki "${entry.slug}"`);
         skipped.push({ wiki: entry.slug, reason: 'no-changes' });
@@ -564,7 +594,8 @@ export async function syncAllWikis(opts?: SyncOptions): Promise<BatchSyncResult>
     }
 
     try {
-      const hasWork = opts?.merge || (await hasLocalPushableWork(entry, opts?.includeDrafts ?? false, runner));
+      const includeDrafts = opts?.openPr || opts?.merge ? (opts?.includeDrafts ?? false) : true;
+      const hasWork = opts?.merge || (await hasLocalPushableWork(entry, includeDrafts, runner));
       if (!hasWork) {
         log.debug(`batch sync skipping push for clean wiki "${entry.slug}"`);
         skipped.push({ wiki: entry.slug, reason: 'no-changes' });
@@ -572,6 +603,7 @@ export async function syncAllWikis(opts?: SyncOptions): Promise<BatchSyncResult>
       }
       pushed.push(
         await pushWiki(entry.slug, {
+          openPr: opts?.openPr,
           includeDrafts: opts?.includeDrafts,
           merge: opts?.merge,
           prefer: opts?.prefer,
@@ -605,7 +637,8 @@ function stripIgnoreAffixes(entry: string): string {
   return entry.replace(/^\//, '').replace(/\/$/, '');
 }
 
-const IGNORED_TOP_NAMES = new Set(SYNC_GITIGNORE_ENTRIES.map(stripIgnoreAffixes));
+const LEGACY_BLANKET_META_IGNORES = new Set(['.meta/', '**/.meta/', '/.meta/', '.meta']);
+const IGNORED_TOP_NAMES = new Set(SYNC_GITIGNORE_ENTRIES.filter((e) => !e.startsWith('**/')).map(stripIgnoreAffixes));
 const CANONICAL_IGNORE_BY_NAME = new Map(SYNC_GITIGNORE_ENTRIES.map((e) => [stripIgnoreAffixes(e), e]));
 
 async function requireWiki(slug: string): Promise<WikiEntry> {
@@ -678,6 +711,8 @@ async function computeWikiSyncStatus(entry: WikiEntry, opts?: SyncStatusOptions)
 
   let forgeKind: ForgeKind | undefined = entry.source.forge;
   let openPr: { number: number; url: string; conflictFree: boolean } | undefined;
+  let learningPrs: LearningPrInfo[] | undefined;
+  let overlaps: OverlapInfo[] | undefined;
   if (entry.writable) {
     try {
       const forge = opts?.forge ?? tryResolveForge(remoteUrl, runner);
@@ -685,6 +720,11 @@ async function computeWikiSyncStatus(entry: WikiEntry, opts?: SyncStatusOptions)
         forgeKind = forge.kind;
         const found = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch });
         if (found) openPr = found;
+      }
+      const drafts = await listDrafts(entry.slug, { forge: forge ?? undefined, runner }).catch(() => undefined);
+      if (drafts) {
+        if (drafts.learning.length > 0) learningPrs = drafts.learning;
+        if (drafts.overlaps.length > 0) overlaps = drafts.overlaps;
       }
     } catch {
       /* keep status resilient when offline or forge CLI is unauthenticated */
@@ -707,6 +747,8 @@ async function computeWikiSyncStatus(entry: WikiEntry, opts?: SyncStatusOptions)
     rebaseInProgress,
     conflicts,
     ...(openPr ? { openPr } : {}),
+    ...(learningPrs ? { learningPrs } : {}),
+    ...(overlaps ? { overlaps } : {}),
   };
 }
 
@@ -900,21 +942,31 @@ async function writeSyncGitignoreFile(repoRoot: string): Promise<void> {
   }
   const seen = new Set<string>();
   let upgraded = false;
-  const rewrittenLines = raw.length
-    ? raw.split(/\r?\n/).map((line) => {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) return line;
-        const bare = stripIgnoreAffixes(trimmed);
-        const canonical = CANONICAL_IGNORE_BY_NAME.get(bare);
-        if (!canonical) return line;
-        seen.add(bare);
-        if (trimmed !== canonical) {
-          upgraded = true;
-          return canonical;
-        }
-        return line;
-      })
-    : [];
+  const rewrittenLines: string[] = [];
+  for (const line of raw.length ? raw.split(/\r?\n/) : []) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) {
+      rewrittenLines.push(line);
+      continue;
+    }
+    if (LEGACY_BLANKET_META_IGNORES.has(trimmed)) {
+      upgraded = true;
+      continue;
+    }
+    const bare = stripIgnoreAffixes(trimmed);
+    const canonical = CANONICAL_IGNORE_BY_NAME.get(bare);
+    if (!canonical) {
+      rewrittenLines.push(line);
+      continue;
+    }
+    seen.add(bare);
+    if (trimmed !== canonical) {
+      upgraded = true;
+      rewrittenLines.push(canonical);
+    } else {
+      rewrittenLines.push(line);
+    }
+  }
 
   const missing = SYNC_GITIGNORE_ENTRIES.filter((entry) => !seen.has(stripIgnoreAffixes(entry)));
   if (!upgraded && missing.length === 0 && raw.length > 0) return;
@@ -929,8 +981,19 @@ async function writeSyncGitignoreFile(repoRoot: string): Promise<void> {
 async function untrackIgnoredPaths(repoRoot: string, runner: CommandRunner): Promise<void> {
   const hasHead = await refExists(repoRoot, 'HEAD', runner);
   if (!hasHead) return;
-  const targets = SYNC_GITIGNORE_ENTRIES.map(stripIgnoreAffixes);
-  await runGit(repoRoot, ['rm', '-r', '--cached', '--ignore-unmatch', '--', ...targets], runner);
+  const topTargets = [...IGNORED_TOP_NAMES];
+  if (topTargets.length > 0) {
+    await runGit(repoRoot, ['rm', '-r', '--cached', '--ignore-unmatch', '--', ...topTargets], runner);
+  }
+  const tracked = await runGit(repoRoot, ['ls-files'], runner);
+  if (tracked.exitCode !== 0 || !tracked.stdout.trim()) return;
+  const nestedIgnored = tracked.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /(?:^|\/)\.meta\/(?:attachments|local)\//.test(line));
+  if (nestedIgnored.length > 0) {
+    await runGit(repoRoot, ['rm', '--cached', '--ignore-unmatch', '--', ...nestedIgnored], runner);
+  }
 }
 
 async function ensureSyncGitignore(repoRoot: string, runner: CommandRunner): Promise<void> {

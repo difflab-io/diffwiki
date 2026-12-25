@@ -15,3 +15,5 @@ export type {
   ForceGraphProps,
   ForceGraphReorientTarget,
 } from './force-graph/types';
+export { default as ArticleEditor } from './article-editor/ArticleEditor.svelte';
+export type { ArticleEditorProps } from './article-editor/types';

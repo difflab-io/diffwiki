@@ -5,8 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildNavTree,
   colocatedMetaDir,
+  defaultCommandRunner,
+  isLocalMetaKind,
   META_KINDS,
   registerWiki,
+  SYNC_GITIGNORE_ENTRIES,
   templatesDir,
   type Audience,
   type WikiEntry,
@@ -56,17 +59,24 @@ describe('given a wiki with directory articles', () => {
   });
 
   describe('when running meta new with each bundled meta template and --title', () => {
-    it('then each record is created at <slug>/.meta/records/YYYYMMDD-<slug>.md and listed in both manifests', async () => {
+    it('then tracked learning kinds write to .meta/records/ and local raw kinds write to .meta/local/records/', async () => {
       // Arrange
-      const createdIds: string[] = [];
+      const trackedIds: string[] = [];
+      const localIds: string[] = [];
 
       // Act
       for (const kind of META_KINDS) {
         const res = await run(['meta', 'new', 'notes:setup', '--template', kind, '--title', `Check ${kind}`, '--json']);
         expect(res.ok, `${kind}: ${res.err}`).toBe(true);
         const parsed = JSON.parse(res.out);
-        createdIds.push(parsed.id);
-        expect(parsed.path).toContain(path.join('setup', '.meta', 'records'));
+        if (isLocalMetaKind(kind)) {
+          localIds.push(parsed.id);
+          expect(parsed.path).toContain(path.join('setup', '.meta', 'local', 'records'));
+        } else {
+          trackedIds.push(parsed.id);
+          expect(parsed.path).toContain(path.join('setup', '.meta', 'records'));
+          expect(parsed.path).not.toContain(path.join('.meta', 'local'));
+        }
         expect(path.basename(parsed.path)).toMatch(new RegExp(`^\\d{8}-check-${kind}\\.md$`));
         const raw = await fs.readFile(parsed.path, 'utf8');
         expect(raw).not.toContain('category: meta');
@@ -75,11 +85,19 @@ describe('given a wiki with directory articles', () => {
 
       const pageMeta = await fs.readFile(path.join(colocatedMetaDir(wiki.path, 'setup'), 'META.md'), 'utf8');
       const wikiMeta = await fs.readFile(path.join(colocatedMetaDir(wiki.path), 'META.md'), 'utf8');
+      const localPageMeta = await fs.readFile(
+        path.join(colocatedMetaDir(wiki.path, 'setup'), 'local', 'META.md'),
+        'utf8',
+      );
 
       // Assert
-      for (const id of createdIds) {
+      for (const id of trackedIds) {
         expect(pageMeta).toContain(id);
         expect(wikiMeta).toContain(id);
+      }
+      for (const id of localIds) {
+        expect(pageMeta).not.toContain(id);
+        expect(localPageMeta).toContain(id);
       }
     });
 
@@ -214,5 +232,53 @@ describe('given a wiki with directory articles', () => {
         expect(result.out).toBe('');
       },
     );
+  });
+
+  describe('given structured learning records and raw attachments in a Git-tracked wiki', () => {
+    it('when staging with sync .gitignore rules, then learning records commit and raw logs/attachments stay ignored', async () => {
+      // Arrange
+      await defaultCommandRunner('git', ['init', '-b', 'main'], { cwd: wiki.repoRoot });
+      await defaultCommandRunner('git', ['config', 'user.name', 'Test'], { cwd: wiki.repoRoot });
+      await defaultCommandRunner('git', ['config', 'user.email', 'test@example.test'], { cwd: wiki.repoRoot });
+      await fs.writeFile(path.join(wiki.repoRoot, '.gitignore'), `${SYNC_GITIGNORE_ENTRIES.join('\n')}\n`, 'utf8');
+
+      const learning = JSON.parse(
+        (
+          await run([
+            'meta',
+            'new',
+            'notes:setup',
+            '--template',
+            'pr-learning',
+            '--title',
+            'PR Review Evidence',
+            '--json',
+          ])
+        ).out,
+      );
+      const localLog = JSON.parse(
+        (await run(['meta', 'new', 'notes:setup', '--template', 'history', '--title', 'Raw Transcript', '--json'])).out,
+      );
+      const attachDir = path.join(colocatedMetaDir(wiki.path, 'setup'), 'attachments');
+      await fs.mkdir(attachDir, { recursive: true });
+      await fs.writeFile(path.join(attachDir, 'session.jsonl'), '{"raw":"secret"}\n', 'utf8');
+
+      // Act
+      await defaultCommandRunner('git', ['add', '-A'], { cwd: wiki.repoRoot });
+      await defaultCommandRunner('git', ['commit', '-m', 'chore: test DIFF-403 gitignore split'], {
+        cwd: wiki.repoRoot,
+      });
+      const tracked = await defaultCommandRunner('git', ['ls-tree', '-r', '--name-only', 'HEAD'], {
+        cwd: wiki.repoRoot,
+      });
+
+      // Assert
+      expect(tracked.stdout).toContain('setup/index.md');
+      expect(tracked.stdout).toContain('setup/.meta/META.md');
+      expect(tracked.stdout).toContain(path.relative(wiki.repoRoot, learning.path).split(path.sep).join('/'));
+      expect(tracked.stdout).not.toContain(path.relative(wiki.repoRoot, localLog.path).split(path.sep).join('/'));
+      expect(tracked.stdout).not.toContain('.meta/local/');
+      expect(tracked.stdout).not.toContain('.meta/attachments/');
+    });
   });
 });

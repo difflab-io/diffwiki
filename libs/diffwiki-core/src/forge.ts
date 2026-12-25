@@ -24,6 +24,13 @@ export interface ForgeChangeRequest {
   conflictFree: boolean;
 }
 
+export interface ForgeChangeRequestSummary extends ForgeChangeRequest {
+  headBranch: string;
+  baseBranch: string;
+  title: string;
+  updatedAt?: string;
+}
+
 export interface ForgeAdapter {
   readonly kind: ForgeKind;
   readonly repoSlug: string;
@@ -32,6 +39,7 @@ export interface ForgeAdapter {
   canPush(): Promise<boolean>;
   resolveDefaultUser(): Promise<string | undefined>;
   findOpenChangeRequest(opts: { headBranch: string; baseBranch: string }): Promise<ForgeChangeRequest | null>;
+  listOpenChangeRequests(opts: { headPrefix?: string; baseBranch: string }): Promise<ForgeChangeRequestSummary[]>;
   createChangeRequest(opts: {
     headBranch: string;
     baseBranch: string;
@@ -40,6 +48,8 @@ export interface ForgeAdapter {
   }): Promise<ForgeChangeRequest>;
   updateChangeRequest(opts: { number: number; title?: string; body?: string }): Promise<void>;
   squashMergeChangeRequest(opts: { number: number }): Promise<void>;
+  closeChangeRequest(opts: { number: number; deleteBranch?: boolean }): Promise<void>;
+  ensureFork?(): Promise<{ remoteUrl: string; owner: string }>;
 }
 
 export interface ParsedGitHubRemote {
@@ -185,6 +195,50 @@ export class GitHubForge implements ForgeAdapter {
     return { number: pr.number, url: pr.url, conflictFree };
   }
 
+  async listOpenChangeRequests(opts: {
+    headPrefix?: string;
+    baseBranch: string;
+  }): Promise<ForgeChangeRequestSummary[]> {
+    const res = await this.runner('gh', [
+      'pr',
+      'list',
+      '-R',
+      this.repoSlug,
+      '--base',
+      opts.baseBranch,
+      '--state',
+      'open',
+      '--json',
+      'number,url,headRefName,baseRefName,title,mergeable,mergeStateStatus,updatedAt',
+      '--limit',
+      '100',
+    ]);
+    if (res.exitCode !== 0) {
+      throw new DiffwikiError(`gh pr list failed: ${(res.stderr || res.stdout).trim()}`);
+    }
+    const items = JSON.parse(res.stdout.trim() || '[]') as Array<{
+      number: number;
+      url: string;
+      headRefName: string;
+      baseRefName: string;
+      title: string;
+      mergeable?: string;
+      mergeStateStatus?: string;
+      updatedAt?: string;
+    }>;
+    return items
+      .filter((pr) => !opts.headPrefix || pr.headRefName.startsWith(opts.headPrefix))
+      .map((pr) => ({
+        number: pr.number,
+        url: pr.url,
+        headBranch: pr.headRefName,
+        baseBranch: pr.baseRefName,
+        title: pr.title,
+        conflictFree: pr.mergeable !== 'CONFLICTING' && pr.mergeStateStatus !== 'DIRTY',
+        ...(pr.updatedAt ? { updatedAt: pr.updatedAt } : {}),
+      }));
+  }
+
   async createChangeRequest(opts: {
     headBranch: string;
     baseBranch: string;
@@ -244,6 +298,31 @@ export class GitHubForge implements ForgeAdapter {
     if (res.exitCode !== 0) {
       throw new DiffwikiError(`gh pr merge failed: ${(res.stderr || res.stdout).trim()}`);
     }
+  }
+
+  async closeChangeRequest(opts: { number: number; deleteBranch?: boolean }): Promise<void> {
+    const args = ['pr', 'close', String(opts.number), '-R', this.repoSlug];
+    if (opts.deleteBranch) args.push('--delete-branch');
+    const res = await this.runner('gh', args);
+    if (res.exitCode !== 0) {
+      throw new DiffwikiError(`gh pr close failed: ${(res.stderr || res.stdout).trim()}`);
+    }
+  }
+
+  async ensureFork(): Promise<{ remoteUrl: string; owner: string }> {
+    const user = await this.resolveDefaultUser();
+    if (!user) {
+      throw new ForgeUnavailableError('GitHub (gh)', 'unable to determine authenticated GitHub user for fork');
+    }
+    const check = await this.runner('gh', ['api', `repos/${user}/${this.repo}`, '--jq', '.clone_url']);
+    if (check.exitCode === 0 && check.stdout.trim()) {
+      return { remoteUrl: check.stdout.trim(), owner: user };
+    }
+    const forked = await this.runner('gh', ['repo', 'fork', this.repoSlug, '--clone=false']);
+    if (forked.exitCode !== 0) {
+      throw new DiffwikiError(`gh repo fork failed: ${(forked.stderr || forked.stdout).trim()}`);
+    }
+    return { remoteUrl: `https://${this.host}/${user}/${this.repo}.git`, owner: user };
   }
 }
 

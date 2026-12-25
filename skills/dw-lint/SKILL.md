@@ -22,11 +22,11 @@ Run `diffwiki lint` and, on failures, offer to fix using `dw-reviewer` and `refe
 
 3. **Summarize.** Group findings by file. Lead with ✖ errors (must fix), then ! warnings. If everything is ✓, say so and stop.
 
-4. **Offer to fix (only if there are ✖).** Ask whether to tighten now. Skip read-only wikis (`writable: false`) and note them to the user. If yes, read `references/technical-writing-guide.md` and, for each writable file with an error, dispatch the `dw-reviewer` agent with the file path, its findings, and `references/technical-writing-guide.md` (which invokes `/simple-english`, enforces the five writing rules, and requires a second pass to shorten further). Take the tightened body and apply it:
+4. **Offer to fix (only if there are ✖).** Ask whether to tighten now. Skip read-only wikis (`writable: false`) and note them to the user. If yes, read `references/technical-writing-guide.md` and, for each writable file with an error, dispatch the `dw-reviewer` agent with the file path, its findings, and `references/technical-writing-guide.md` (which invokes `/simple-english`, enforces the five writing rules, and requires a second pass to shorten further). Take the tightened body and apply it as a personal draft:
    ```bash
-   diffwiki article update "<wiki>:<slug>" -b "$(cat /tmp/dw-fix.md)" --status draft
+   diffwiki draft update "<wiki>:<slug>" --personal -b "$(cat /tmp/dw-fix.md)"
    ```
-   Re-run `diffwiki lint` on those files to confirm they are clean. Leave `status` as-is (reviewer output is still a draft until a human promotes it).
+   Re-run `diffwiki lint` on those files to confirm they are clean. Leave promotion to `main` (`diffwiki draft publish`) as a separate human step.
 
 ## Rules
 - Reporting is read-only; fixing is opt-in and always leaves entries as drafts.

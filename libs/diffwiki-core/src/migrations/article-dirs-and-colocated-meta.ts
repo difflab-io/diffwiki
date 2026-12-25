@@ -1037,11 +1037,19 @@ async function ensureMetaGitignored(repoRoot: string): Promise<boolean> {
   const target = path.join(repoRoot, '.gitignore');
   const existing = (await pathExists(target)) ? await fs.readFile(target, 'utf8') : '';
   const lines = existing ? existing.split(/\r?\n/) : [];
-  if (lines.some((line) => line.trim() === '.meta/' || line.trim() === '**/.meta/')) {
+  const required = ['**/.meta/attachments/', '**/.meta/local/'];
+  const filtered = lines.filter((line) => {
+    const t = line.trim();
+    return t !== '.meta/' && t !== '**/.meta/' && t !== '/.meta/';
+  });
+  const missing = required.filter((entry) => !filtered.some((line) => line.trim() === entry));
+  if (filtered.length === lines.length && missing.length === 0) {
     return false;
   }
-  const trimmed = existing.replace(/\s+$/, '');
-  const next = trimmed ? `${trimmed}\n.meta/\n` : '.meta/\n';
+  while (filtered.length > 0 && filtered[filtered.length - 1] === '') {
+    filtered.pop();
+  }
+  const next = `${[...filtered, ...missing].join('\n')}\n`;
   await fs.writeFile(target, next, 'utf8');
   return true;
 }

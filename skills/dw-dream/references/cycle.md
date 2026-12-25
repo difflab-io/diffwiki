@@ -1,8 +1,8 @@
 # dw-dream — the maintenance cycle
 
 ## Order (each step bounded, each reversible)
-1. **Signal** — `diffwiki lint -w <scope>`, recent transcripts (`diffwiki search query "" -w transcripts`), and a browse of the scope. Skip read-only wikis (`writable: false`).
-2. **Improve** — thin/stale/error entries → research + rewrite → `update --status draft`.
+1. **Signal** — `diffwiki lint -w <scope>`, open drafts and rolling learning PRs (`diffwiki draft list <wiki> --json`), recent transcripts (`diffwiki search query "" -w transcripts`), and a browse of the scope. Skip read-only wikis (`writable: false`).
+2. **Improve** — thin/stale/error entries → research + rewrite → `diffwiki draft update --personal` (or `--learning <topic>` when grooming an open learning PR).
 
 ### Improve substeps
 
@@ -17,22 +17,22 @@ For each entry flagged for improvement:
    - Check any file paths referenced still exist.
    - Flag anything that looks stale or broken — note it in the proposal rather than silently rewriting.
 
-2d. **Rewrite (or propose).** Dispatch `dw-author` with the original evidence, template, `references/technical-writing-guide.md`, and observed findings. Apply via `diffwiki article update … --status draft`. For each actual change, allocate a `dream-learning` record via `diffwiki meta new "<wiki>:<slug>" --template dream-learning --title "<short title>" --json`; fill its terse Simple English `## Summary`, verbatim `## Context` (with Before/After snippets), conceptual `## Implication`, and readable bottom `## References`. If the rewrite overturns an earlier metadata record, deprecate the old record with `diffwiki meta deprecate --superseded-by <new> --reason "<why>"`. Preserve newly fetched excerpts in `external-source-extract` / `external-source-learning` records. Reindex afterward (`diffwiki meta reindex <wiki>`). On partial failure, retain raw inputs and saved article/record paths for retry. In `--dry-run`, put proposed bodies and record content only in the proposal.
+2d. **Rewrite (or propose).** Dispatch `dw-author` with the original evidence, template, `references/technical-writing-guide.md`, and observed findings. Apply via `diffwiki draft update "<wiki>:<slug>" --personal` (or `--learning <topic>` if grooming an open learning PR, preserving human-authored commits). For each actual change, allocate a Git-tracked `dream-learning` record via `diffwiki meta new "<wiki>:<slug>" --template dream-learning --title "<short title>" --json`; fill its terse Simple English `## Summary`, verbatim `## Context` (with Before/After snippets), conceptual `## Implication`, and readable bottom `## References`. If the rewrite overturns an earlier metadata record, deprecate the old record with `diffwiki meta deprecate --superseded-by <new> --reason "<why>"`. Preserve newly fetched excerpts in local `external-source-extract` and tracked `external-source-learning` records. Reindex afterward (`diffwiki meta reindex <wiki>`). On partial failure, retain raw inputs and saved article/record paths for retry. In `--dry-run`, put proposed bodies and record content only in the proposal.
 
-3. **Dedupe** — inspect near-duplicates → merge supported content → deprecate the rest with a pointer. Link the survivor's metadata to both pages' original source records; keep both histories in place.
-4. **Prune** — invalid/obsolete → `--status deprecated` + pointer. Never delete.
-5. **Report** — before/after lint counts + a change list for human review.
+3. **Dedupe & PR grooming** — inspect near-duplicates across published pages and open `learning/*` PRs (`diffwiki draft list --json`) → consolidate overlapping drafts (preserving human edits) → deprecate superseded published entries with a pointer. Link the survivor's metadata to both pages' original source records; keep both histories in place.
+4. **Prune** — invalid/obsolete → `diffwiki draft update --status deprecated` + pointer. Never delete.
+5. **Report** — before/after lint counts + a change list (including groomed learning PRs) for human review.
 
 ## Hard safety rules
-- Allowed writes: article draft/deprecation updates on writable wikis, metadata allocation/filling, and reindex. Preserve existing raw records. Users handle metadata pruning by editing/deleting files manually; dream adds no removal or review workflow.
-- FORBIDDEN in dream: `article remove`, `--status published`, editing another entry's references away without a replacement, mutating read-only wikis.
+- Allowed writes: article draft/deprecation updates via `diffwiki draft update` on writable wikis, discarding duplicate draft-only files via `diffwiki draft discard`, metadata allocation/filling, and reindex. Preserve existing raw records and human-authored commits on open `learning/*` PRs.
+- FORBIDDEN in dream: `article remove`, `draft publish`, `--status published`, force-pushing `learning/*`, editing another entry's references away without a replacement, mutating read-only wikis.
 - Deprecations must start their body with: `> Superseded by [<survivor>](<path>).`
 - Respect the pass budget; surface skipped work rather than silently truncating.
 
 ## --dry-run mode
 
 When `--dry-run` is passed:
-1. Collect all proposed changes (improvements, dedupes, deprecations) but do not call `diffwiki article update` or set any `--status`.
+1. Collect all proposed changes (improvements, dedupes, deprecations, PR grooming) but do not call `diffwiki draft update`, `diffwiki draft discard`, or set any `--status`.
    Do not call dw-learn capture or metadata init/new/reindex. Include actual quoted evidence and proposed learning records in the proposal instead; proposals are not evidence of an applied result.
 2. Write the full proposal to `~/.diffwiki/dream/$(date +%Y%m%d-%H%M%S)-proposal.md`.
 3. Format the proposal as a markdown document: one section per entry, showing the current body, the proposed body, and the reason.

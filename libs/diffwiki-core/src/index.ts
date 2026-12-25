@@ -40,13 +40,17 @@ export * from './articles';
 export * from './repo';
 export * from './project';
 export * from './git';
+export * from './history';
+export * from './worktrees';
+export * from './learning-pr';
+export * from './publish';
 export * from './forge';
 export * from './sync';
 export * from './site';
 export * from './select';
 
 // Diagnostics
-export { doctor, type DoctorOptions } from './doctor';
+export { doctor, inspectRepoGovernance, type DoctorOptions } from './doctor';
 
 // Linter
 export { lintArticle, lintWikis } from './lint';

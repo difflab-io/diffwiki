@@ -151,3 +151,32 @@ export class HomeVersionTooNewError extends DiffwikiError {
     this.targetVersion = targetVersion;
   }
 }
+
+export class DraftConflictError extends DiffwikiError {
+  readonly expectedSha: string;
+  readonly actualSha: string;
+
+  constructor(branch: string, expectedSha: string, actualSha: string) {
+    super(
+      `draft conflict on branch "${branch}": expected base SHA ${expectedSha.slice(0, 7)}, remote is now ${actualSha.slice(0, 7)}`,
+    );
+    this.expectedSha = expectedSha;
+    this.actualSha = actualSha;
+  }
+}
+
+export class AmbiguousDraftError extends DiffwikiError {
+  readonly candidates: Array<{ branch: string; prNumber?: number; topic?: string }>;
+
+  constructor(target: string, candidates: Array<{ branch: string; prNumber?: number; topic?: string }>) {
+    const hints = candidates.map((c) => {
+      if (c.prNumber !== undefined) return `--pr ${c.prNumber} (${c.branch})`;
+      if (c.topic) return `--learning ${c.topic}`;
+      return `--branch ${c.branch}`;
+    });
+    super(
+      `draft "${target}" is unchanged on your personal branch but modified in open PR(s): ${hints.join(', ')}. Re-run with an explicit selector.`,
+    );
+    this.candidates = candidates;
+  }
+}
