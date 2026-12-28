@@ -10,7 +10,6 @@ export interface PageWorkspaceActions {
   selectRevision: (sha: string) => void | Promise<void>;
   clearRevision: () => void | Promise<void>;
   toggleMeta: (open?: boolean) => void | Promise<void>;
-  startEditing: () => void | Promise<void>;
   handleDiscard: () => void | Promise<void>;
   handlePublish: () => void | Promise<void>;
 }
@@ -34,8 +33,6 @@ class PageWorkspace {
   revisions = $state<PageRevisionSummary[]>([]);
   loadingHistory = $state(false);
   historyError = $state<string | null>(null);
-  editing = $state(false);
-  saving = $state(false);
   discarding = $state(false);
   publishing = $state(false);
   rightSidebarOpen = $state(false);
@@ -75,8 +72,6 @@ class PageWorkspace {
     this.revisions = [];
     this.loadingHistory = false;
     this.historyError = null;
-    this.editing = false;
-    this.saving = false;
     this.discarding = false;
     this.publishing = false;
     this.rightSidebarOpen = false;
@@ -86,7 +81,6 @@ class PageWorkspace {
   selectRevision = (sha: string): void => void this.actions?.selectRevision(sha);
   clearRevision = (): void => void this.actions?.clearRevision();
   toggleMeta = (open?: boolean): void => void this.actions?.toggleMeta(open);
-  startEditing = (): void => void this.actions?.startEditing();
   handleDiscard = (): void => void this.actions?.handleDiscard();
   handlePublish = (): void => void this.actions?.handlePublish();
 

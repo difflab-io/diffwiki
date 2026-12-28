@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { History, Lock, PanelLeftClose, PanelLeftOpen, Pencil, ScrollText, Undo2, Upload } from 'lucide-svelte';
+  import { History, Lock, PanelLeftClose, PanelLeftOpen, ScrollText, Undo2, Upload } from 'lucide-svelte';
   import { Badge, Button, useSidebar } from '@cloudvoyant/helical-svelte';
   import { IS_STATIC } from '$lib/data-source';
   import { workspace } from '$lib/page-workspace.svelte';
@@ -16,9 +16,8 @@
 
   const onDoc = $derived(workspace.doc !== null);
   const live = $derived(!IS_STATIC && onDoc);
-  const idle = $derived(!workspace.editing && !workspace.activeRev && !workspace.metaOpen);
-  const canEdit = $derived(live && workspace.writable && idle);
-  const canPublish = $derived(canEdit && workspace.activeLens !== 'published');
+  const idle = $derived(!workspace.activeRev && !workspace.metaOpen);
+  const canPublish = $derived(live && workspace.writable && idle && workspace.activeLens !== 'published');
   const readOnly = $derived(live && !workspace.writable);
   const hasDraftChoices = $derived.by(() => {
     const d = workspace.drafts;
@@ -31,7 +30,7 @@
       d.learning.some((p) => p.changedSlugs.includes(s))
     );
   });
-  const hasLeadingTools = $derived(hasDraftChoices || canEdit || canPublish || readOnly);
+  const hasLeadingTools = $derived(hasDraftChoices || canPublish || readOnly);
   const historyActive = $derived(workspace.rightSidebarOpen && workspace.activeWidget === 'history');
   const metaActive = $derived(workspace.metaOpen);
 
@@ -62,13 +61,6 @@
   <div class="ml-auto flex shrink-0 items-center gap-1 md:ml-0">
     {#if live}
       <DraftLens />
-    {/if}
-
-    {#if canEdit}
-      <Button variant="text" size="sm" class={quiet} onclick={workspace.startEditing} data-testid="edit-article-button">
-        <Pencil class="size-3.5" aria-hidden="true" />
-        Edit
-      </Button>
     {/if}
 
     {#if canPublish}

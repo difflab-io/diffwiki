@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { Badge, Button, Notice } from '@cloudvoyant/helical-svelte';
-  import { ArticleEditor, TableOfContents } from '@diffwiki/ui';
+  import { TableOfContents } from '@diffwiki/ui';
   import {
     discardDraftPage,
     IS_STATIC,
@@ -14,7 +14,6 @@
     loadPageRevision,
     loadWikis,
     publishDraftPage,
-    saveDraftPage,
   } from '$lib/data-source';
   import {
     hrefWithLens,
@@ -26,7 +25,7 @@
     workspace,
     type DraftLensValue,
   } from '$lib/page-workspace.svelte';
-  import type { DraftPageSnapshot, DraftSelector, PageData, PublishPageResult } from '$lib/types';
+  import type { DraftPageSnapshot, PageData, PublishPageResult } from '$lib/types';
   import ArticleBody from './ArticleBody.svelte';
   import AudienceBadge from './AudienceBadge.svelte';
   import DirListing from './DirListing.svelte';
@@ -38,7 +37,7 @@
 
   let currentPage = $state<PageData | null>(null);
   let draftSnap = $state<DraftPageSnapshot | null>(null);
-  let editorError = $state<string | null>(null);
+  let actionError = $state<string | null>(null);
   let statusBanner = $state<string | null>(null);
   let revError = $state<string | null>(null);
   let loadingMetaSnapshot = $state(false);
@@ -78,25 +77,8 @@
     return view ? view.toc.map((item) => ({ value: item.slug, label: item.text, depth: item.depth })) : [];
   });
 
-  const activeEditSelector = $derived<DraftSelector>(activeLens === 'published' ? { scope: 'personal' } : activeLens);
-
   const drafts = $derived(workspace.drafts);
   const pageOverlaps = $derived(drafts && view ? drafts.overlaps.filter((o) => o.slug === view.slug) : []);
-
-  const editorTargetLabel = $derived.by(() => {
-    if (draftSnap) {
-      return draftSnap.prNumber
-        ? `Learning PR #${draftSnap.prNumber} (${draftSnap.branch})`
-        : `${draftSnap.scope === 'personal' ? 'Personal draft' : 'Draft'}: ${draftSnap.branch}`;
-    }
-    if (activeLens === 'published') {
-      return drafts ? `Personal draft: ${drafts.personal.branch}` : 'Personal draft';
-    }
-    if (activeLens.scope === 'learning') return `Learning draft: learning/${activeLens.topic}`;
-    if (activeLens.scope === 'pr') return `Learning PR #${activeLens.prNumber}`;
-    if (activeLens.scope === 'branch') return `Branch: ${activeLens.branch}`;
-    return drafts ? `Personal draft: ${drafts.personal.branch}` : 'Personal draft';
-  });
 
   // Register / clear the shared workspace for doc vs listing routes.
   $effect(() => {
@@ -104,16 +86,15 @@
     untrack(() => {
       currentPage = incoming;
       draftSnap = null;
-      editorError = null;
+      actionError = null;
       statusBanner = null;
-      workspace.editing = false;
       if (incoming.kind !== 'doc') {
         workspace.clear();
         return;
       }
       workspace.register(
         { wiki: incoming.wiki, slug: incoming.slug },
-        { selectLens, selectRevision, clearRevision, toggleMeta, startEditing, handleDiscard, handlePublish },
+        { selectLens, selectRevision, clearRevision, toggleMeta, handleDiscard, handlePublish },
       );
       workspace.activeLens = 'published';
       workspace.activeRev = null;
@@ -167,7 +148,6 @@
   // Keep `?meta` state in sync with URL.
   $effect(() => {
     workspace.metaOpen = urlMetaOpen;
-    if (urlMetaOpen) workspace.editing = false;
   });
 
   // Load commit timeline when the History sidebar opens.
@@ -209,8 +189,7 @@
 
   async function applyLens(wiki: string, slug: string, lens: DraftLensValue): Promise<void> {
     workspace.activeLens = lens;
-    workspace.editing = false;
-    editorError = null;
+    actionError = null;
     if (lens === 'published') {
       draftSnap = null;
       const fresh = await loadPage(wiki, slug);
@@ -227,7 +206,6 @@
       workspace.revisionSnapshot = null;
       return;
     }
-    workspace.editing = false;
     workspace.rightSidebarOpen = true;
     workspace.activeWidget = 'history';
     try {
@@ -275,50 +253,10 @@
     await navigate(hrefWithMeta(page.url, next));
   }
 
-  async function startEditing(): Promise<void> {
-    if (pageData.kind !== 'doc' || !workspace.writable) return;
-    editorError = null;
-    statusBanner = null;
-    if (!draftSnap || activeLens === 'published') {
-      draftSnap = await loadDraftPage(pageData.wiki, pageData.slug, activeEditSelector);
-    }
-    workspace.editing = true;
-  }
-
-  async function handleSave(draft: { title: string; body: string; message?: string }): Promise<void> {
-    if (pageData.kind !== 'doc') return;
-    workspace.saving = true;
-    editorError = null;
-    try {
-      const selector = activeEditSelector;
-      const saved = await saveDraftPage(pageData.wiki, pageData.slug, {
-        title: draft.title,
-        body: draft.body,
-        selector,
-        baseSha: draftSnap?.baseSha,
-        message: draft.message,
-      });
-      workspace.drafts = await loadDrafts(pageData.wiki);
-      draftSnap = await loadDraftPage(pageData.wiki, pageData.slug, selector);
-      workspace.activeLens = selector;
-      workspace.editing = false;
-      workspace.revisions = [];
-      await navigate(hrefWithLens(page.url, selector));
-      statusBanner = saved.prNumber
-        ? `Saved to ${saved.branch} (PR #${saved.prNumber}).`
-        : `Saved draft to ${saved.branch}.`;
-    } catch (err: unknown) {
-      editorError = err instanceof Error ? err.message : String(err);
-    } finally {
-      workspace.saving = false;
-    }
-  }
-
   async function returnToPublished(): Promise<void> {
     if (pageData.kind !== 'doc') return;
     workspace.drafts = await loadDrafts(pageData.wiki);
     workspace.activeLens = 'published';
-    workspace.editing = false;
     workspace.revisions = [];
     draftSnap = null;
     const fresh = await loadPage(pageData.wiki, pageData.slug);
@@ -330,7 +268,7 @@
     const lens = workspace.activeLens;
     if (pageData.kind !== 'doc' || lens === 'published' || workspace.discarding) return;
     workspace.discarding = true;
-    editorError = null;
+    actionError = null;
     try {
       const res = await discardDraftPage(pageData.wiki, pageData.slug, lens);
       await returnToPublished();
@@ -338,7 +276,7 @@
         ? `Discarded ${res.slug} from ${res.branch} and closed PR #${res.prNumber}.`
         : `Discarded ${res.slug} from ${res.branch}.`;
     } catch (err: unknown) {
-      editorError = err instanceof Error ? err.message : String(err);
+      actionError = err instanceof Error ? err.message : String(err);
     } finally {
       workspace.discarding = false;
     }
@@ -348,13 +286,13 @@
     const lens = workspace.activeLens;
     if (pageData.kind !== 'doc' || lens === 'published' || workspace.publishing) return;
     workspace.publishing = true;
-    editorError = null;
+    actionError = null;
     try {
       const result = await publishDraftPage(pageData.wiki, pageData.slug, { selector: lens });
       await returnToPublished();
       statusBanner = publishMessage(result);
     } catch (err: unknown) {
-      editorError = err instanceof Error ? err.message : String(err);
+      actionError = err instanceof Error ? err.message : String(err);
     } finally {
       workspace.publishing = false;
     }
@@ -426,8 +364,8 @@
       <Notice variant="success" class="mb-6" data-testid="article-status-banner">{statusBanner}</Notice>
     {/if}
 
-    {#if editorError && !workspace.editing}
-      <Notice variant="error" class="mb-6" data-testid="article-error-banner">{editorError}</Notice>
+    {#if actionError}
+      <Notice variant="error" class="mb-6" data-testid="article-error-banner">{actionError}</Notice>
     {/if}
 
     {#if !IS_STATIC && drafts && !viewingRev && !workspace.metaOpen}
@@ -445,7 +383,7 @@
       {/if}
     {/if}
 
-    {#if workspace.metaOpen && !workspace.editing}
+    {#if workspace.metaOpen}
       <div data-testid="meta-record-view">
         <Button
           variant="text"
@@ -501,52 +439,36 @@
         {/if}
       </div>
     {:else}
-      {#if !workspace.editing}
-        <h1 class="mb-2 text-3xl font-bold tracking-tight">{view.title}</h1>
+      <h1 class="mb-2 text-3xl font-bold tracking-tight">{view.title}</h1>
 
-        {#if view.updated}
-          <p class="mb-3 text-xs text-muted-foreground">Updated {formatDate(view.updated)}</p>
-        {/if}
-
-        <div class="mb-6 flex flex-wrap items-center gap-2">
-          {#if activeLens !== 'published' && !viewingRev}
-            <Badge
-              variant="outline"
-              class="rounded-full text-[11px] text-muted-foreground"
-              data-testid="active-draft-badge"
-            >
-              Draft ({draftSnap?.branch ?? activeLens.scope})
-            </Badge>
-          {:else if view.status === 'draft'}
-            <DraftMark />
-          {:else}
-            <AudienceBadge audience={view.audience} />
-          {/if}
-          {#if view.tags.length > 0}
-            <div class="flex flex-wrap items-center gap-2" data-testid="article-tags">
-              {#each view.tags as tag (tag)}
-                <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
-              {/each}
-            </div>
-          {/if}
-        </div>
+      {#if view.updated}
+        <p class="mb-3 text-xs text-muted-foreground">Updated {formatDate(view.updated)}</p>
       {/if}
 
-      {#if workspace.editing}
-        <ArticleEditor
-          title={draftSnap?.title ?? view.title}
-          body={draftSnap?.body ?? ''}
-          previewHtml={view.html}
-          targetLabel={editorTargetLabel}
-          saving={workspace.saving}
-          error={editorError}
-          onSave={handleSave}
-          onCancel={() => {
-            workspace.editing = false;
-            editorError = null;
-          }}
-        />
-      {:else if viewingRev && snapshot}
+      <div class="mb-6 flex flex-wrap items-center gap-2">
+        {#if activeLens !== 'published' && !viewingRev}
+          <Badge
+            variant="outline"
+            class="rounded-full text-[11px] text-muted-foreground"
+            data-testid="active-draft-badge"
+          >
+            Draft ({draftSnap?.branch ?? activeLens.scope})
+          </Badge>
+        {:else if view.status === 'draft'}
+          <DraftMark />
+        {:else}
+          <AudienceBadge audience={view.audience} />
+        {/if}
+        {#if view.tags.length > 0}
+          <div class="flex flex-wrap items-center gap-2" data-testid="article-tags">
+            {#each view.tags as tag (tag)}
+              <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      {#if viewingRev && snapshot}
         {#key snapshot.revision.sha}
           <div data-testid="history-revision-prose">
             <ArticleBody html={view.html} />

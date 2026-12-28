@@ -107,8 +107,9 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
     restoreFixture();
   });
 
-  test('when opening the wiki, editing a published page, switching to learning draft via toolbar query params, editing, and publishing, then UI keeps drafts hidden by default, preserves query params across reload, and updates main cleanly', async ({
+  test('when opening the wiki, switching draft lenses via toolbar query params, and publishing, then UI hides drafts by default, omits the deferred editor, preserves query params across reload, and updates main cleanly', async ({
     page,
+    request,
   }) => {
     // 1. Default view shows published main (hiding learning/recipes proposal) with original right gutter & toolbar lens menu
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -116,6 +117,8 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
     await expect(page.getByText('Published main baseline prose.')).toBeVisible();
     await expect(page.getByText('System learning proposal on learning/recipes.')).toHaveCount(0);
     await expect(page.getByTestId('draft-lens-bar')).toBeVisible();
+    await expect(page.getByTestId('edit-article-button')).toHaveCount(0);
+    await expect(page.getByTestId('article-editor')).toHaveCount(0);
     await expect(page.getByTestId('right-sidebar')).toHaveCount(0);
     await expect(page.locator('aside[aria-label="Page context"]')).toBeVisible();
     await expect(page.getByRole('main').getByText('Public', { exact: true })).toBeVisible();
@@ -125,23 +128,22 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
       fullPage: true,
     });
 
-    // 2. Click Edit in TopNav on published page -> defaults to Personal draft (user/alice)
-    const editBtn = page.getByTestId('edit-article-button');
-    const editor = page.getByTestId('article-editor');
-    await expect(async () => {
-      await editBtn.click();
-      await expect(editor).toBeVisible({ timeout: 1000 });
-    }).toPass();
-    await expect(page.getByTestId('editor-target-badge')).toContainText('user/alice');
-    await page.getByTestId('editor-body-input').fill('# Setup Guide\n\nPersonal draft edit on user/alice.\n');
-    await page.screenshot({
-      path: path.join(E2E_SCREENSHOTS_DIR, 'phase5-personal-editor.png'),
-      fullPage: true,
+    // 2. Save a personal draft via the /api/drafts write API (ready for future htmd editor) and inspect via ?draft=personal
+    const putPersonal = await request.put(`/api/drafts/${EDIT_SLUG}/recipes/setup`, {
+      data: {
+        title: 'Setup Guide',
+        body: '# Setup Guide\n\nPersonal draft edit on user/alice.\n',
+        selector: { scope: 'personal' },
+      },
     });
-    await page.getByTestId('editor-save').click();
+    expect(putPersonal.status()).toBe(200);
+
+    await page.reload();
+    await page.getByTestId('draft-lens-trigger').click();
+    await page.getByTestId('lens-personal').click();
     await expect(page).toHaveURL(/[?&]draft=personal/);
-    await expect(page.getByTestId('article-status-banner')).toContainText('user/alice');
     await expect(page.getByText('Personal draft edit on user/alice.')).toBeVisible();
+    await expect(page.getByTestId('active-draft-badge')).toContainText('user/alice');
 
     // 3. Switch to Learning: recipes lens via TopNav version menu -> updates URL query param and renders in same UI
     await page.getByTestId('draft-lens-trigger').click();
@@ -149,6 +151,8 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
     await expect(page).toHaveURL(/[?&]draft=learning(%3A|:)recipes/);
     await expect(page.getByText('System learning proposal on learning/recipes.')).toBeVisible();
     await expect(page.getByTestId('active-draft-badge')).toContainText('learning/recipes');
+    await expect(page.getByTestId('draft-overlap-banner')).toBeVisible();
+    await expect(page.getByTestId('edit-article-button')).toHaveCount(0);
     await page.screenshot({
       path: path.join(E2E_SCREENSHOTS_DIR, 'phase5-learning-draft-lens.png'),
       fullPage: true,
@@ -159,29 +163,24 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
     await expect(page.getByText('System learning proposal on learning/recipes.')).toBeVisible();
     await expect(page.getByTestId('active-draft-badge')).toContainText('learning/recipes');
 
-    await page.getByTestId('edit-article-button').click();
-    await expect(page.getByTestId('editor-target-badge')).toContainText('learning/recipes');
-    await page.getByTestId('editor-body-input').fill('# Setup Guide\n\nRefined learning proposal ready to publish.\n');
-    await page.getByTestId('editor-save').click();
-    await expect(page.getByText('Refined learning proposal ready to publish.')).toBeVisible();
-
     // 4. Click Publish in TopNav from learning/recipes -> updates published main and clears ?draft
     await page.getByTestId('publish-page-button').click();
     await expect(page).not.toHaveURL(/[?&]draft=/);
     await expect(page.getByTestId('article-status-banner')).toContainText('Published recipes/setup to main');
-    await expect(page.getByText('Refined learning proposal ready to publish.')).toBeVisible();
+    await expect(page.getByText('System learning proposal on learning/recipes.')).toBeVisible();
     await page.screenshot({
       path: path.join(E2E_SCREENSHOTS_DIR, 'phase5-published-main-after.png'),
       fullPage: true,
     });
   });
 
-  test('when opening a read-only wiki, then Edit and Publish stay hidden while History works', async ({ page }) => {
+  test('when opening a read-only wiki, then Discard and Publish stay hidden while History works', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${RO_SLUG}/intro`);
     await expect(page.getByRole('heading', { level: 1, name: 'Read Only Intro' })).toBeVisible();
     await expect(page.getByTestId('read-only-badge')).toBeVisible();
     await expect(page.getByTestId('edit-article-button')).toHaveCount(0);
+    await expect(page.getByTestId('discard-draft-button')).toHaveCount(0);
     await expect(page.getByTestId('publish-page-button')).toHaveCount(0);
 
     const openHist = page.getByTestId('open-history-button');
