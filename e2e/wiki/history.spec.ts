@@ -94,7 +94,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     restoreFixture();
   });
 
-  test('when opening History in the right sidebar and selecting an older commit, then URL ?rev=<sha> renders historical prose in the main UI with provenance in the right sidebar and survives reload', async ({
+  test('when opening History in the right sidebar, selecting an older commit, and clicking a provenance record, then URL ?rev and ?meta render in-place with Helical Notice and > meta breadcrumb and survive reload', async ({
     page,
     request,
   }) => {
@@ -103,7 +103,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
     await expect(page.getByText('Latest updated prose from commit three.')).toBeVisible();
 
-    // Act — open History in the nested right sidebar from TopNav
+    // Act — open History in the nested right sidebar from TopNav icon button
     const openBtn = page.getByTestId('open-history-button');
     const drawer = page.getByTestId('version-history-drawer');
     await expect(async () => {
@@ -117,7 +117,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     // Select the oldest pre-rename commit (sha1) -> updates URL ?rev=<sha1>
     await page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha1}"]`).click();
 
-    // Assert — main editorial UI renders historical revision via ?rev=<sha1> + right sidebar shows provenance
+    // Assert — main editorial UI renders Helical Notice + historical prose + compact provenance item in right sidebar
     await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}`));
     await expect(page.getByRole('heading', { level: 1, name: 'Legacy Setup Guide' })).toBeVisible();
     await expect(page.getByTestId('history-revision-prose')).toContainText(
@@ -125,7 +125,6 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     );
     await expect(page.getByTestId('history-revision-detail')).toContainText('guides/old-setup');
     await expect(page.getByTestId('history-revision-meta')).toContainText('Seed Session Evidence');
-    await expect(page.getByTestId('history-revision-meta')).toContainText('Verbatim evidence captured in commit one.');
     await expect(page.getByTestId('history-revision-meta')).toContainText('Added in commit');
 
     fs.mkdirSync(E2E_SCREENSHOTS_DIR, { recursive: true });
@@ -134,13 +133,31 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
       fullPage: true,
     });
 
-    // Reload directly on ?rev=<sha1> and verify full hydration in the same article UI
+    // Click provenance record in right sidebar -> renders in place of article content via ?meta= with > meta breadcrumb
+    await page.locator('[data-testid="history-meta-record"][data-meta-id="20261220-seed-evidence"]').click();
+    await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}.*[?&]meta=20261220-seed-evidence`));
+    await expect(page.locator('header nav')).toContainText('meta');
+    await expect(page.getByTestId('meta-record-view')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Seed Session Evidence' })).toBeVisible();
+    await expect(page.getByTestId('meta-record-view')).toContainText('Verbatim evidence captured in commit one.');
+
+    await page.screenshot({
+      path: path.join(E2E_SCREENSHOTS_DIR, 'version-history-meta.png'),
+      fullPage: true,
+    });
+
+    // Reload directly on ?rev=<sha1>&meta=<id> and verify full hydration
     await page.reload();
+    await expect(page.getByTestId('meta-record-view')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Seed Session Evidence' })).toBeVisible();
+    await expect(page.getByTestId('meta-record-view')).toContainText('Verbatim evidence captured in commit one.');
+    await expect(page.locator('header nav')).toContainText('meta');
+
+    // Return to article prose -> clears ?meta, preserves ?rev
+    await page.getByTestId('meta-back-to-article').click();
+    await expect(page).not.toHaveURL(/[?&]meta=/);
+    await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}`));
     await expect(page.getByRole('heading', { level: 1, name: 'Legacy Setup Guide' })).toBeVisible();
-    await expect(page.getByTestId('history-revision-prose')).toContainText(
-      'Original pre-rename prose from commit one.',
-    );
-    await expect(page.getByTestId('history-revision-meta')).toContainText('Seed Session Evidence');
 
     // Return to latest clears ?rev and restores the current version
     await page.getByTestId('history-return-latest').click();

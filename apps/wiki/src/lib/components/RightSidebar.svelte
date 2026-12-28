@@ -4,7 +4,6 @@
   import { IS_STATIC } from '$lib/data-source';
   import { workspace, type RightTab } from '$lib/page-workspace.svelte';
   import { cn } from '$lib/utils';
-  import ArticleBody from './ArticleBody.svelte';
   import KnowledgeGraph from './KnowledgeGraph.svelte';
 
   const live = $derived(!IS_STATIC && workspace.doc !== null);
@@ -156,28 +155,37 @@
         {:else if snapshot.metaRecords.length === 0}
           <p class="text-xs text-muted-foreground">No tracked learning records attached at this commit.</p>
         {:else}
-          <div class="space-y-3">
+          <ul class="space-y-0.5">
             {#each snapshot.metaRecords as rec (rec.path)}
-              <div class="rounded-md border border-border p-3" data-testid="history-meta-record">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="text-xs font-medium">{rec.title ?? rec.id}</span>
-                  <Badge variant="outline" class="text-[10px]">{rec.kind}</Badge>
-                  {#if rec.status === 'deprecated'}
-                    <Badge variant="subtle" color="secondary" class="text-[10px]">Deprecated</Badge>
-                  {/if}
-                  {#if rec.changeInCommit}
-                    <Badge variant="subtle" color="primary" class="text-[10px]">{changeLabel(rec.changeInCommit)}</Badge
-                    >
-                  {/if}
-                </div>
-                <div
-                  class="mt-2 text-xs text-muted-foreground [&_.prose]:text-xs [&_.prose]:leading-relaxed [&_.prose_p]:my-1"
+              {@const active = workspace.activeMeta === rec.id || workspace.activeMeta === rec.path}
+              <li>
+                <button
+                  type="button"
+                  data-testid="history-meta-record"
+                  data-meta-id={rec.id}
+                  aria-current={active ? 'true' : undefined}
+                  onclick={() => workspace.selectMeta(rec.id)}
+                  class={cn(
+                    'w-full rounded-md border-l-2 px-2.5 py-2 text-left transition-colors',
+                    active ? 'border-primary bg-accent/60' : 'border-transparent hover:bg-muted/60',
+                  )}
                 >
-                  <ArticleBody html={rec.html} />
-                </div>
-              </div>
+                  <p class="line-clamp-2 text-xs font-medium text-foreground">{rec.title ?? rec.id}</p>
+                  <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline" class="px-1.5 py-0 text-[10px]">{rec.kind}</Badge>
+                    {#if rec.status === 'deprecated'}
+                      <Badge variant="subtle" color="secondary" class="px-1.5 py-0 text-[10px]">Deprecated</Badge>
+                    {/if}
+                    {#if rec.changeInCommit}
+                      <Badge variant="subtle" color="primary" class="px-1.5 py-0 text-[10px]"
+                        >{changeLabel(rec.changeInCommit)}</Badge
+                      >
+                    {/if}
+                  </div>
+                </button>
+              </li>
             {/each}
-          </div>
+          </ul>
         {/if}
       </section>
     </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { Breadcrumbs as UiBreadcrumbs, type BreadcrumbItem } from '@diffwiki/ui';
+  import { hrefWithMeta, workspace } from '$lib/page-workspace.svelte';
   import { stripBase, withBase } from '$lib/paths';
   import { resolvePath } from '$lib/resolve-path';
   import type { WikiTree } from '$lib/types';
@@ -25,7 +26,7 @@
         ];
     const wikiSlug = crumbs[0]?.wiki ?? '';
     const prefix = `/${wikiSlug}/`;
-    return crumbs.map((c, i) => {
+    const out = crumbs.map((c, i) => {
       const isLast = i === crumbs.length - 1;
       const splat = c.wiki
         ? ''
@@ -40,6 +41,9 @@
         href: rawHref ? withBase(rawHref) : undefined,
       };
     });
+    if (!workspace.activeMeta || out.length === 0) return out;
+    out[out.length - 1] = { ...out[out.length - 1], href: hrefWithMeta(page.url, null) };
+    return [...out, { label: 'meta' }];
   });
 </script>
 

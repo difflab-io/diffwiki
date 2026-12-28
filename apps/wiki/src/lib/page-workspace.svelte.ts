@@ -15,6 +15,7 @@ export interface PageWorkspaceActions {
   selectLens: (lens: DraftLensValue) => void | Promise<void>;
   selectRevision: (sha: string) => void | Promise<void>;
   clearRevision: () => void | Promise<void>;
+  selectMeta: (metaId: string | null) => void | Promise<void>;
   startEditing: () => void | Promise<void>;
   handleDiscard: () => void | Promise<void>;
   handlePublish: () => void | Promise<void>;
@@ -34,6 +35,7 @@ class PageWorkspace {
   drafts = $state<DraftListResult | null>(null);
   activeLens = $state<DraftLensValue>('published');
   activeRev = $state<string | null>(null);
+  activeMeta = $state<string | null>(null);
   revisionSnapshot = $state<PageRevisionSnapshot | null>(null);
   revisions = $state<PageRevisionSummary[]>([]);
   loadingHistory = $state(false);
@@ -68,6 +70,7 @@ class PageWorkspace {
       this.revisions = [];
       this.historyError = null;
       this.revisionSnapshot = null;
+      this.activeMeta = null;
     }
   }
 
@@ -78,6 +81,7 @@ class PageWorkspace {
     this.drafts = null;
     this.activeLens = 'published';
     this.activeRev = null;
+    this.activeMeta = null;
     this.revisionSnapshot = null;
     this.revisions = [];
     this.loadingHistory = false;
@@ -94,6 +98,7 @@ class PageWorkspace {
   selectLens = (lens: DraftLensValue): void => void this.actions?.selectLens(lens);
   selectRevision = (sha: string): void => void this.actions?.selectRevision(sha);
   clearRevision = (): void => void this.actions?.clearRevision();
+  selectMeta = (metaId: string | null): void => void this.actions?.selectMeta(metaId);
   startEditing = (): void => void this.actions?.startEditing();
   handleDiscard = (): void => void this.actions?.handleDiscard();
   handlePublish = (): void => void this.actions?.handlePublish();
@@ -149,6 +154,7 @@ export function hrefWithLens(url: URL, lens: DraftLensValue): string {
   const params = new URLSearchParams(url.searchParams);
   clearLensParams(params);
   params.delete('rev');
+  params.delete('meta');
   if (lens !== 'published') {
     if (lens.scope === 'pr') params.set('pr', String(lens.prNumber));
     else if (lens.scope === 'branch') params.set('branch', lens.branch);
@@ -157,15 +163,24 @@ export function hrefWithLens(url: URL, lens: DraftLensValue): string {
   return withSearch(url, params);
 }
 
-/** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null. */
+/** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null; always clears `meta`. */
 export function hrefWithRev(url: URL, sha: string | null): string {
   const params = new URLSearchParams(url.searchParams);
+  params.delete('meta');
   if (sha) {
     clearLensParams(params);
     params.set('rev', sha);
   } else {
     params.delete('rev');
   }
+  return withSearch(url, params);
+}
+
+/** Return `pathname?search` with `meta` set or cleared, preserving `rev`. */
+export function hrefWithMeta(url: URL, metaId: string | null): string {
+  const params = new URLSearchParams(url.searchParams);
+  if (metaId) params.set('meta', metaId);
+  else params.delete('meta');
   return withSearch(url, params);
 }
 

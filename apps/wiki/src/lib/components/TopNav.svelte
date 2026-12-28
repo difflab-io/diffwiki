@@ -111,14 +111,20 @@
       <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
       <Button
         variant="text"
-        size="sm"
-        class={cn(quiet, historyActive && 'bg-accent text-foreground')}
+        color="secondary"
+        size="icon"
+        class={cn(
+          'size-8 shrink-0 text-muted-foreground hover:text-foreground',
+          historyActive && 'bg-accent text-foreground',
+        )}
         aria-pressed={historyActive}
+        aria-label="Version history"
+        title="Version history"
         onclick={workspace.toggleHistory}
         data-testid="open-history-button"
       >
-        <History class="size-3.5" aria-hidden="true" />
-        History
+        <History class="size-[18px]" aria-hidden="true" />
+        <span class="sr-only">Version history</span>
       </Button>
     {/if}
 
