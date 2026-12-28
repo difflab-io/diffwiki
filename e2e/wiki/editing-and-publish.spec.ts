@@ -110,12 +110,16 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
   test('when opening the wiki, editing a published page, switching to learning draft via toolbar query params, editing, and publishing, then UI keeps drafts hidden by default, preserves query params across reload, and updates main cleanly', async ({
     page,
   }) => {
-    // 1. Default view shows published main (hiding learning/recipes proposal) with nested right sidebar & toolbar lens menu
+    // 1. Default view shows published main (hiding learning/recipes proposal) with original right gutter & toolbar lens menu
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${EDIT_SLUG}/recipes/setup`);
     await expect(page.getByText('Published main baseline prose.')).toBeVisible();
     await expect(page.getByText('System learning proposal on learning/recipes.')).toHaveCount(0);
     await expect(page.getByTestId('draft-lens-bar')).toBeVisible();
-    await expect(page.getByTestId('right-sidebar')).toBeVisible();
+    await expect(page.getByTestId('right-sidebar')).toHaveCount(0);
+    await expect(page.locator('aside[aria-label="Page context"]')).toBeVisible();
+    await expect(page.getByRole('main').getByText('Public', { exact: true })).toBeVisible();
+    await expect(page.locator('header').getByText('Public', { exact: true })).toHaveCount(0);
     await page.screenshot({
       path: path.join(E2E_SCREENSHOTS_DIR, 'phase5-default-published-view.png'),
       fullPage: true,
@@ -173,6 +177,7 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
   });
 
   test('when opening a read-only wiki, then Edit and Publish stay hidden while History works', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${RO_SLUG}/intro`);
     await expect(page.getByRole('heading', { level: 1, name: 'Read Only Intro' })).toBeVisible();
     await expect(page.getByTestId('read-only-badge')).toBeVisible();

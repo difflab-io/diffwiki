@@ -1,21 +1,15 @@
-import type { DraftListResult, DraftSelector, LocalGraph, PageRevisionSnapshot, PageRevisionSummary } from '$lib/types';
+import type { DraftListResult, DraftSelector, PageRevisionSnapshot, PageRevisionSummary } from '$lib/types';
 
 // types -----------------------------------------------------------------------
 
 export type DraftLensValue = 'published' | DraftSelector;
-export type RightTab = 'context' | 'history';
-
-export interface TocEntry {
-  value: string;
-  label: string;
-  depth: number;
-}
+export type SidebarWidget = 'history';
 
 export interface PageWorkspaceActions {
   selectLens: (lens: DraftLensValue) => void | Promise<void>;
   selectRevision: (sha: string) => void | Promise<void>;
   clearRevision: () => void | Promise<void>;
-  selectMeta: (metaId: string | null) => void | Promise<void>;
+  toggleMeta: (open?: boolean) => void | Promise<void>;
   startEditing: () => void | Promise<void>;
   handleDiscard: () => void | Promise<void>;
   handlePublish: () => void | Promise<void>;
@@ -28,14 +22,14 @@ export interface PageWorkspaceDoc {
 
 // api -------------------------------------------------------------------------
 
-/** Reactive state shared between ArticleView, TopNav, and RightSidebar. */
+/** Reactive state shared between ArticleView, TopNav, Breadcrumbs, and RightSidebar. */
 class PageWorkspace {
   doc = $state<PageWorkspaceDoc | null>(null);
   writable = $state(false);
   drafts = $state<DraftListResult | null>(null);
   activeLens = $state<DraftLensValue>('published');
   activeRev = $state<string | null>(null);
-  activeMeta = $state<string | null>(null);
+  metaOpen = $state(false);
   revisionSnapshot = $state<PageRevisionSnapshot | null>(null);
   revisions = $state<PageRevisionSummary[]>([]);
   loadingHistory = $state(false);
@@ -44,10 +38,8 @@ class PageWorkspace {
   saving = $state(false);
   discarding = $state(false);
   publishing = $state(false);
-  rightSidebarOpen = $state(true);
-  rightTab = $state<RightTab>('context');
-  graph = $state<LocalGraph | null>(null);
-  tocItems = $state<TocEntry[]>([]);
+  rightSidebarOpen = $state(false);
+  activeWidget = $state<SidebarWidget>('history');
   actions = $state<PageWorkspaceActions | null>(null);
 
   get wiki(): string | null {
@@ -58,10 +50,6 @@ class PageWorkspace {
     return this.doc?.slug ?? null;
   }
 
-  get hasRightContent(): boolean {
-    return this.doc !== null || this.graph !== null || this.tocItems.length > 0;
-  }
-
   register(doc: PageWorkspaceDoc, actions: PageWorkspaceActions): void {
     const changed = this.doc?.wiki !== doc.wiki || this.doc?.slug !== doc.slug;
     this.doc = doc;
@@ -70,7 +58,8 @@ class PageWorkspace {
       this.revisions = [];
       this.historyError = null;
       this.revisionSnapshot = null;
-      this.activeMeta = null;
+      this.metaOpen = false;
+      this.rightSidebarOpen = false;
     }
   }
 
@@ -81,7 +70,7 @@ class PageWorkspace {
     this.drafts = null;
     this.activeLens = 'published';
     this.activeRev = null;
-    this.activeMeta = null;
+    this.metaOpen = false;
     this.revisionSnapshot = null;
     this.revisions = [];
     this.loadingHistory = false;
@@ -90,30 +79,28 @@ class PageWorkspace {
     this.saving = false;
     this.discarding = false;
     this.publishing = false;
-    this.rightTab = 'context';
-    this.graph = null;
-    this.tocItems = [];
+    this.rightSidebarOpen = false;
   }
 
   selectLens = (lens: DraftLensValue): void => void this.actions?.selectLens(lens);
   selectRevision = (sha: string): void => void this.actions?.selectRevision(sha);
   clearRevision = (): void => void this.actions?.clearRevision();
-  selectMeta = (metaId: string | null): void => void this.actions?.selectMeta(metaId);
+  toggleMeta = (open?: boolean): void => void this.actions?.toggleMeta(open);
   startEditing = (): void => void this.actions?.startEditing();
   handleDiscard = (): void => void this.actions?.handleDiscard();
   handlePublish = (): void => void this.actions?.handlePublish();
 
-  toggleHistory = (): void => {
-    if (this.rightSidebarOpen && this.rightTab === 'history') {
-      this.rightTab = 'context';
+  toggleWidget = (widget: SidebarWidget): void => {
+    if (this.rightSidebarOpen && this.activeWidget === widget) {
+      this.rightSidebarOpen = false;
       return;
     }
-    this.rightTab = 'history';
+    this.activeWidget = widget;
     this.rightSidebarOpen = true;
   };
 
-  toggleRightSidebar = (): void => {
-    this.rightSidebarOpen = !this.rightSidebarOpen;
+  closeRightSidebar = (): void => {
+    this.rightSidebarOpen = false;
   };
 }
 
@@ -149,7 +136,13 @@ export function lensFromParams(params: URLSearchParams): DraftLensValue {
   return 'published';
 }
 
-/** Return `pathname?search` with the lens applied (rev cleared). */
+/** Check whether `?meta` is enabled in URL search params. */
+export function isMetaParamOpen(params: URLSearchParams): boolean {
+  const value = params.get('meta');
+  return value !== null && value !== '0' && value !== 'false';
+}
+
+/** Return `pathname?search` with the lens applied (clearing `rev` and `meta`). */
 export function hrefWithLens(url: URL, lens: DraftLensValue): string {
   const params = new URLSearchParams(url.searchParams);
   clearLensParams(params);
@@ -163,10 +156,9 @@ export function hrefWithLens(url: URL, lens: DraftLensValue): string {
   return withSearch(url, params);
 }
 
-/** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null; always clears `meta`. */
+/** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null; preserves `meta`. */
 export function hrefWithRev(url: URL, sha: string | null): string {
   const params = new URLSearchParams(url.searchParams);
-  params.delete('meta');
   if (sha) {
     clearLensParams(params);
     params.set('rev', sha);
@@ -176,11 +168,15 @@ export function hrefWithRev(url: URL, sha: string | null): string {
   return withSearch(url, params);
 }
 
-/** Return `pathname?search` with `meta` set or cleared, preserving `rev`. */
-export function hrefWithMeta(url: URL, metaId: string | null): string {
+/** Return `pathname?search` with `meta=1` set or cleared, preserving `rev`. */
+export function hrefWithMeta(url: URL, open: boolean): string {
   const params = new URLSearchParams(url.searchParams);
-  if (metaId) params.set('meta', metaId);
-  else params.delete('meta');
+  if (open) {
+    clearLensParams(params);
+    params.set('meta', '1');
+  } else {
+    params.delete('meta');
+  }
   return withSearch(url, params);
 }
 

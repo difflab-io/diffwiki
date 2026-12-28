@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { SidebarInset, SidebarProvider } from '@cloudvoyant/helical-svelte';
+  import { IS_STATIC } from '$lib/data-source';
   import { workspace } from '$lib/page-workspace.svelte';
   import type { SiteConfig, WikiTree } from '$lib/types';
   import AppSidebar from './AppSidebar.svelte';
@@ -15,14 +16,12 @@
   <AppSidebar {tree} {site} />
   <SidebarInset class="min-w-0">
     <TopNav {tree} />
-    <div class="flex min-h-[calc(100svh-var(--nav-h))] min-w-0">
-      <div class="flex min-w-0 flex-1 flex-col">
-        <div class="flex flex-1 flex-col">
-          {@render children()}
-        </div>
-        <SiteFooter copyright={site?.copyright} />
+    <div class="relative flex min-h-[calc(100svh-var(--nav-h))] flex-col">
+      <div class="flex flex-1 flex-col">
+        {@render children()}
       </div>
-      {#if workspace.hasRightContent && workspace.rightSidebarOpen}
+      <SiteFooter copyright={site?.copyright} />
+      {#if !IS_STATIC && workspace.doc !== null && workspace.rightSidebarOpen}
         <RightSidebar />
       {/if}
     </div>

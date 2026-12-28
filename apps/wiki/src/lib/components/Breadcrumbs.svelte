@@ -41,8 +41,8 @@
         href: rawHref ? withBase(rawHref) : undefined,
       };
     });
-    if (!workspace.activeMeta || out.length === 0) return out;
-    out[out.length - 1] = { ...out[out.length - 1], href: hrefWithMeta(page.url, null) };
+    if (!workspace.metaOpen || out.length === 0) return out;
+    out[out.length - 1] = { ...out[out.length - 1], href: hrefWithMeta(page.url, false) };
     return [...out, { label: 'meta' }];
   });
 </script>

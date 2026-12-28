@@ -94,74 +94,101 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     restoreFixture();
   });
 
-  test('when opening History in the right sidebar, selecting an older commit, and clicking a provenance record, then URL ?rev and ?meta render in-place with Helical Notice and > meta breadcrumb and survive reload', async ({
+  test('when toggling inline provenance meta and stepping through commits in the overlay History sidebar, then all meta records flow continuously inline with > meta breadcrumb and ?rev/?meta survive reload', async ({
     page,
     request,
   }) => {
     // Arrange
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${HIST_SLUG}/recipes/setup`);
     await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
     await expect(page.getByText('Latest updated prose from commit three.')).toBeVisible();
+    await expect(page.getByTestId('right-sidebar')).toHaveCount(0);
+    await expect(page.locator('aside[aria-label="Page context"]')).toBeVisible();
 
-    // Act — open History in the nested right sidebar from TopNav icon button
-    const openBtn = page.getByTestId('open-history-button');
+    // Verify Meta icon sits to the left of History icon in TopNav
+    const metaBtn = page.getByTestId('toggle-meta-button');
+    const histBtn = page.getByTestId('open-history-button');
+    const [metaBox, histBox] = await Promise.all([metaBtn.boundingBox(), histBtn.boundingBox()]);
+    expect(metaBox).not.toBeNull();
+    expect(histBox).not.toBeNull();
+    expect(metaBox!.x).toBeLessThan(histBox!.x);
+
+    // Act — click Meta icon in TopNav on latest commit (which has 2 tracked provenance records)
+    await expect(async () => {
+      await metaBtn.click();
+      await expect(page.getByTestId('meta-record-view')).toBeVisible({ timeout: 1000 });
+    }).toPass();
+
+    // Assert — URL ?meta=1, > meta breadcrumb, and BOTH provenance records flow continuously inline
+    await expect(page).toHaveURL(/[?&]meta=1/);
+    await expect(page.locator('header nav')).toContainText('meta');
+    const metaItems = page.getByTestId('meta-record-item');
+    await expect(metaItems).toHaveCount(2);
+    await expect(page.getByTestId('meta-record-view')).toContainText('Seed Session Evidence');
+    await expect(page.getByTestId('meta-record-view')).toContainText('Verbatim evidence captured in commit one.');
+    await expect(page.getByTestId('meta-record-view')).toContainText('PR Review Clarification');
+    await expect(page.getByTestId('meta-record-view')).toContainText('Reviewer clarified recipe steps in PR #15.');
+
+    fs.mkdirSync(E2E_SCREENSHOTS_DIR, { recursive: true });
+    await page.screenshot({
+      path: path.join(E2E_SCREENSHOTS_DIR, 'version-history-meta.png'),
+      fullPage: true,
+    });
+
+    // Reload directly on ?meta=1 and verify continuous inline multi-record hydration
+    await page.reload();
+    await expect(page.getByTestId('meta-record-view')).toBeVisible();
+    await expect(page.getByTestId('meta-record-item')).toHaveCount(2);
+    await expect(page.locator('header nav')).toContainText('meta');
+
+    // Return to article prose -> clears ?meta
+    await page.getByTestId('meta-back-to-article').click();
+    await expect(page).not.toHaveURL(/[?&]meta=/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
+
+    // Act — open History overlay sidebar via History icon in TopNav
     const drawer = page.getByTestId('version-history-drawer');
     await expect(async () => {
-      await openBtn.click();
+      await histBtn.click();
       await expect(drawer).toBeVisible({ timeout: 1000 });
     }).toPass();
 
-    const items = page.getByTestId('history-revision-item');
-    await expect(items).toHaveCount(3);
+    await expect(page.getByTestId('right-widget-history')).toBeVisible();
+    await expect(page.getByTestId('history-revision-meta')).toHaveCount(0);
+    await expect(page.getByTestId('history-revision-item')).toHaveCount(3);
 
     // Select the oldest pre-rename commit (sha1) -> updates URL ?rev=<sha1>
     await page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha1}"]`).click();
 
-    // Assert — main editorial UI renders Helical Notice + historical prose + compact provenance item in right sidebar
+    // Assert — Helical Notice + historical prose with overlay History sidebar open
     await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}`));
     await expect(page.getByRole('heading', { level: 1, name: 'Legacy Setup Guide' })).toBeVisible();
     await expect(page.getByTestId('history-revision-prose')).toContainText(
       'Original pre-rename prose from commit one.',
     );
     await expect(page.getByTestId('history-revision-detail')).toContainText('guides/old-setup');
-    await expect(page.getByTestId('history-revision-meta')).toContainText('Seed Session Evidence');
-    await expect(page.getByTestId('history-revision-meta')).toContainText('Added in commit');
 
-    fs.mkdirSync(E2E_SCREENSHOTS_DIR, { recursive: true });
     await page.screenshot({
       path: path.join(E2E_SCREENSHOTS_DIR, 'version-history-drawer.png'),
       fullPage: true,
     });
 
-    // Click provenance record in right sidebar -> renders in place of article content via ?meta= with > meta breadcrumb
-    await page.locator('[data-testid="history-meta-record"][data-meta-id="20261220-seed-evidence"]').click();
-    await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}.*[?&]meta=20261220-seed-evidence`));
+    // Toggle Meta while on ?rev=<sha1> -> shows ONLY the 1 record present at commit 1
+    await metaBtn.click();
+    await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}.*[?&]meta=1`));
     await expect(page.locator('header nav')).toContainText('meta');
-    await expect(page.getByTestId('meta-record-view')).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1, name: 'Seed Session Evidence' })).toBeVisible();
-    await expect(page.getByTestId('meta-record-view')).toContainText('Verbatim evidence captured in commit one.');
+    await expect(page.getByTestId('meta-record-item')).toHaveCount(1);
+    await expect(page.getByTestId('meta-record-view')).toContainText('Seed Session Evidence');
+    await expect(page.getByTestId('meta-record-view')).toContainText('Added in commit');
 
-    await page.screenshot({
-      path: path.join(E2E_SCREENSHOTS_DIR, 'version-history-meta.png'),
-      fullPage: true,
-    });
-
-    // Reload directly on ?rev=<sha1>&meta=<id> and verify full hydration
-    await page.reload();
-    await expect(page.getByTestId('meta-record-view')).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1, name: 'Seed Session Evidence' })).toBeVisible();
-    await expect(page.getByTestId('meta-record-view')).toContainText('Verbatim evidence captured in commit one.');
-    await expect(page.locator('header nav')).toContainText('meta');
-
-    // Return to article prose -> clears ?meta, preserves ?rev
-    await page.getByTestId('meta-back-to-article').click();
-    await expect(page).not.toHaveURL(/[?&]meta=/);
-    await expect(page).toHaveURL(new RegExp(`[?&]rev=${shas.sha1}`));
-    await expect(page.getByRole('heading', { level: 1, name: 'Legacy Setup Guide' })).toBeVisible();
-
-    // Return to latest clears ?rev and restores the current version
+    // Return to latest clears ?rev (staying on ?meta=1 shows 2 records), then Back to article restores current prose
     await page.getByTestId('history-return-latest').click();
     await expect(page).not.toHaveURL(/[?&]rev=/);
+    await expect(page.getByTestId('meta-record-item')).toHaveCount(2);
+
+    await page.getByTestId('meta-back-to-article').click();
+    await expect(page).not.toHaveURL(/[?&]meta=/);
     await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
     await expect(page.getByText('Latest updated prose from commit three.')).toBeVisible();
 

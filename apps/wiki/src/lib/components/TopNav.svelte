@@ -1,21 +1,10 @@
 <script lang="ts">
-  import {
-    History,
-    Lock,
-    PanelLeftClose,
-    PanelLeftOpen,
-    PanelRightClose,
-    PanelRightOpen,
-    Pencil,
-    Undo2,
-    Upload,
-  } from 'lucide-svelte';
+  import { History, Lock, PanelLeftClose, PanelLeftOpen, Pencil, ScrollText, Undo2, Upload } from 'lucide-svelte';
   import { Badge, Button, useSidebar } from '@cloudvoyant/helical-svelte';
   import { IS_STATIC } from '$lib/data-source';
   import { workspace } from '$lib/page-workspace.svelte';
   import Breadcrumbs from './Breadcrumbs.svelte';
   import DraftLens from './DraftLens.svelte';
-  import PageStatusIndicator from './PageStatusIndicator.svelte';
   import { cn } from '$lib/utils';
   import type { WikiTree } from '$lib/types';
 
@@ -24,16 +13,27 @@
   const sidebar = useSidebar();
   const isOpen = $derived(sidebar.isMobile ? sidebar.openMobile : sidebar.state === 'expanded');
   const Icon = $derived(isOpen ? PanelLeftClose : PanelLeftOpen);
-  const RightIcon = $derived(workspace.rightSidebarOpen ? PanelRightClose : PanelRightOpen);
 
   const onDoc = $derived(workspace.doc !== null);
   const live = $derived(!IS_STATIC && onDoc);
-  const idle = $derived(!workspace.editing && !workspace.activeRev);
+  const idle = $derived(!workspace.editing && !workspace.activeRev && !workspace.metaOpen);
   const canEdit = $derived(live && workspace.writable && idle);
   const canPublish = $derived(canEdit && workspace.activeLens !== 'published');
   const readOnly = $derived(live && !workspace.writable);
-  const draftShown = $derived(workspace.activeLens !== 'published');
-  const historyActive = $derived(workspace.rightSidebarOpen && workspace.rightTab === 'history');
+  const hasDraftChoices = $derived.by(() => {
+    const d = workspace.drafts;
+    const s = workspace.slug ?? '';
+    if (!d) return false;
+    return (
+      workspace.activeLens !== 'published' ||
+      workspace.activeRev !== null ||
+      d.personal.changedSlugs.includes(s) ||
+      d.learning.some((p) => p.changedSlugs.includes(s))
+    );
+  });
+  const hasLeadingTools = $derived(hasDraftChoices || canEdit || canPublish || readOnly);
+  const historyActive = $derived(workspace.rightSidebarOpen && workspace.activeWidget === 'history');
+  const metaActive = $derived(workspace.metaOpen);
 
   const quiet = 'h-7 gap-1.5 rounded-sm px-2 text-xs font-medium text-muted-foreground hover:text-foreground';
 </script>
@@ -108,7 +108,26 @@
     {/if}
 
     {#if live}
-      <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
+      {#if hasLeadingTools}
+        <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
+      {/if}
+      <Button
+        variant="text"
+        color="secondary"
+        size="icon"
+        class={cn(
+          'size-8 shrink-0 text-muted-foreground hover:text-foreground',
+          metaActive && 'bg-accent text-foreground',
+        )}
+        aria-pressed={metaActive}
+        aria-label="Provenance metadata"
+        title="Provenance metadata"
+        onclick={() => workspace.toggleMeta()}
+        data-testid="toggle-meta-button"
+      >
+        <ScrollText class="size-[18px]" aria-hidden="true" />
+        <span class="sr-only">Provenance metadata</span>
+      </Button>
       <Button
         variant="text"
         color="secondary"
@@ -120,30 +139,11 @@
         aria-pressed={historyActive}
         aria-label="Version history"
         title="Version history"
-        onclick={workspace.toggleHistory}
+        onclick={() => workspace.toggleWidget('history')}
         data-testid="open-history-button"
       >
         <History class="size-[18px]" aria-hidden="true" />
         <span class="sr-only">Version history</span>
-      </Button>
-    {/if}
-
-    {#if !(live && (draftShown || readOnly))}
-      <PageStatusIndicator {tree} />
-    {/if}
-
-    {#if workspace.hasRightContent}
-      <span class="mx-1 hidden h-4 w-px bg-border lg:block" aria-hidden="true"></span>
-      <Button
-        variant="text"
-        color="secondary"
-        size="icon"
-        onclick={workspace.toggleRightSidebar}
-        aria-label={workspace.rightSidebarOpen ? 'Collapse page panel' : 'Expand page panel'}
-        data-testid="toggle-right-sidebar"
-        class="hidden size-8 shrink-0 text-muted-foreground hover:text-foreground lg:inline-flex"
-      >
-        <RightIcon class="size-[18px]" aria-hidden="true" />
       </Button>
     {/if}
   </div>

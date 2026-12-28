@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { Badge, Button, Notice } from '@cloudvoyant/helical-svelte';
-  import { ArticleEditor } from '@diffwiki/ui';
+  import { ArticleEditor, TableOfContents } from '@diffwiki/ui';
   import {
     discardDraftPage,
     IS_STATIC,
@@ -20,6 +20,7 @@
     hrefWithLens,
     hrefWithMeta,
     hrefWithRev,
+    isMetaParamOpen,
     lensFromParams,
     lensKey,
     workspace,
@@ -27,7 +28,10 @@
   } from '$lib/page-workspace.svelte';
   import type { DraftPageSnapshot, DraftSelector, PageData, PublishPageResult } from '$lib/types';
   import ArticleBody from './ArticleBody.svelte';
+  import AudienceBadge from './AudienceBadge.svelte';
   import DirListing from './DirListing.svelte';
+  import DraftMark from './DraftMark.svelte';
+  import KnowledgeGraph from './KnowledgeGraph.svelte';
   import PageLayout from './PageLayout.svelte';
 
   let { pageData }: { pageData: PageData } = $props();
@@ -37,21 +41,16 @@
   let editorError = $state<string | null>(null);
   let statusBanner = $state<string | null>(null);
   let revError = $state<string | null>(null);
+  let loadingMetaSnapshot = $state(false);
 
   const urlLens = $derived<DraftLensValue>(IS_STATIC ? 'published' : lensFromParams(page.url.searchParams));
   const urlRev = $derived<string | null>(IS_STATIC ? null : page.url.searchParams.get('rev'));
-  const urlMeta = $derived<string | null>(IS_STATIC ? null : page.url.searchParams.get('meta'));
+  const urlMetaOpen = $derived<boolean>(IS_STATIC ? false : isMetaParamOpen(page.url.searchParams));
   const urlLensKey = $derived(lensKey(urlLens));
-  let latestSnapLoading = false;
 
   const activeLens = $derived(workspace.activeLens);
   const snapshot = $derived(workspace.revisionSnapshot);
   const viewingRev = $derived(workspace.activeRev !== null && snapshot !== null);
-  const activeMetaRecord = $derived.by(() => {
-    const id = workspace.activeMeta;
-    if (!id || !snapshot) return null;
-    return snapshot.metaRecords.find((rec) => rec.id === id || rec.path === id) ?? null;
-  });
 
   const basePage = $derived<PageData>(
     activeLens !== 'published' && draftSnap?.page ? draftSnap.page : (currentPage ?? pageData),
@@ -66,9 +65,18 @@
     return basePage;
   });
 
-  const tocItems = $derived(
-    view ? view.toc.map((item) => ({ value: item.slug, label: item.text, depth: item.depth })) : [],
-  );
+  const metaRecords = $derived(snapshot?.metaRecords ?? []);
+
+  const tocItems = $derived.by(() => {
+    if (workspace.metaOpen && snapshot) {
+      return snapshot.metaRecords.map((rec) => ({
+        value: `meta-${rec.id}`,
+        label: rec.title ?? rec.id,
+        depth: 2,
+      }));
+    }
+    return view ? view.toc.map((item) => ({ value: item.slug, label: item.text, depth: item.depth })) : [];
+  });
 
   const activeEditSelector = $derived<DraftSelector>(activeLens === 'published' ? { scope: 'personal' } : activeLens);
 
@@ -105,7 +113,7 @@
       }
       workspace.register(
         { wiki: incoming.wiki, slug: incoming.slug },
-        { selectLens, selectRevision, clearRevision, selectMeta, startEditing, handleDiscard, handlePublish },
+        { selectLens, selectRevision, clearRevision, toggleMeta, startEditing, handleDiscard, handlePublish },
       );
       workspace.activeLens = 'published';
       workspace.activeRev = null;
@@ -133,13 +141,6 @@
     };
   });
 
-  // Mirror graph + TOC into the right sidebar.
-  $effect(() => {
-    if (!view) return;
-    workspace.graph = view.graph;
-    workspace.tocItems = tocItems;
-  });
-
   // Hydrate the draft lens from the URL.
   $effect(() => {
     const key = urlLensKey;
@@ -163,36 +164,36 @@
     });
   });
 
-  // Load the commit timeline when the History tab opens.
+  // Keep `?meta` state in sync with URL.
+  $effect(() => {
+    workspace.metaOpen = urlMetaOpen;
+    if (urlMetaOpen) workspace.editing = false;
+  });
+
+  // Load commit timeline when the History sidebar opens.
   $effect(() => {
     const doc = pageData;
     if (IS_STATIC || doc.kind !== 'doc') return;
-    if (!(workspace.rightSidebarOpen && workspace.rightTab === 'history')) return;
+    if (!workspace.rightSidebarOpen) return;
     untrack(() => {
       if (workspace.revisions.length > 0 || workspace.loadingHistory) return;
       void loadHistory(doc.wiki, doc.slug);
     });
   });
 
-  // Keep the active provenance record in sync with `?meta`.
-  $effect(() => {
-    workspace.activeMeta = urlMeta;
-  });
-
-  // Load the latest snapshot when History opens or `?meta` targets the latest commit.
+  // Load the latest revision snapshot when `?meta=1` targets the current version (no `?rev`).
   $effect(() => {
     const doc = pageData;
     if (IS_STATIC || doc.kind !== 'doc') return;
-    const historyOpen = workspace.rightSidebarOpen && workspace.rightTab === 'history';
-    if (!(historyOpen || urlMeta) || urlRev || workspace.activeRev || workspace.revisionSnapshot) return;
+    if (!urlMetaOpen || urlRev || workspace.activeRev || workspace.revisionSnapshot) return;
     untrack(() => void loadLatestSnapshot(doc.wiki, doc.slug));
   });
 
   onDestroy(() => workspace.clear());
 
   async function loadLatestSnapshot(wiki: string, slug: string): Promise<void> {
-    if (latestSnapLoading) return;
-    latestSnapLoading = true;
+    if (loadingMetaSnapshot) return;
+    loadingMetaSnapshot = true;
     try {
       if (workspace.revisions.length === 0 && !workspace.loadingHistory) await loadHistory(wiki, slug);
       const sha = workspace.revisions[0]?.sha;
@@ -200,9 +201,9 @@
       const snap = await loadPageRevision(wiki, slug, sha);
       if (workspace.activeRev === null && workspace.slug === slug) workspace.revisionSnapshot = snap;
     } catch {
-      // Latest snapshot is optional; history errors surface in the sidebar.
+      // Errors surface via historyError if list failed.
     } finally {
-      latestSnapLoading = false;
+      loadingMetaSnapshot = false;
     }
   }
 
@@ -228,7 +229,7 @@
     }
     workspace.editing = false;
     workspace.rightSidebarOpen = true;
-    workspace.rightTab = 'history';
+    workspace.activeWidget = 'history';
     try {
       const snap = await loadPageRevision(wiki, slug, sha);
       if (workspace.activeRev !== sha) return;
@@ -269,8 +270,9 @@
     await navigate(hrefWithRev(page.url, null));
   }
 
-  async function selectMeta(metaId: string | null): Promise<void> {
-    await navigate(hrefWithMeta(page.url, metaId));
+  async function toggleMeta(open?: boolean): Promise<void> {
+    const next = open ?? !workspace.metaOpen;
+    await navigate(hrefWithMeta(page.url, next));
   }
 
   async function startEditing(): Promise<void> {
@@ -390,6 +392,11 @@
   </PageLayout>
 {:else if view}
   <PageLayout>
+    {#snippet aside()}
+      <KnowledgeGraph graph={view.graph} />
+      <TableOfContents items={tocItems} />
+    {/snippet}
+
     {#if viewingRev && snapshot}
       {@const rev = snapshot.revision}
       <Notice variant="info" title="Viewing older version" class="mb-6" data-testid="history-revision-detail">
@@ -423,7 +430,7 @@
       <Notice variant="error" class="mb-6" data-testid="article-error-banner">{editorError}</Notice>
     {/if}
 
-    {#if !IS_STATIC && drafts && !viewingRev}
+    {#if !IS_STATIC && drafts && !viewingRev && !workspace.metaOpen}
       {#if drafts.personal.outOfDate}
         <Notice variant="warning" class="mb-6" data-testid="personal-out-of-date-banner">
           Your personal branch <code>{drafts.personal.branch}</code> is behind <code>{drafts.baseBranch}</code>. Run
@@ -438,60 +445,91 @@
       {/if}
     {/if}
 
-    {#if activeMetaRecord && !workspace.editing}
-      {@const rec = activeMetaRecord}
-      <article data-testid="meta-record-view">
+    {#if workspace.metaOpen && !workspace.editing}
+      <div data-testid="meta-record-view">
         <Button
           variant="text"
           size="sm"
           class="-ml-2 mb-3 h-7 rounded-sm px-2 text-xs text-muted-foreground hover:text-foreground"
-          onclick={() => selectMeta(null)}
+          onclick={() => toggleMeta(false)}
           data-testid="meta-back-to-article"
         >
           ← Back to article
         </Button>
-        <h1 class="mb-3 text-3xl font-bold tracking-tight">{rec.title ?? rec.id}</h1>
-        <div class="mb-6 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <Badge variant="outline" class="text-[11px]">{rec.kind}</Badge>
-          <Badge variant="subtle" color="secondary" class="text-[11px]">{rec.status}</Badge>
-          {#if rec.changeInCommit}
-            <Badge variant="subtle" color="primary" class="text-[11px]">{changeLabel(rec.changeInCommit)}</Badge>
-          {/if}
-          {#if rec.capturedAt}
-            <span>Captured {formatDate(rec.capturedAt)}</span>
-          {/if}
-        </div>
-        {#key rec.path}
-          <ArticleBody html={rec.html} />
-        {/key}
-      </article>
-    {:else}
-      {#if activeLens !== 'published' && !viewingRev}
-        <div class="mb-3">
-          <Badge
-            variant="outline"
-            class="rounded-full text-[11px] text-muted-foreground"
-            data-testid="active-draft-badge"
-          >
-            Draft ({draftSnap?.branch ?? activeLens.scope})
-          </Badge>
-        </div>
-      {/if}
 
+        <h1 class="mb-2 text-3xl font-bold tracking-tight">Provenance metadata</h1>
+        <p class="mb-8 text-xs text-muted-foreground">
+          {view.title}
+          {#if snapshot}
+            · {metaRecords.length} record{metaRecords.length === 1 ? '' : 's'} at
+            <code class="font-mono">{snapshot.revision.shortSha}</code>
+          {/if}
+        </p>
+
+        {#if loadingMetaSnapshot && !snapshot}
+          <p class="text-sm text-muted-foreground">Loading provenance records…</p>
+        {:else if metaRecords.length === 0}
+          <p class="text-sm text-muted-foreground">No tracked provenance records attached at this version.</p>
+        {:else}
+          <div class="space-y-10">
+            {#each metaRecords as rec, idx (rec.path)}
+              <section
+                id={`meta-${rec.id}`}
+                data-testid="meta-record-item"
+                data-meta-id={rec.id}
+                class={idx > 0 ? 'border-t border-border pt-8' : ''}
+              >
+                <h2 class="mb-2 text-2xl font-bold tracking-tight">{rec.title ?? rec.id}</h2>
+                <div class="mb-5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <Badge variant="outline" class="text-[11px]">{rec.kind}</Badge>
+                  <Badge variant="subtle" color="secondary" class="text-[11px]">{rec.status}</Badge>
+                  {#if rec.changeInCommit}
+                    <Badge variant="subtle" color="primary" class="text-[11px]">
+                      {changeLabel(rec.changeInCommit)}
+                    </Badge>
+                  {/if}
+                  {#if rec.capturedAt}
+                    <span>Captured {formatDate(rec.capturedAt)}</span>
+                  {/if}
+                </div>
+                {#key `${snapshot?.revision.sha ?? 'latest'}:${rec.path}`}
+                  <ArticleBody html={rec.html} />
+                {/key}
+              </section>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    {:else}
       {#if !workspace.editing}
         <h1 class="mb-2 text-3xl font-bold tracking-tight">{view.title}</h1>
 
         {#if view.updated}
-          <p class="mb-4 text-xs text-muted-foreground">Updated {formatDate(view.updated)}</p>
+          <p class="mb-3 text-xs text-muted-foreground">Updated {formatDate(view.updated)}</p>
         {/if}
 
-        {#if view.tags.length > 0}
-          <div class="mb-6 flex flex-wrap gap-2" data-testid="article-tags">
-            {#each view.tags as tag (tag)}
-              <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
-            {/each}
-          </div>
-        {/if}
+        <div class="mb-6 flex flex-wrap items-center gap-2">
+          {#if activeLens !== 'published' && !viewingRev}
+            <Badge
+              variant="outline"
+              class="rounded-full text-[11px] text-muted-foreground"
+              data-testid="active-draft-badge"
+            >
+              Draft ({draftSnap?.branch ?? activeLens.scope})
+            </Badge>
+          {:else if view.status === 'draft'}
+            <DraftMark />
+          {:else}
+            <AudienceBadge audience={view.audience} />
+          {/if}
+          {#if view.tags.length > 0}
+            <div class="flex flex-wrap items-center gap-2" data-testid="article-tags">
+              {#each view.tags as tag (tag)}
+                <Badge variant="solid" color="secondary" class="rounded-full px-2.5">{tag}</Badge>
+              {/each}
+            </div>
+          {/if}
+        </div>
       {/if}
 
       {#if workspace.editing}
