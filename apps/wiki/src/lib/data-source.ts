@@ -9,6 +9,7 @@ import type {
   DraftPageSnapshot,
   DraftSelector,
   LinkGraph,
+  LocalGraph,
   PageData,
   PageRevisionSnapshot,
   PageRevisionSummary,
@@ -115,6 +116,16 @@ export async function refreshWikiRemote(slug: string, fetchFn: typeof fetch = fe
   const payload = (await res.json().catch(() => ({}))) as { error?: string } & Partial<WikiInfo>;
   if (!res.ok) throw new DataFetchError(res.status, `/api/wikis/${slug}/refresh`, payload);
   return payload as WikiInfo;
+}
+
+export function loadLocalGraph(focus: string, fetchFn: typeof fetch = fetch): Promise<LocalGraph> {
+  const clean = focus.replace(/^\/+/, '');
+  const slash = clean.indexOf('/');
+  const wiki = slash === -1 ? clean : clean.slice(0, slash);
+  const slug = slash === -1 ? '' : clean.slice(slash + 1);
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = slug ? `/${slug.split('/').map(encodeURIComponent).join('/')}` : '';
+  return readApiJson<LocalGraph>(`/api/doc/${encodedWiki}${encodedSlug}/graph`, fetchFn);
 }
 
 export function loadGraph(fetchFn: typeof fetch = fetch): Promise<LinkGraph> {

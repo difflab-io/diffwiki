@@ -365,6 +365,7 @@ export interface PageRevisionSummary {
   subject: string;
   prNumber?: number;
   historicalDir: string;
+  historicalFile?: string;
   metaChanged: PageMetaChange[];
 }
 

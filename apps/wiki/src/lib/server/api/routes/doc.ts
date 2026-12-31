@@ -56,6 +56,11 @@ export function createDocRoutes(wikiService: WikiService): Hono<ApiEnv> {
       }
     }
 
+    if (tail === 'graph' || tail.endsWith('/graph')) {
+      const slug = tail === 'graph' ? '' : tail.slice(0, -'/graph'.length);
+      return c.json(await wikiService.getLocalGraph(wiki, slug));
+    }
+
     const page = await wikiService.readPage(wiki, tail);
     if (!page) return c.json({ error: 'Not found' }, 404);
     return c.json(page);

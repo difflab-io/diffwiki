@@ -9,6 +9,7 @@
     toGraphMode,
     type GraphMode,
   } from 'diffwiki-graph/client';
+  import { IS_STATIC, loadLocalGraph } from '$lib/data-source';
   import type { LocalGraph } from '$lib/types';
   import GraphOverlay from './GraphOverlay.svelte';
 
@@ -18,6 +19,34 @@
 
   let open = $state(false);
   let mode = $state<GraphMode>(readStoredMode());
+  let asyncGraph = $state<LocalGraph | null>(null);
+  let loading = $state(false);
+
+  $effect(() => {
+    const incoming = graph;
+    if (IS_STATIC || incoming.nodes.length > 0 || !incoming.focus) {
+      asyncGraph = null;
+      loading = false;
+      return;
+    }
+    let cancelled = false;
+    loading = true;
+    void loadLocalGraph(incoming.focus)
+      .then((loaded) => {
+        if (!cancelled) asyncGraph = loaded;
+      })
+      .catch(() => {
+        if (!cancelled) asyncGraph = null;
+      })
+      .finally(() => {
+        if (!cancelled) loading = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  const resolvedGraph = $derived<LocalGraph>(asyncGraph ?? graph);
 
   $effect(() => {
     try {
@@ -27,9 +56,19 @@
     }
   });
 
-  const graphRevision = $derived(graph.revision ?? (graph.nodes.length > 0 ? computeGraphRevision(graph) : undefined));
+  const graphRevision = $derived(
+    resolvedGraph.revision ?? (resolvedGraph.nodes.length > 0 ? computeGraphRevision(resolvedGraph) : undefined),
+  );
   const view = $derived(
-    deriveGraphView({ nodes: graph.nodes, edges: graph.edges, revision: graphRevision, layouts: graph.layouts }, mode),
+    deriveGraphView(
+      {
+        nodes: resolvedGraph.nodes,
+        edges: resolvedGraph.edges,
+        revision: graphRevision,
+        layouts: resolvedGraph.layouts,
+      },
+      mode,
+    ),
   );
   const uiNodes = $derived<ForceGraphNode[]>([
     ...view.nodes.map((n) => ({
@@ -74,12 +113,16 @@
       <ForceGraph
         nodes={uiNodes}
         edges={view.edges}
-        focus={graph.focus}
+        focus={resolvedGraph.focus}
         width={256}
         height={180}
         class="block h-auto w-full"
         onLayoutSettled={handleLayoutSettled}
       />
+    {:else if loading}
+      <div class="flex h-[180px] items-center justify-center px-3 text-center text-xs text-muted-foreground">
+        Loading graph…
+      </div>
     {:else}
       <div class="flex h-[180px] items-center justify-center px-3 text-center text-xs text-muted-foreground">
         No links on this page yet.
@@ -97,8 +140,8 @@
   <GraphOverlay
     {open}
     onOpenChange={(next) => (open = next)}
-    localGraph={graph}
-    focus={graph.focus}
+    localGraph={resolvedGraph}
+    focus={resolvedGraph.focus}
     {mode}
     onModeChange={(next) => (mode = next)}
   />

@@ -2,8 +2,6 @@
 @source '../../../libs/ui/src';
 @source '../node_modules/@cloudvoyant/helical-svelte/dist/**/*.svelte';
 @source '../node_modules/@cloudvoyant/helical-ui/dist/index.js';
-@source '../../../node_modules/@cloudvoyant/helical-svelte/dist/**/*.svelte';
-@source '../../../node_modules/@cloudvoyant/helical-ui/dist/index.js';
 @import 'tw-animate-css';
 @import '@cloudvoyant/helical-ui/theme.css';
 @import '@cloudvoyant/helical-ui/themes.css';

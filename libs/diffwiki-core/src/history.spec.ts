@@ -161,3 +161,35 @@ describe('given a wiki page with multi-commit history, a rename, and tracked .me
     await expect(readPageRevision('eng', 'recipes/setup', 'not-a-sha!')).rejects.toThrow(InvalidTargetError);
   });
 });
+
+describe('given a wiki whose article was migrated from flat markdown on a local branch not yet merged to main', () => {
+  it('when listing history and reading the pre-migration commit, then falls back to HEAD and renders the legacy flat file', async () => {
+    // Arrange
+    await fs.mkdir(path.join(repoDir, 'legacy'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'legacy', 'guide.md'),
+      '---\ntitle: Legacy Flat Guide\ntags: [legacy]\n---\n\n# Legacy Flat Guide\n\nPre-migration flat prose.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'docs: seed flat guide']);
+    const flatSha = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    await git(repoDir, ['checkout', '-b', 'user/alice']);
+    await fs.mkdir(path.join(repoDir, 'guides', 'setup'), { recursive: true });
+    await git(repoDir, ['mv', 'legacy/guide.md', 'guides/setup/index.md']);
+    await git(repoDir, ['commit', '-m', 'chore(migrate): convert to directory layout']);
+    const dirSha = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    // Act
+    const revisions = await listPageHistory('eng', 'guides/setup');
+    const oldestSnap = await readPageRevision('eng', 'guides/setup', flatSha);
+
+    // Assert
+    expect(revisions.map((r) => r.sha)).toEqual([dirSha, flatSha]);
+    expect(revisions[1].historicalFile).toBe('legacy/guide.md');
+    expect(oldestSnap).not.toBeNull();
+    expect(oldestSnap!.doc.title).toBe('Legacy Flat Guide');
+    expect(oldestSnap!.doc.html).toContain('Pre-migration flat prose.');
+  });
+});

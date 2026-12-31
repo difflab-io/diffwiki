@@ -105,6 +105,8 @@
       workspace.drafts = null;
       return;
     }
+    const wikiChanged = untrack(() => workspace.drafts?.wiki !== incoming.wiki);
+    if (!wikiChanged) return;
     let cancelled = false;
     void Promise.all([loadWikis(), loadDrafts(incoming.wiki)])
       .then(([wikisRes, draftList]) => {

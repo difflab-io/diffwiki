@@ -99,6 +99,8 @@ export class DraftService {
   private readonly gitShowFn: typeof gitShow;
   private readonly forgeFactory?: (wiki: WikiEntry, actor?: ActorContext) => ForgeAdapter | undefined;
   private readonly logger: Logger;
+  private listCache = new Map<string, { value: DraftListResult; expiresAt: number }>();
+  private listInFlight = new Map<string, Promise<DraftListResult>>();
 
   constructor(options: DraftServiceOptions = {}) {
     this.isStaticFn = options.isStatic ?? isStaticBuild;
@@ -127,21 +129,48 @@ export class DraftService {
     opts?: { scope?: 'all' | 'personal' | 'learning'; topic?: string; fetch?: boolean },
     actor?: ActorContext,
   ): Promise<DraftListResult> {
-    const entry = await this.requireEntry(wiki);
-    const forge = this.forgeFactory?.(entry, actor);
-    const result = await this.listDraftsFn(wiki, {
-      scope: opts?.scope,
-      topic: opts?.topic,
-      fetch: opts?.fetch,
-      forge,
+    const cacheKey = `${wiki}:${opts?.scope ?? 'all'}:${opts?.topic ?? ''}:${actor?.username ?? ''}`;
+    if (!opts?.fetch) {
+      const hit = this.listCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) return hit.value;
+      const pending = this.listInFlight.get(cacheKey);
+      if (pending) return pending;
+    }
+
+    const work = (async () => {
+      const entry = await this.requireEntry(wiki);
+      const forge = this.forgeFactory?.(entry, actor);
+      const result = await this.listDraftsFn(wiki, {
+        scope: opts?.scope,
+        topic: opts?.topic,
+        fetch: opts?.fetch,
+        forge,
+      });
+      this.listCache.set(cacheKey, { value: result, expiresAt: Date.now() + DRAFT_LIST_TTL_MS });
+      this.logger.debug('listed drafts', {
+        wiki,
+        personalChanges: result.personal.changedSlugs.length,
+        learningPrs: result.learning.length,
+        overlaps: result.overlaps.length,
+      });
+      return result;
+    })().finally(() => {
+      this.listInFlight.delete(cacheKey);
     });
-    this.logger.debug('listed drafts', {
-      wiki,
-      personalChanges: result.personal.changedSlugs.length,
-      learningPrs: result.learning.length,
-      overlaps: result.overlaps.length,
-    });
-    return result;
+
+    this.listInFlight.set(cacheKey, work);
+    return work;
+  }
+
+  invalidateDraftList(wiki?: string): void {
+    if (!wiki) {
+      this.listCache.clear();
+      return;
+    }
+    const prefix = `${wiki}:`;
+    for (const key of this.listCache.keys()) {
+      if (key.startsWith(prefix)) this.listCache.delete(key);
+    }
   }
 
   async readDraft(
@@ -215,6 +244,7 @@ export class DraftService {
 
     this.invalidateLinkGraphFn();
     this.invalidateTimestampCacheFn(entry.repoRoot);
+    this.invalidateDraftList(wiki);
 
     const doc = written.baseSha
       ? await this.readPageAtRefFn(wiki, slug, written.baseSha).catch(() => null)
@@ -254,6 +284,7 @@ export class DraftService {
     });
     this.invalidateLinkGraphFn();
     this.invalidateTimestampCacheFn(entry.repoRoot);
+    this.invalidateDraftList(wiki);
     this.logger.info('discarded draft article', {
       wiki,
       slug,
@@ -280,6 +311,7 @@ export class DraftService {
     });
     this.invalidateLinkGraphFn();
     this.invalidateTimestampCacheFn(entry.repoRoot);
+    this.invalidateDraftList(wiki);
     this.logger.info('published page from draft', {
       wiki,
       slug,
@@ -301,6 +333,8 @@ export class DraftService {
 export const draftService = new DraftService();
 
 // helpers ---------------------------------------------------------------------
+
+const DRAFT_LIST_TTL_MS = 15_000;
 
 function isStaticBuild(): boolean {
   return (

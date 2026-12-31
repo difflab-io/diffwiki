@@ -82,10 +82,17 @@ export async function listPageHistory(
   if (!entry) throw new WikiNotFoundError(wiki);
   const cleanSlug = normaliseSlug(slug);
   const runner = opts?.runner ?? defaultCommandRunner;
-  const ref = opts?.ref ?? (await resolvePublishedRef(entry, runner));
+  let ref = opts?.ref ?? (await resolvePublishedRef(entry, runner));
   if (!ref) return [];
 
-  const indexRel = await resolveIndexPathAtRef(entry, cleanSlug, ref, runner);
+  let indexRel = await resolveIndexPathAtRef(entry, cleanSlug, ref, runner);
+  if (!indexRel && !opts?.ref && ref !== 'HEAD') {
+    const headRef = await gitRevParse(entry.repoRoot, 'HEAD', runner);
+    if (headRef) {
+      indexRel = await resolveIndexPathAtRef(entry, cleanSlug, 'HEAD', runner);
+      if (indexRel) ref = 'HEAD';
+    }
+  }
   if (!indexRel) return [];
 
   const limit = Math.max(1, Math.min(200, opts?.limit ?? 50));
@@ -125,6 +132,7 @@ export async function listPageHistory(
       subject: subject ?? '',
       ...(prNumber !== undefined ? { prNumber } : {}),
       historicalDir,
+      historicalFile: followedFile,
       metaChanged,
     });
   }
@@ -164,7 +172,9 @@ export async function readPageRevision(
   let indexRel: string | undefined;
 
   if (revision) {
-    indexRel = await resolveIndexPathInDirAtRef(entry.repoRoot, revision.historicalDir, fullSha, runner);
+    indexRel =
+      (await resolveIndexPathInDirAtRef(entry.repoRoot, revision.historicalDir, fullSha, runner)) ??
+      revision.historicalFile;
   } else {
     indexRel = await resolveIndexPathAtRef(entry, cleanSlug, fullSha, runner);
     if (indexRel) {

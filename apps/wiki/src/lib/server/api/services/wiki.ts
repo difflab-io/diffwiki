@@ -20,6 +20,7 @@ import {
   WikiExistsError,
   WikiSourceNotFoundError,
   type LinkGraph,
+  type LocalGraph,
   type PageData,
   type PageRevisionSnapshot,
   type PageRevisionSummary,
@@ -89,6 +90,8 @@ export class WikiService {
   private readonly buildSiteConfigFn: typeof buildSiteConfig;
   private readonly subscribeWatchFn: typeof subscribe;
   private readonly logger: Logger;
+  private navTreeCache = new Map<boolean, { tree: WikiTree[]; expiresAt: number }>();
+  private navTreeInFlight = new Map<boolean, Promise<WikiTree[]>>();
 
   constructor(options: WikiServiceOptions = {}) {
     this.isStaticFn = options.isStatic ?? isStaticBuild;
@@ -125,14 +128,36 @@ export class WikiService {
 
   async getNavTree(): Promise<WikiTree[]> {
     const showSystem = await this.showSystemEnabledFn();
-    const tree = await this.buildNavTreeFn({ showSystem });
+    const now = Date.now();
+    const hit = this.navTreeCache.get(showSystem);
+    if (hit && hit.expiresAt > now) return hit.tree;
+    let pending = this.navTreeInFlight.get(showSystem);
+    if (!pending) {
+      pending = this.buildNavTreeFn({ showSystem })
+        .then((tree) => {
+          this.navTreeCache.set(showSystem, { tree, expiresAt: Date.now() + NAV_TREE_TTL_MS });
+          return tree;
+        })
+        .finally(() => {
+          this.navTreeInFlight.delete(showSystem);
+        });
+      this.navTreeInFlight.set(showSystem, pending);
+    }
+    const tree = await pending;
     this.logger.debug('built nav tree', { wikis: tree.length, showSystem });
     return tree;
   }
 
+  invalidateNavTree(): void {
+    this.navTreeCache.clear();
+  }
+
   async openRemoteWiki(url: string, subPath?: string): Promise<OpenRemoteWikiResult> {
     const { wiki, created } = await this.openWikiByUrlFn({ url, subPath });
-    if (created) this.invalidateLinkGraphFn();
+    if (created) {
+      this.invalidateLinkGraphFn();
+      this.invalidateNavTree();
+    }
     this.logger.info('opened remote wiki', { slug: wiki.slug, url, created });
     const infos = await this.listWikis();
     const info = infos.find((entry) => entry.slug === wiki.slug) ?? toFallbackWikiInfo(wiki);
@@ -152,6 +177,7 @@ export class WikiService {
   async refreshWiki(slug: string): Promise<WikiInfo> {
     await this.refreshWikiFn(slug);
     this.invalidateLinkGraphFn();
+    this.invalidateNavTree();
     const infos = await this.listWikis();
     const found = infos.find((entry) => entry.slug === slug);
     if (!found) throw new Error(`wiki "${slug}" not found after refresh`);
@@ -177,12 +203,12 @@ export class WikiService {
       page = await this.resolvePageFn(wiki, slug);
     }
     this.logger.debug('read page', { wiki, slug, found: page != null });
-    if (page?.kind !== 'doc') return page;
+    return page;
+  }
+
+  async getLocalGraph(wiki: string, slug: string): Promise<LocalGraph> {
     const fullGraph = await this.buildLinkGraphFn();
-    return {
-      ...page,
-      graph: this.localGraphFn(fullGraph, `${page.wiki}/${page.slug}`),
-    };
+    return this.localGraphFn(fullGraph, `${wiki}/${slug}`);
   }
 
   async listPageHistory(wiki: string, slug: string, limit?: number): Promise<PageRevisionSummary[]> {
@@ -208,7 +234,10 @@ export class WikiService {
   }
 
   subscribeWatch(listener: (change: ArticleChange) => void): () => void {
-    return this.subscribeWatchFn(listener);
+    return this.subscribeWatchFn((change) => {
+      this.invalidateNavTree();
+      listener(change);
+    });
   }
 }
 
@@ -216,6 +245,8 @@ export class WikiService {
 export const wikiService = new WikiService();
 
 // helpers ---------------------------------------------------------------------
+
+const NAV_TREE_TTL_MS = 5_000;
 
 function isStaticBuild(): boolean {
   return (
