@@ -49,8 +49,9 @@ export * from './sync';
 export * from './site';
 export * from './select';
 
-// Diagnostics
-export { doctor, inspectRepoGovernance, type DoctorOptions } from './doctor';
+// Diagnostics & governance
+export { doctor, type DoctorOptions } from './doctor';
+export { inspectRepoGovernance, type InspectRepoGovernanceOptions } from './governance';
 
 // Linter
 export { lintArticle, lintWikis } from './lint';

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultCommandRunner, registerWiki, type WikiEntry } from 'diffwiki-core';
 import { run } from './helpers';
 
+// fixtures --------------------------------------------------------------------
+
 let homeDir: string;
 let repoDir: string;
 let entry: WikiEntry;
@@ -58,6 +60,8 @@ afterEach(async () => {
   else process.env.DIFFWIKI_HOME = prevHome;
   await fs.rm(homeDir, { recursive: true, force: true });
 });
+
+// e2e -------------------------------------------------------------------------
 
 describe('given personal and learning drafts in a local wiki', () => {
   it('when running diffwiki draft publish and diffwiki article history --sha, then main updates cleanly and historical prose + .meta/records print', async () => {

@@ -18,11 +18,13 @@ diffwiki ships `dw-*` skills for authoring, forgetting, recalling, syncing, lint
 | `diffwiki search query [-w a,b,c] [--prefix <folder>]` | Search across wikis and optional nested topic folders. |
 | `diffwiki link <repo> [-w <slug>] [--json]` | Link a wiki to a GitHub repository (`<owner>/<repo>` or URL) on branch `user/<username>`. |
 | `diffwiki pull [-w <slug>] [--prefer <side>] [--json]` | Pull updates across all remote wikis (or one wiki with `-w`). |
-| `diffwiki push [-w <slug>] [--include-drafts] [--merge] [--json]` | Push non-draft changes for writable remote wikis (skipping read-only wikis during batch push; rejecting explicit read-only `-w` with `WikiReadOnlyError`). |
-| `diffwiki sync [-w <slug>] [--prefer <side>] [--include-drafts] [--merge] [--json]` | Run `pull` then `push` across all remote wikis (or one wiki with `-w`). |
-| `diffwiki status [-w <slug>] [--fetch] [--json]` | Show sync status across all remembered wikis or one wiki (`-w`). |
-| `diffwiki article create "<[wiki[/subpath]:]title>" …` | Create an article inside a writable wiki (supports nested topic folders with a clean leaf title). |
-| `diffwiki article remove "<[wiki[/subpath]:]slug>"` | Remove an article from a writable wiki or `defaultWiki`. |
+| `diffwiki draft list \| create \| update \| edit \| discard \| delete \| publish` | Manage unpublished drafts on `user/<username>` (`--personal` default) or shared `learning/<topic>` PRs, and publish single pages to `main`. |
+| `diffwiki push [-w <slug>] [--pr] [--learning <topic>] [--merge] [--json]` | Push personal drafts to `origin/user/<username>` (no PR unless `--pr`), or push a topic-isolated rolling `learning/<topic>` PR. |
+| `diffwiki sync [-w <slug>] [--pr] [--prefer <side>] [--merge] [--json]` | Run `pull` then `push` across all remote wikis (or one wiki with `-w`). |
+| `diffwiki status [-w <slug>] [--fetch] [--json]` | Show sync status, open PRs, learning PRs, and overlap warnings across wikis. |
+| `diffwiki article create "<[wiki[/subpath]:]title>" …` | Create a directory article (`<slug>/index.md` + `.meta/`) inside a writable wiki. |
+| `diffwiki article history "<[wiki[/subpath]:]slug>" [--sha <sha>]` | Inspect rename-safe commit history and historical `.meta/records/`. |
+| `diffwiki article remove "<[wiki[/subpath]:]slug>"` | Remove `<slug>/index.md` from a writable wiki while preserving `.meta/`. |
 | `diffwiki config set showSystem true` | Reveal system-audience content in search, navigation, and the UI. |
 
 `diffwiki.yaml` supports a recall context:
@@ -52,7 +54,7 @@ context:
 
 ## Raw sources
 
-Skills retain verbatim harness sessions, human review feedback, original requests, role-labeled outputs, and source snippets alongside each wiki under `~/.diffwiki/wikis/<slug>/meta/`. See [Source metadata and provenance](architecture/source-metadata.md) for storage, templates, capture flows, and the boundary between CLI article writes and direct metadata edits.
+Skills write Git-tracked learning records under `<slug>/.meta/records/` (with supporting visual or report files under `<slug>/.meta/artifacts/`) and keep raw harness sessions and attachments Git-ignored under `<slug>/.meta/local/` and `<slug>/.meta/attachments/`. See [Source Metadata & Provenance](user-guide/source-metadata.md) and [`diffwiki-core` History & Metadata](architecture/diffwiki-core/history-and-metadata.md).
 
 ## Agents & Technical Writing Guide
 

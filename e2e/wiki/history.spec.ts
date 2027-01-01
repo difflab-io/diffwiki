@@ -6,6 +6,8 @@ import { E2E_DIFFWIKI_HOME, E2E_SCREENSHOTS_DIR } from './global-setup';
 // @ts-expect-error — plain-JS ESM sibling
 import { seedFixtureHome } from './seed-fixture.mjs';
 
+// fixtures --------------------------------------------------------------------
+
 const HIST_SLUG = 'hist-kb';
 
 function git(cwd: string, args: string[]): string {
@@ -129,6 +131,8 @@ function restoreFixture(): void {
   fs.rmSync(path.join(E2E_DIFFWIKI_HOME, 'wikis', HIST_SLUG), { recursive: true, force: true });
   seedFixtureHome(E2E_DIFFWIKI_HOME);
 }
+
+// e2e -------------------------------------------------------------------------
 
 test.describe('given a seeded wiki with multi-commit renamed page history and .meta/records', () => {
   let shas: { sha1: string; sha2: string; sha3: string };

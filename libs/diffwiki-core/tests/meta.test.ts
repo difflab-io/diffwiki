@@ -15,6 +15,8 @@ import {
   type WikiEntry,
 } from '../src/index';
 
+// fixtures --------------------------------------------------------------------
+
 let home: string;
 let outside: string;
 
@@ -46,6 +48,8 @@ async function seedWiki(slug: string, dir?: string): Promise<WikiEntry> {
   await registerWiki(entry);
   return entry;
 }
+
+// integration -----------------------------------------------------------------
 
 describe('given colocated .meta/ roots', () => {
   it('when initMeta runs on a wiki outside home, then colocated .meta/META.md manifests are created for every article directory', async () => {

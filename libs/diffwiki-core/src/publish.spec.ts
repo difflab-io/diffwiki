@@ -15,6 +15,8 @@ import { publishPage } from './publish';
 import { addWiki } from './wikis';
 import type { WikiEntry } from './types';
 
+// fixtures --------------------------------------------------------------------
+
 interface BarePr {
   number: number;
   url: string;
@@ -122,12 +124,6 @@ let runner: CommandRunner;
 let entry: WikiEntry;
 const prevHome = process.env.DIFFWIKI_HOME;
 
-async function git(cwd: string, args: string[]): Promise<string> {
-  const res = await defaultCommandRunner('git', args, { cwd });
-  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
-  return res.stdout.trim();
-}
-
 beforeEach(async () => {
   tmpRoot = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-pub-spec-')));
   bareDir = path.join(tmpRoot, 'remote.git');
@@ -171,6 +167,8 @@ afterEach(async () => {
   else process.env.DIFFWIKI_HOME = prevHome;
   await fs.rm(tmpRoot, { recursive: true, force: true });
 });
+
+// integration -----------------------------------------------------------------
 
 describe('given personal drafts and overlapping open learning/* PRs', () => {
   it('when publishing one page from user/alice, then publish/<slug> lands only that page on main and rebases user/alice', async () => {
@@ -331,3 +329,11 @@ describe('given personal drafts and overlapping open learning/* PRs', () => {
     expect(mainAfter).toBe(mainBefore);
   });
 });
+
+// helpers ---------------------------------------------------------------------
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const res = await defaultCommandRunner('git', args, { cwd });
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+  return res.stdout.trim();
+}

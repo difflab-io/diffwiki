@@ -20,6 +20,8 @@ import {
   type LiveRunContext,
 } from './helpers';
 
+// fixtures --------------------------------------------------------------------
+
 let ctx: LiveRunContext;
 let entry: WikiEntry;
 let publishedCleanupSlug: string | undefined;
@@ -62,6 +64,8 @@ afterAll(async () => {
     if (ctx) await cleanupLiveRunContext(ctx);
   }
 }, 90_000);
+
+// e2e -------------------------------------------------------------------------
 
 describe('given a live run-scoped rolling learning/<run-topic> PR and personal branch on difflab-io/diffwiki-e2e', () => {
   let topic: string;

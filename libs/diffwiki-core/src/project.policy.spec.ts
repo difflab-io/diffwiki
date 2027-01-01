@@ -4,8 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultCommandRunner } from './forge';
 import { evaluateContributionAccess, readProtectedProjectConfig } from './project';
-import { inspectRepoGovernance } from './doctor';
+import { inspectRepoGovernance } from './governance';
 import { checkWikiWritable } from './wikis';
+
+// fixtures --------------------------------------------------------------------
 
 let tmpDir: string;
 
@@ -17,11 +19,7 @@ afterEach(async () => {
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
 
-async function git(cwd: string, args: string[]): Promise<string> {
-  const res = await defaultCommandRunner('git', args, { cwd });
-  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
-  return res.stdout.trim();
-}
+// integration -----------------------------------------------------------------
 
 describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
   let bareDir: string;
@@ -134,7 +132,7 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
     expect(writableBob).toBe(false);
   });
 
-  it('when rulesets enable linear history on learning/** or block force-push on user/**, then doctor flags errors', async () => {
+  it('when rulesets enable linear history on learning/** or block force-push on user/**, then inspectRepoGovernance flags errors', async () => {
     // Arrange
     const runner = async (cmd: string, args: string[]) => {
       if (cmd === 'gh' && args[0] === 'api' && args[1]?.includes('/rulesets?')) {
@@ -211,3 +209,11 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
     expect(diagnostics.some((d) => d.level === 'warn' && d.message.includes('CODEOWNERS'))).toBe(true);
   });
 });
+
+// helpers ---------------------------------------------------------------------
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const res = await defaultCommandRunner('git', args, { cwd });
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+  return res.stdout.trim();
+}

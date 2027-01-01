@@ -24,8 +24,10 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
 - [Proposed] Isolate graph algorithms and client/server graph projections in `libs/diffwiki-graph` (`diffwiki-graph/server`, `diffwiki-graph/client`) rather than `libs/diffwiki-core`, and place graph architecture docs under `docs/architecture/graph/`.
-- Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a subdirectory with sub-docs for complex libs and apps), scaffolded with the Difflab `software-architecture-design` template.
-- Document library APIs under `### Interfaces and Contracts` in `docs/architecture/<lib>.md` with structured Markdown reference tables (grouped by subpath with export, signature, runtime, and concise usage examples).
+- Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a `docs/architecture/<lib-or-app>/` subdirectory with focused submodule docs for complex libs and apps), scaffolded with Difflab `software-architecture-design` / `ui-component-architecture` templates showing public APIs, Mermaid calling/callee graphs, and core logic visualized.
+- Keep user-facing concept guides, CLI usage, and workflow docs under `docs/user-guide/` rather than mixing conceptual guides into `docs/architecture/`.
+- Keep `diffwiki doctor` scoped to local Diffwiki installation and home health (home dir, migrations, registry, local paths, templates, UI server, CLI shims); keep remote repository governance and policy checks out of `doctor`.
+- Document library APIs under `### Interfaces and Contracts` in `docs/architecture/<lib>.md` (or its submodule docs) with structured Markdown reference tables (grouped by subpath with export, signature, runtime, and concise usage examples).
 
 ## Tests
 
@@ -33,6 +35,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
 - Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
+- Group test files into clear top-level sections using 80-column comment headers (`// fixtures`, `// unit`, `// integration`, `// e2e`, `// helpers`, followed by a space and hyphens through column 80; omit empty sections).
 - [Proposed] Assert tight latency bounds (such as `<= 2000ms` and zero `/api/*` requests) in precomputed static-export E2E tests to verify precomputation eliminates runtime lag.
 - Include full-page desktop (`1440x900`) screenshots of `/<wiki>/<slug>/meta` provenance views in UI and metadata verification evidence (showing formatted conversation blockquotes, doc excerpts, focused code diffs, metadata tables, and the nested `ON THIS PAGE` TOC with no broken `.meta/` links).
 

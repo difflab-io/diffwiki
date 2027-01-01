@@ -14,6 +14,8 @@ import {
   type LiveRunContext,
 } from './helpers';
 
+// fixtures --------------------------------------------------------------------
+
 let ctx: LiveRunContext;
 let entry: WikiEntry;
 let serverProc: ChildProcess | undefined;
@@ -102,6 +104,8 @@ afterAll(async () => {
     if (ctx) await cleanupLiveRunContext(ctx);
   }
 }, 90_000);
+
+// e2e -------------------------------------------------------------------------
 
 describe('given apps/wiki connected to a local clone of difflab-io/diffwiki-e2e', () => {
   it('when editing a learning draft and publishing via the live web API, then live GitHub main updates and Version History returns the new commit with linked .meta/records', async () => {

@@ -16,7 +16,8 @@ diffwiki is a git-native knowledge base: each wiki maps directly to one Git repo
 - **Visit any Git URL to load a wiki** — visit `/github.com/<owner>/<repo>` (or paste a Git URL on the home page) in the local web UI, or run `diffwiki add <url>`. Any repo with `diffwiki.yaml` or a `docs/` folder loads automatically.
 - **Permission-aware editability** — local-only repos are writable; remote GitHub repos probe `ForgeAdapter.canPush()` (`gh api`) so wikis you cannot push to open read-only instead of failing mid-edit.
 - **Safe copy-only migration** — `diffwiki migrate` copies legacy v1 `collections/` and `meta/` into a consolidated `~/.diffwiki/wikis/personal/repo` and per-wiki `wikis/<slug>/meta/` with SHA-256 verification while leaving legacy files intact.
-- **Per-wiki and batch Git sync** — `diffwiki pull`, `push`, `sync`, and `status` operate across all remembered remote wikis by default (or one wiki via `-w <slug>`), skipping read-only wikis cleanly on push.
+- **Personal drafts, rolling learning PRs, and single-page publish** — keep personal and local agent drafts on `user/<username>` (`diffwiki sync` with no unsolicited PRs), batch shared agent learnings into fast-forward-safe `learning/<topic>` PRs, and publish single pages to `main` via `diffwiki draft publish` with automatic reconciliation.
+- **Colocated provenance & version history** — store Git-tracked learning records (`<slug>/.meta/records/`) and visual proof artifacts (`<slug>/.meta/artifacts/`) beside every article, inspect rename-safe commit history via `diffwiki article history` or the History drawer, and browse provenance inline at `/<wiki>/<slug>/meta`.
 - **Plugin-based search** — built-in zero-dependency BM25 engine plus optional subprocess search plugins (`diffwiki-ripgrep` for fast keyword search, `diffwiki-qmd` for semantic/hybrid search) with wiki (`-w`) and folder (`--prefix`) filtering.
 - **Single-wiki static export** — `diffwiki site export -o ./dist` exports the default wiki by default (or `--project`, `-w <slugs>`, `--all`) as a fully static site deployable to GitHub Pages.
 - **Local web UI** — a SvelteKit 2 + Svelte 5 app (`apps/wiki`) for browsing remembered wikis, opening Git URLs, reading rendered articles, exploring the knowledge graph, and searching.
@@ -48,8 +49,8 @@ mise run e2e
 
 ## Documentation
 
-- [User Guide](docs/user-guide.md) — CLI commands, migration, Git URL loading, search, and static export
-- [Architecture](docs/architecture.md) — Premise/Bun monorepo, first-class wiki model, permissions, sync, and SvelteKit UI
+- [User Guide](docs/user-guide/README.md) — wikis, drafts & publishing, source metadata, CLI commands, and local web UI
+- [Architecture](docs/architecture.md) — monorepo packages, `diffwiki-core` submodule docs, `apps/wiki` API, search, graph, and static export
 - [Agent Skills](docs/agent-skills.md) — `dw-*` skill workflow and authoring templates
 - [Infrastructure](docs/infrastructure.md) — CI/CD and publishing details
 

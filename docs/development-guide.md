@@ -101,4 +101,4 @@ npm Granular Access Tokens **expire after 90 days**. To avoid manual rotation, s
 4. Add `id-token: write` to `release.yml` permissions and `--provenance` to the publish command
 5. Remove `NPM_TOKEN` from GitHub secrets -- no longer needed
 
-See `docs/user-guide.md` -> npm Setup for full instructions.
+See [docs/infrastructure.md](infrastructure.md) and [docs/user-guide/README.md](user-guide/README.md) for publishing and usage details.

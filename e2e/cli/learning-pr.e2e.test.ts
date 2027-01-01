@@ -19,6 +19,8 @@ import {
 } from 'diffwiki-core';
 import { run } from './helpers';
 
+// fixtures --------------------------------------------------------------------
+
 interface StubPr {
   number: number;
   url: string;
@@ -158,6 +160,8 @@ afterEach(async () => {
   else process.env.DIFFWIKI_HOME = prevHome;
   await fs.rm(tmpRoot, { recursive: true, force: true });
 });
+
+// e2e -------------------------------------------------------------------------
 
 describe('given a bare remote and stub ForgeAdapter', () => {
   it('when an agent runs diffwiki draft create/update with --personal (or default), then changes write locally to user/<username> and open no learning PR', async () => {

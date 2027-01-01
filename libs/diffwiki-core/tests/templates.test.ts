@@ -5,6 +5,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { seedTemplates, refreshTemplates, listTemplateShapes, listTemplates, templatesDir } from '../src';
 import type { AssetRefreshResult } from '../src';
 
+// fixtures --------------------------------------------------------------------
+
 let home: string;
 let src: string;
 
@@ -22,6 +24,8 @@ afterEach(async () => {
   await fs.rm(home, { recursive: true, force: true });
   await fs.rm(src, { recursive: true, force: true });
 });
+
+// integration -----------------------------------------------------------------
 
 describe('seedTemplates', () => {
   it('copies bundled *.md into ~/.diffwiki/templates and reports them', async () => {

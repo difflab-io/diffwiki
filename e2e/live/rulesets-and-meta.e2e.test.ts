@@ -11,6 +11,8 @@ import {
   type LiveRunContext,
 } from './helpers';
 
+// fixtures --------------------------------------------------------------------
+
 let ctx: LiveRunContext;
 let entry: WikiEntry;
 const prevHome = process.env.DIFFWIKI_HOME;
@@ -30,6 +32,8 @@ afterAll(async () => {
   else process.env.DIFFWIKI_HOME = prevHome;
   if (ctx) await cleanupLiveRunContext(ctx);
 }, 60_000);
+
+// e2e -------------------------------------------------------------------------
 
 describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
   it('when pushing structured .meta/records and raw attachments, then GitHub PR contains records and excludes raw attachments', async () => {
@@ -175,7 +179,7 @@ describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
     expect(pushRes.code, pushRes.stderr).toBe(0);
   }, 60_000);
 
-  it('when running diffwiki doctor governance check against the live repo, then Ruleset and CODEOWNERS checks report aligned status', async () => {
+  it('when running inspectRepoGovernance against the live repo, then Ruleset and CODEOWNERS checks report aligned status', async () => {
     // Arrange / Act
     const diagnostics = await inspectRepoGovernance(entry);
     await writeLiveArtifact('phase1-doctor-governance.json', `${JSON.stringify(diagnostics, null, 2)}\n`);

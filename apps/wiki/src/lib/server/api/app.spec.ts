@@ -29,6 +29,8 @@ import {
   type WikiServiceOptions,
 } from './services';
 
+// fixtures --------------------------------------------------------------------
+
 function makeStatus(overrides: Partial<HomeVersionStatus> = {}): HomeVersionStatus {
   return {
     state: 'current',
@@ -205,6 +207,8 @@ function makeTestApp(
     watchHeartbeatMs: opts.watchHeartbeatMs ?? 60_000,
   });
 }
+
+// integration -----------------------------------------------------------------
 
 describe('given the Hono /api/* application', () => {
   afterEach(() => {

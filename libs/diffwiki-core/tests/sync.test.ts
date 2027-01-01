@@ -23,6 +23,8 @@ import {
   type ForgeChangeRequest,
 } from '../src/index';
 
+// fixtures --------------------------------------------------------------------
+
 interface TestHarness {
   rootDir: string;
   homeDir: string;
@@ -193,6 +195,8 @@ afterAll(async () => {
   await fs.rm(fallbackHome, { recursive: true, force: true });
 });
 
+// unit ------------------------------------------------------------------------
+
 describe('forge resolution', () => {
   it('throws UnsupportedForgeError for non-GitHub remotes', () => {
     // Arrange & Act & Assert
@@ -213,6 +217,8 @@ describe('forge resolution', () => {
     await expect(pushWiki(entry.slug, { openPr: true, runner: harness.runner })).rejects.toThrow(ForgeUnavailableError);
   });
 });
+
+// integration -----------------------------------------------------------------
 
 describe('per-wiki and batch sync', () => {
   describe('given a writable remote wiki', () => {

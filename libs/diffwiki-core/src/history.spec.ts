@@ -15,16 +15,12 @@ import {
 import { registerWiki } from './registry';
 import type { WikiEntry } from './types';
 
+// fixtures --------------------------------------------------------------------
+
 let homeDir: string;
 let repoDir: string;
 let wikiEntry: WikiEntry;
 const prevHome = process.env.DIFFWIKI_HOME;
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const res = await defaultCommandRunner('git', args, { cwd });
-  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
-  return res.stdout.trim();
-}
 
 beforeEach(async () => {
   invalidateHistoryCache();
@@ -56,6 +52,8 @@ afterEach(async () => {
   else process.env.DIFFWIKI_HOME = prevHome;
   await fs.rm(homeDir, { recursive: true, force: true });
 });
+
+// integration -----------------------------------------------------------------
 
 describe('given a wiki page with multi-commit history, a rename, and tracked .meta/records/', () => {
   let sha1: string;
@@ -438,3 +436,11 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(traversalErr).toBeInstanceOf(Error);
   });
 });
+
+// helpers ---------------------------------------------------------------------
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const res = await defaultCommandRunner('git', args, { cwd });
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+  return res.stdout.trim();
+}

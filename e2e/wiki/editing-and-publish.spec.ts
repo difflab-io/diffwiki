@@ -6,6 +6,8 @@ import { E2E_DIFFWIKI_HOME, E2E_SCREENSHOTS_DIR } from './global-setup';
 // @ts-expect-error — plain-JS ESM sibling
 import { seedFixtureHome } from './seed-fixture.mjs';
 
+// fixtures --------------------------------------------------------------------
+
 const EDIT_SLUG = 'edit-kb';
 const RO_SLUG = 'ro-kb';
 
@@ -96,6 +98,8 @@ function restoreFixture(): void {
   fs.rmSync(path.join(E2E_DIFFWIKI_HOME, 'wikis', RO_SLUG), { recursive: true, force: true });
   seedFixtureHome(E2E_DIFFWIKI_HOME);
 }
+
+// e2e -------------------------------------------------------------------------
 
 test.describe('given a live local wiki server with an open learning/recipes PR and a read-only wiki', () => {
   test.beforeAll(() => {
