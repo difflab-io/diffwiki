@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { History, Lock, PanelLeftClose, PanelLeftOpen, ScrollText, Undo2, Upload } from 'lucide-svelte';
+  import { History, Lock, MessageSquareQuote, PanelLeftClose, PanelLeftOpen, Undo2, Upload } from 'lucide-svelte';
   import { Badge, Button, useSidebar } from '@cloudvoyant/helical-svelte';
   import { IS_STATIC } from '$lib/data-source';
   import { workspace } from '$lib/page-workspace.svelte';
@@ -117,7 +117,7 @@
         onclick={() => workspace.toggleMeta()}
         data-testid="toggle-meta-button"
       >
-        <ScrollText class="size-[18px]" aria-hidden="true" />
+        <MessageSquareQuote class="size-[18px]" aria-hidden="true" />
         <span class="sr-only">Provenance metadata</span>
       </Button>
       <Button

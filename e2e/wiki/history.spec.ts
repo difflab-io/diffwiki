@@ -154,7 +154,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
       await expect(drawer).toBeVisible({ timeout: 1000 });
     }).toPass();
 
-    await expect(page.getByTestId('right-widget-history')).toBeVisible();
+    await expect(page.getByTestId('right-widget-history')).toHaveCount(0);
     await expect(page.getByTestId('history-revision-meta')).toHaveCount(0);
     await expect(page.getByTestId('history-revision-item')).toHaveCount(3);
 

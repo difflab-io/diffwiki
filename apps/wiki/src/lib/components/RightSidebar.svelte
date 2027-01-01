@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { History, X } from 'lucide-svelte';
-  import { Badge, Button } from '@cloudvoyant/helical-svelte';
+  import { Badge } from '@cloudvoyant/helical-svelte';
   import { workspace } from '$lib/page-workspace.svelte';
   import { cn } from '$lib/utils';
 
@@ -19,40 +18,6 @@
   data-testid="right-sidebar"
   class="fixed top-[var(--nav-h)] right-0 z-20 flex h-[calc(100svh-var(--nav-h))] w-[21rem] max-w-[90vw] flex-col border-l border-border bg-background shadow-sm"
 >
-  <div class="flex h-10 shrink-0 items-center justify-between border-b border-border px-2.5">
-    <div class="flex items-center gap-1" role="toolbar" aria-label="Sidebar widgets">
-      <Button
-        variant="text"
-        color="secondary"
-        size="icon"
-        aria-label="Version history"
-        title="Version history"
-        aria-pressed={workspace.activeWidget === 'history'}
-        onclick={() => workspace.toggleWidget('history')}
-        data-testid="right-widget-history"
-        class={cn(
-          'size-7 shrink-0 text-muted-foreground hover:text-foreground',
-          workspace.activeWidget === 'history' && 'bg-accent text-foreground',
-        )}
-      >
-        <History class="size-4" aria-hidden="true" />
-      </Button>
-    </div>
-
-    <Button
-      variant="text"
-      color="secondary"
-      size="icon"
-      aria-label="Close sidebar"
-      title="Close sidebar"
-      onclick={workspace.closeRightSidebar}
-      data-testid="close-right-sidebar"
-      class="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-    >
-      <X class="size-4" aria-hidden="true" />
-    </Button>
-  </div>
-
   <div class="min-h-0 flex-1 overflow-y-auto p-3" data-testid="version-history-drawer">
     {#if workspace.loadingHistory}
       <p class="px-1 py-3 text-xs text-muted-foreground">Loading history…</p>

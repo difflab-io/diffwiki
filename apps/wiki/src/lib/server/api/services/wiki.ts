@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { Logger } from '@logtape/logtape';
 import {
@@ -13,6 +15,7 @@ import {
   readPageAtRef,
   readPageRevision,
   refreshWiki,
+  resolveHome,
   resolvePage,
   resolvePublishedRef,
   showSystemEnabled,
@@ -90,8 +93,8 @@ export class WikiService {
   private readonly buildSiteConfigFn: typeof buildSiteConfig;
   private readonly subscribeWatchFn: typeof subscribe;
   private readonly logger: Logger;
-  private navTreeCache = new Map<boolean, { tree: WikiTree[]; expiresAt: number }>();
-  private navTreeInFlight = new Map<boolean, Promise<WikiTree[]>>();
+  private navTreeCache = new Map<string, { tree: WikiTree[]; expiresAt: number }>();
+  private navTreeInFlight = new Map<string, Promise<WikiTree[]>>();
 
   constructor(options: WikiServiceOptions = {}) {
     this.isStaticFn = options.isStatic ?? isStaticBuild;
@@ -128,20 +131,23 @@ export class WikiService {
 
   async getNavTree(): Promise<WikiTree[]> {
     const showSystem = await this.showSystemEnabledFn();
+    const stamp = await readWikisRegistryStamp();
+    const key = `${showSystem}:${stamp}`;
     const now = Date.now();
-    const hit = this.navTreeCache.get(showSystem);
+    const hit = this.navTreeCache.get(key);
     if (hit && hit.expiresAt > now) return hit.tree;
-    let pending = this.navTreeInFlight.get(showSystem);
+    let pending = this.navTreeInFlight.get(key);
     if (!pending) {
       pending = this.buildNavTreeFn({ showSystem })
         .then((tree) => {
-          this.navTreeCache.set(showSystem, { tree, expiresAt: Date.now() + NAV_TREE_TTL_MS });
+          this.navTreeCache.clear();
+          this.navTreeCache.set(key, { tree, expiresAt: Date.now() + NAV_TREE_TTL_MS });
           return tree;
         })
         .finally(() => {
-          this.navTreeInFlight.delete(showSystem);
+          this.navTreeInFlight.delete(key);
         });
-      this.navTreeInFlight.set(showSystem, pending);
+      this.navTreeInFlight.set(key, pending);
     }
     const tree = await pending;
     this.logger.debug('built nav tree', { wikis: tree.length, showSystem });
@@ -247,6 +253,15 @@ export const wikiService = new WikiService();
 // helpers ---------------------------------------------------------------------
 
 const NAV_TREE_TTL_MS = 5_000;
+
+async function readWikisRegistryStamp(): Promise<string> {
+  try {
+    const s = await stat(path.join(resolveHome(), 'wikis.json'));
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return 'none';
+  }
+}
 
 function isStaticBuild(): boolean {
   return (
