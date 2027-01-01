@@ -7,7 +7,7 @@ purpose: Reusable takeaway extracted from a live session with causal Before -> F
 <!--
 SELF-CONTAINED & SCANNABLE CHECKLIST:
 - Reader was NOT in the session: follow strict causal order in ## Context:
-  1. What existed (Before): the exact code, report, command output, or screenshot (`![Before](../artifacts/before.png)`) the user reacted to.
+  1. What existed (Before): the actual concrete code, report, PR body, command output, or screenshot (`![Before](../artifacts/before.png)`) the user reacted to — never abstract `{{...}}` template placeholders.
   2. Feedback / Conversation: one blockquote per turn, bold speaker labels, preserve exact wording (light typo fixes and `[...]` trimming allowed; never paraphrase), <=4 turns.
   3. What changed (After): focused `diff` or `After` code/report/screenshot (`![After](../artifacts/after.png)`).
 - Metadata in table (<=5 rows), never jammed into prose paragraphs.

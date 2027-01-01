@@ -7,7 +7,7 @@ purpose: Human PR, MR, or plan-revision review feedback with causal Before -> Re
 <!--
 SELF-CONTAINED & SCANNABLE CHECKLIST:
 - Reader was NOT on the PR: follow strict causal order in ## Context:
-  1. What existed (Before): exact code, test, or plan excerpt under review (so the reviewer's comment has full context).
+  1. What existed (Before): actual concrete code, test, PR body, or plan excerpt under review — never abstract `{{...}}` template placeholders.
   2. Review thread: verbatim human reviewer comment (exclude AI review comments), one blockquote per turn, bold speaker labels (`**Reviewer (@handle):**`, `**Author (@handle):**`), <=4 turns.
   3. What changed (After): focused `diff` or `After` code/screenshot (`![After](../artifacts/after.png)`), <=20 lines (+/-3 lines context).
 - Lightweight visual/text evidence belongs in Git-tracked `../artifacts/<file>` (never gitignored `../attachments/` or `../local/`).
