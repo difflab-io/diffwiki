@@ -5,4 +5,4 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<ArticleView pageData={data.pageData} />
+<ArticleView pageData={data.pageData} metaRoute={data.metaRoute} />

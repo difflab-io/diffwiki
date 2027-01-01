@@ -130,27 +130,26 @@ export function lensFromParams(params: URLSearchParams): DraftLensValue {
   return 'published';
 }
 
-/** Check whether `?meta` is enabled in URL search params. */
-export function isMetaParamOpen(params: URLSearchParams): boolean {
-  const value = params.get('meta');
-  return value !== null && value !== '0' && value !== 'false';
+/** Strip a trailing `/meta` segment from a pathname. */
+export function stripMetaSuffix(pathname: string): string {
+  const clean = pathname.replace(/\/+$/, '');
+  return clean.endsWith('/meta') ? clean.slice(0, -'/meta'.length) || '/' : pathname;
 }
 
-/** Return `pathname?search` with the lens applied (clearing `rev` and `meta`). */
+/** Return `pathname?search` with the lens applied (leaving `/meta` and clearing `rev`). */
 export function hrefWithLens(url: URL, lens: DraftLensValue): string {
   const params = new URLSearchParams(url.searchParams);
   clearLensParams(params);
   params.delete('rev');
-  params.delete('meta');
   if (lens !== 'published') {
     if (lens.scope === 'pr') params.set('pr', String(lens.prNumber));
     else if (lens.scope === 'branch') params.set('branch', lens.branch);
     else params.set('draft', lensKey(lens));
   }
-  return withSearch(url, params);
+  return withSearch(stripMetaSuffix(url.pathname), params, url.hash);
 }
 
-/** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null; preserves `meta`. */
+/** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null; preserves `/meta`. */
 export function hrefWithRev(url: URL, sha: string | null): string {
   const params = new URLSearchParams(url.searchParams);
   if (sha) {
@@ -159,26 +158,25 @@ export function hrefWithRev(url: URL, sha: string | null): string {
   } else {
     params.delete('rev');
   }
-  return withSearch(url, params);
+  return withSearch(url.pathname, params, url.hash);
 }
 
-/** Return `pathname?search` with `meta=1` set or cleared, preserving `rev`. */
+/** Return the dedicated `/<wiki>/<slug>/meta` route (or base article route when `open` is false), preserving `rev`. */
 export function hrefWithMeta(url: URL, open: boolean): string {
   const params = new URLSearchParams(url.searchParams);
+  const basePath = stripMetaSuffix(url.pathname).replace(/\/+$/, '');
   if (open) {
     clearLensParams(params);
-    params.set('meta', '1');
-  } else {
-    params.delete('meta');
+    return withSearch(`${basePath}/meta`, params, '');
   }
-  return withSearch(url, params);
+  return withSearch(basePath || '/', params, '');
 }
 
 // helpers ---------------------------------------------------------------------
 
-function withSearch(url: URL, params: URLSearchParams): string {
+function withSearch(pathname: string, params: URLSearchParams, hash: string): string {
   const qs = params.toString();
-  return `${url.pathname}${qs ? `?${qs}` : ''}${url.hash}`;
+  return `${pathname}${qs ? `?${qs}` : ''}${hash}`;
 }
 
 function clearLensParams(params: URLSearchParams): void {

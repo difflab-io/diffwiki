@@ -214,7 +214,7 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     await fs.mkdir(path.join(repoDir, 'guides', 'legacy-meta', '.meta', 'records'), { recursive: true });
     await fs.writeFile(
       path.join(repoDir, 'guides', 'legacy-meta', '.meta', 'records', '20261113-legacy.md'),
-      '---\nkind: history\nwiki: eng\ncaptured_at: "2026-11-13T07:40:11.197Z"\n---\n\nLegacy captured evidence.\n',
+      '---\nkind: history\nwiki: eng\ncaptured_at: "2026-11-13T07:40:11.197Z"\n---\n\n## Stated rationale\n\nLegacy captured evidence.\n',
       'utf8',
     );
     await git(repoDir, ['add', '-A']);
@@ -226,8 +226,13 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     const oldSnap = await readPageRevision('eng', 'guides/legacy-meta', sha1);
 
     // Assert
+    expect(headSnap?.fromLegacyDisk).toBe(true);
     expect(headSnap?.metaRecords).toHaveLength(1);
     expect(headSnap?.metaRecords[0].kind).toBe('history');
+    expect(headSnap?.metaRecords[0].toc).toEqual([
+      { slug: 'meta-20261113-legacy-stated-rationale', text: 'Stated rationale', depth: 2 },
+    ]);
+    expect(headSnap?.metaRecords[0].html).toContain('id="meta-20261113-legacy-stated-rationale"');
     expect(headSnap?.metaRecords[0].html).toContain('Legacy captured evidence.');
     expect(oldSnap?.metaRecords).toHaveLength(0);
   });

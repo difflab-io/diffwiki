@@ -378,6 +378,7 @@ export interface MetaRecordSnapshot {
   capturedAt?: string;
   body: string;
   html: string;
+  toc?: TocItem[];
   changeInCommit?: 'A' | 'M' | 'D';
 }
 
@@ -386,6 +387,7 @@ export interface PageRevisionSnapshot {
   doc: DocData;
   rawMarkdown: string;
   metaRecords: MetaRecordSnapshot[];
+  fromLegacyDisk?: boolean;
 }
 
 // ── Drafts, rolling learning PRs, and single-page publish types ──────────────

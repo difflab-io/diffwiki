@@ -19,7 +19,6 @@
     hrefWithLens,
     hrefWithMeta,
     hrefWithRev,
-    isMetaParamOpen,
     lensFromParams,
     lensKey,
     workspace,
@@ -33,7 +32,7 @@
   import KnowledgeGraph from './KnowledgeGraph.svelte';
   import PageLayout from './PageLayout.svelte';
 
-  let { pageData }: { pageData: PageData } = $props();
+  let { pageData, metaRoute = false }: { pageData: PageData; metaRoute?: boolean } = $props();
 
   let currentPage = $state<PageData | null>(null);
   let draftSnap = $state<DraftPageSnapshot | null>(null);
@@ -44,7 +43,7 @@
 
   const urlLens = $derived<DraftLensValue>(IS_STATIC ? 'published' : lensFromParams(page.url.searchParams));
   const urlRev = $derived<string | null>(IS_STATIC ? null : page.url.searchParams.get('rev'));
-  const urlMetaOpen = $derived<boolean>(IS_STATIC ? false : isMetaParamOpen(page.url.searchParams));
+  const urlMetaOpen = $derived<boolean>(!IS_STATIC && metaRoute);
   const urlLensKey = $derived(lensKey(urlLens));
 
   const activeLens = $derived(workspace.activeLens);
@@ -68,11 +67,14 @@
 
   const tocItems = $derived.by(() => {
     if (workspace.metaOpen && snapshot) {
-      return snapshot.metaRecords.map((rec) => ({
-        value: `meta-${rec.id}`,
-        label: rec.title ?? rec.id,
-        depth: 2,
-      }));
+      const items: Array<{ value: string; label: string; depth: number }> = [];
+      for (const rec of snapshot.metaRecords) {
+        items.push({ value: `meta-${rec.id}`, label: rec.title ?? rec.id, depth: 2 });
+        for (const h of rec.toc ?? []) {
+          items.push({ value: h.slug, label: h.text, depth: 3 });
+        }
+      }
+      return items;
     }
     return view ? view.toc.map((item) => ({ value: item.slug, label: item.text, depth: item.depth })) : [];
   });
@@ -333,7 +335,9 @@
 {:else if view}
   <PageLayout>
     {#snippet aside()}
-      <KnowledgeGraph graph={view.graph} />
+      {#if !workspace.metaOpen}
+        <KnowledgeGraph graph={view.graph} />
+      {/if}
       <TableOfContents items={tocItems} />
     {/snippet}
 

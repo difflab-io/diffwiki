@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { NavTree as UiNavTree, type NavTreeNode } from '@diffwiki/ui';
+  import { stripMetaSuffix, workspace } from '$lib/page-workspace.svelte';
   import { stripBase, withBase } from '$lib/paths';
   import type { Audience, NodeMeta, TreeNode } from '$lib/types';
   import AudienceIcon from './AudienceIcon.svelte';
@@ -29,7 +30,10 @@
     expandedIds = readExpandedIds();
   });
 
-  const currentPath = $derived(stripBase(page.url.pathname));
+  const currentPath = $derived.by(() => {
+    const raw = stripBase(page.url.pathname);
+    return workspace.metaOpen ? stripMetaSuffix(raw) : raw;
+  });
 
   const mapped = $derived.by(() => {
     const decorations = new Map<string, NodeDecoration>();

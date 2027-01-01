@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { Breadcrumbs as UiBreadcrumbs, type BreadcrumbItem } from '@diffwiki/ui';
-  import { hrefWithMeta, workspace } from '$lib/page-workspace.svelte';
+  import { hrefWithMeta, stripMetaSuffix, workspace } from '$lib/page-workspace.svelte';
   import { stripBase, withBase } from '$lib/paths';
   import { resolvePath } from '$lib/resolve-path';
   import type { WikiTree } from '$lib/types';
@@ -15,7 +15,8 @@
   let { tree }: { tree: WikiTree[] } = $props();
 
   const items = $derived.by<BreadcrumbItem[]>(() => {
-    const pathname = stripBase(page.url.pathname);
+    const rawPath = stripBase(page.url.pathname);
+    const pathname = workspace.metaOpen ? stripMetaSuffix(rawPath) : rawPath;
     const r = resolvePath(tree, pathname);
     if (!r) return [];
     const crumbs: Crumb[] = !r.wiki

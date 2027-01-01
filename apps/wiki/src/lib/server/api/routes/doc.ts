@@ -29,7 +29,7 @@ export function createDocRoutes(wikiService: WikiService): Hono<ApiEnv> {
       try {
         const snapshot = await wikiService.readPageRevision(wiki, slug, sha);
         if (!snapshot) return c.json({ error: 'Not found' }, 404);
-        c.header('cache-control', 'public, max-age=31536000, immutable');
+        c.header('cache-control', snapshot.fromLegacyDisk ? 'no-store' : 'public, max-age=31536000, immutable');
         return c.json(snapshot);
       } catch (err) {
         if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);

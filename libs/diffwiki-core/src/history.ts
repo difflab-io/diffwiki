@@ -235,6 +235,7 @@ export async function readPageRevision(
       graph: { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] },
     },
     metaRecords,
+    ...(usedLegacyDiskMeta ? { fromLegacyDisk: true } : {}),
   };
 
   if (!usedLegacyDiskMeta) {
@@ -508,6 +509,13 @@ async function buildMetaRecordSnapshot(
 ): Promise<MetaRecordSnapshot> {
   const parsed = parseMetaRecordRaw(raw, fileName.replace(/\.md$/, ''));
   const rendered = await renderArticle(parsed.body, { wiki: wikiSlug, slug: articleSlug, isIndex: true });
+  const prefix = `meta-${parsed.id}-`;
+  let html = rendered.html;
+  const toc = rendered.toc.map((item) => {
+    const scopedSlug = `${prefix}${item.slug}`;
+    html = html.replace(`id="${item.slug}"`, `id="${scopedSlug}"`);
+    return { ...item, slug: scopedSlug };
+  });
   return {
     id: parsed.id,
     path: repoRel,
@@ -516,7 +524,8 @@ async function buildMetaRecordSnapshot(
     status: parsed.status,
     ...(parsed.capturedAt ? { capturedAt: parsed.capturedAt } : {}),
     body: parsed.body,
-    html: rendered.html,
+    html,
+    ...(toc.length > 0 ? { toc } : {}),
     ...(changeInCommit ? { changeInCommit } : {}),
   };
 }
