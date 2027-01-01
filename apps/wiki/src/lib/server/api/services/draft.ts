@@ -12,6 +12,7 @@ import {
   parseArticle,
   publishPage,
   readPageAtRef,
+  readPageMetaRecords,
   resolveDraftRef,
   resolvePage,
   WikiNotFoundError,
@@ -22,6 +23,7 @@ import {
   type DraftSelector,
   type ForgeAdapter,
   type PageData,
+  type PageMetaRecordsResult,
   type PublishPageResult,
   type WikiEntry,
 } from 'diffwiki-core';
@@ -68,6 +70,7 @@ export interface DraftServiceOptions {
   readonly listDrafts?: typeof listDrafts;
   readonly resolveDraftRef?: typeof resolveDraftRef;
   readonly readPageAtRef?: typeof readPageAtRef;
+  readonly readPageMetaRecords?: typeof readPageMetaRecords;
   readonly resolvePage?: typeof resolvePage;
   readonly writeDraftArticle?: typeof writeDraftArticle;
   readonly discardDraftArticle?: typeof discardDraftArticle;
@@ -89,6 +92,7 @@ export class DraftService {
   private readonly listDraftsFn: typeof listDrafts;
   private readonly resolveDraftRefFn: typeof resolveDraftRef;
   private readonly readPageAtRefFn: typeof readPageAtRef;
+  private readonly readPageMetaRecordsFn: typeof readPageMetaRecords;
   private readonly resolvePageFn: typeof resolvePage;
   private readonly writeDraftArticleFn: typeof writeDraftArticle;
   private readonly discardDraftArticleFn: typeof discardDraftArticle;
@@ -108,6 +112,7 @@ export class DraftService {
     this.listDraftsFn = options.listDrafts ?? listDrafts;
     this.resolveDraftRefFn = options.resolveDraftRef ?? resolveDraftRef;
     this.readPageAtRefFn = options.readPageAtRef ?? readPageAtRef;
+    this.readPageMetaRecordsFn = options.readPageMetaRecords ?? readPageMetaRecords;
     this.resolvePageFn = options.resolvePage ?? resolvePage;
     this.writeDraftArticleFn = options.writeDraftArticle ?? writeDraftArticle;
     this.discardDraftArticleFn = options.discardDraftArticle ?? discardDraftArticle;
@@ -223,6 +228,32 @@ export class DraftService {
       scope: resolved.scope,
       ...(resolved.prNumber !== undefined ? { prNumber: resolved.prNumber } : {}),
       ...(baseSha ? { baseSha } : {}),
+    };
+  }
+
+  async readDraftMeta(
+    wiki: string,
+    slug: string,
+    selector: DraftSelector,
+    actor?: ActorContext,
+  ): Promise<PageMetaRecordsResult> {
+    const entry = await this.requireEntry(wiki);
+    const forge = this.forgeFactory?.(entry, actor);
+    const resolved = await this.resolveDraftRefFn(wiki, selector, { forge });
+    const localRef = `refs/heads/${resolved.branch}`;
+    const remoteRef = `refs/remotes/origin/${resolved.branch}`;
+    const targetRef = (await this.gitRevParseFn(entry.repoRoot, localRef))
+      ? localRef
+      : (await this.gitRevParseFn(entry.repoRoot, remoteRef))
+        ? remoteRef
+        : 'HEAD';
+    const result = await this.readPageMetaRecordsFn(wiki, slug, {
+      ref: targetRef,
+      allowDiskFallback: resolved.scope === 'personal',
+    });
+    return {
+      ...result,
+      ref: resolved.prNumber ? `PR #${resolved.prNumber} (${resolved.branch})` : resolved.branch,
     };
   }
 

@@ -1,11 +1,18 @@
-import { InvalidTargetError, WikiNotFoundError } from 'diffwiki-core';
-import { Hono } from 'hono';
-import type { WikiService } from '../services';
-import type { ApiEnv } from '../types';
+import { InvalidTargetError, WikiNotFoundError, type DraftSelector } from 'diffwiki-core';
+import { Hono, type Context } from 'hono';
+import type { DraftService, WikiService } from '../services';
+import type { ActorContext, ApiEnv } from '../types';
+
+// types -----------------------------------------------------------------------
+
+export interface DocRoutesOptions {
+  readonly draftService?: DraftService;
+  readonly resolveActor?: (c: Context<ApiEnv>) => Promise<ActorContext | undefined> | ActorContext | undefined;
+}
 
 // api -------------------------------------------------------------------------
 
-export function createDocRoutes(wikiService: WikiService): Hono<ApiEnv> {
+export function createDocRoutes(wikiService: WikiService, options: DocRoutesOptions = {}): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
   app.get('/:wiki', async (c) => {
@@ -21,39 +28,17 @@ export function createDocRoutes(wikiService: WikiService): Hono<ApiEnv> {
 
     const revMatch = /^(?:(.+)\/)?revisions\/([^/]+)$/.exec(tail);
     if (revMatch) {
-      if (wikiService.isStatic()) {
-        return c.json({ error: 'Version history is disabled in static mode' }, 403);
-      }
-      const slug = revMatch[1] ?? '';
-      const sha = revMatch[2] ?? '';
-      try {
-        const snapshot = await wikiService.readPageRevision(wiki, slug, sha);
-        if (!snapshot) return c.json({ error: 'Not found' }, 404);
-        c.header('cache-control', snapshot.fromLegacyDisk ? 'no-store' : 'public, max-age=31536000, immutable');
-        return c.json(snapshot);
-      } catch (err) {
-        if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
-        if (err instanceof WikiNotFoundError) return c.json({ error: err.message }, 404);
-        throw err;
-      }
+      return handleRevisionRoute(c, wikiService, wiki, revMatch[1] ?? '', revMatch[2] ?? '');
     }
 
     if (tail === 'history' || tail.endsWith('/history')) {
-      if (wikiService.isStatic()) {
-        return c.json({ error: 'Version history is disabled in static mode' }, 403);
-      }
       const slug = tail === 'history' ? '' : tail.slice(0, -'/history'.length);
-      const rawLimit = c.req.query('limit');
-      const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
-      const limit = parsedLimit && Number.isFinite(parsedLimit) ? parsedLimit : undefined;
-      try {
-        const revisions = await wikiService.listPageHistory(wiki, slug, limit);
-        return c.json({ revisions });
-      } catch (err) {
-        if (err instanceof WikiNotFoundError) return c.json({ error: err.message }, 404);
-        if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
-        throw err;
-      }
+      return handleHistoryRoute(c, wikiService, wiki, slug);
+    }
+
+    if (tail === 'meta' || tail.endsWith('/meta')) {
+      const slug = tail === 'meta' ? '' : tail.slice(0, -'/meta'.length);
+      return handleMetaRoute(c, wikiService, options, wiki, slug);
     }
 
     if (tail === 'graph' || tail.endsWith('/graph')) {
@@ -70,6 +55,100 @@ export function createDocRoutes(wikiService: WikiService): Hono<ApiEnv> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function handleRevisionRoute(
+  c: Context<ApiEnv>,
+  wikiService: WikiService,
+  wiki: string,
+  slug: string,
+  sha: string,
+) {
+  if (wikiService.isStatic()) {
+    return c.json({ error: 'Version history is disabled in static mode' }, 403);
+  }
+  try {
+    const snapshot = await wikiService.readPageRevision(wiki, slug, sha);
+    if (!snapshot) return c.json({ error: 'Not found' }, 404);
+    c.header('cache-control', snapshot.fromLegacyDisk ? 'no-store' : 'public, max-age=31536000, immutable');
+    return c.json(snapshot);
+  } catch (err) {
+    if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
+    if (err instanceof WikiNotFoundError) return c.json({ error: err.message }, 404);
+    throw err;
+  }
+}
+
+async function handleHistoryRoute(c: Context<ApiEnv>, wikiService: WikiService, wiki: string, slug: string) {
+  if (wikiService.isStatic()) {
+    return c.json({ error: 'Version history is disabled in static mode' }, 403);
+  }
+  const rawLimit = c.req.query('limit');
+  const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+  const limit = parsedLimit && Number.isFinite(parsedLimit) ? parsedLimit : undefined;
+  try {
+    const revisions = await wikiService.listPageHistory(wiki, slug, limit);
+    return c.json({ revisions });
+  } catch (err) {
+    if (err instanceof WikiNotFoundError) return c.json({ error: err.message }, 404);
+    if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
+    throw err;
+  }
+}
+
+async function handleMetaRoute(
+  c: Context<ApiEnv>,
+  wikiService: WikiService,
+  options: DocRoutesOptions,
+  wiki: string,
+  slug: string,
+) {
+  if (wikiService.isStatic()) {
+    return c.json({ error: 'Provenance metadata is disabled in static mode' }, 403);
+  }
+  try {
+    const rev = c.req.query('rev')?.trim();
+    if (rev) {
+      const snapshot = await wikiService.readPageRevision(wiki, slug, rev);
+      if (!snapshot) return c.json({ error: 'Not found' }, 404);
+      c.header('cache-control', snapshot.fromLegacyDisk ? 'no-store' : 'public, max-age=31536000, immutable');
+      return c.json({ records: snapshot.metaRecords, ref: snapshot.revision.shortSha });
+    }
+
+    const selector = parseMetaDraftSelector(c);
+    if (selector && options.draftService) {
+      const actor = await options.resolveActor?.(c);
+      const res = await options.draftService.readDraftMeta(wiki, slug, selector, actor);
+      c.header('cache-control', 'no-store');
+      return c.json(res);
+    }
+
+    const res = await wikiService.readPageMeta(wiki, slug, { allowDiskFallback: true });
+    c.header('cache-control', 'no-store');
+    return c.json(res);
+  } catch (err) {
+    if (err instanceof WikiNotFoundError) return c.json({ error: err.message }, 404);
+    if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
+    throw err;
+  }
+}
+
+function parseMetaDraftSelector(c: Context<ApiEnv>): DraftSelector | null {
+  const pr = c.req.query('pr');
+  if (pr) {
+    const prNumber = Number.parseInt(pr, 10);
+    if (Number.isInteger(prNumber) && prNumber > 0) return { scope: 'pr', prNumber };
+  }
+  const branch = c.req.query('branch')?.trim();
+  if (branch) return { scope: 'branch', branch };
+  const draft = c.req.query('draft')?.trim();
+  if (!draft) return null;
+  if (draft === 'personal') return { scope: 'personal' };
+  if (draft.startsWith('learning:')) {
+    const topic = draft.slice('learning:'.length).trim();
+    if (topic) return { scope: 'learning', topic };
+  }
+  return null;
+}
 
 function extractDocSlug(pathname: string): string {
   // pathname matches `/api/doc/<wiki>/<...slug>`

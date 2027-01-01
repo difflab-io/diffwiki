@@ -4,7 +4,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { InvalidTargetError } from './errors';
 import { defaultCommandRunner } from './forge';
-import { invalidateHistoryCache, listPageHistory, readPageAtRef, readPageRevision } from './history';
+import {
+  invalidateHistoryCache,
+  listPageHistory,
+  readPageAtRef,
+  readPageMetaRecords,
+  readPageRevision,
+} from './history';
 import { registerWiki } from './registry';
 import type { WikiEntry } from './types';
 
@@ -229,11 +235,57 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(headSnap?.fromLegacyDisk).toBe(true);
     expect(headSnap?.metaRecords).toHaveLength(1);
     expect(headSnap?.metaRecords[0].kind).toBe('history');
+    expect(headSnap?.metaRecords[0].title).toBe('History');
     expect(headSnap?.metaRecords[0].toc).toEqual([
       { slug: 'meta-20261113-legacy-stated-rationale', text: 'Stated rationale', depth: 2 },
     ]);
     expect(headSnap?.metaRecords[0].html).toContain('id="meta-20261113-legacy-stated-rationale"');
     expect(headSnap?.metaRecords[0].html).toContain('Legacy captured evidence.');
     expect(oldSnap?.metaRecords).toHaveLength(0);
+  });
+
+  it('when an article is uncommitted or lives on a learning draft branch, then readPageMetaRecords returns its provenance records', async () => {
+    // Arrange — uncommitted local draft with a record lacking an explicit title
+    await fs.mkdir(path.join(repoDir, 'drafts', 'new-tip', '.meta', 'records'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'drafts', 'new-tip', 'index.md'),
+      '---\ntitle: New Tip\n---\n\n# New Tip\n\nUncommitted prose.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'drafts', 'new-tip', '.meta', 'records', '20261231-note.md'),
+      '---\nkind: pr-learning\nwiki: eng\n---\n\n## Rationale\n\nCaptured before first commit.\n',
+      'utf8',
+    );
+
+    // Arrange — learning branch with a committed record while main stays clean
+    await fs.mkdir(path.join(repoDir, 'guides', 'branch-only'), { recursive: true });
+    await fs.writeFile(path.join(repoDir, 'guides', 'branch-only', 'index.md'), '# Base\n', 'utf8');
+    await git(repoDir, ['add', 'guides/branch-only/index.md']);
+    await git(repoDir, ['commit', '-m', 'docs: seed base']);
+    await git(repoDir, ['checkout', '-b', 'learning/tips']);
+    await fs.mkdir(path.join(repoDir, 'guides', 'branch-only', '.meta', 'records'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'branch-only', '.meta', 'records', '20261231-learning.md'),
+      '---\nkind: session-learning\nwiki: eng\n---\n\nLearning PR evidence.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', 'guides/branch-only/.meta/records/20261231-learning.md']);
+    await git(repoDir, ['commit', '-m', 'docs(tips): add learning record']);
+    await git(repoDir, ['checkout', 'main']);
+
+    // Act
+    const uncommittedMeta = await readPageMetaRecords('eng', 'drafts/new-tip');
+    const branchMeta = await readPageMetaRecords('eng', 'guides/branch-only', { ref: 'refs/heads/learning/tips' });
+
+    // Assert
+    expect(uncommittedMeta.fromDisk).toBe(true);
+    expect(uncommittedMeta.records).toHaveLength(1);
+    expect(uncommittedMeta.records[0].title).toBe('PR learning');
+    expect(uncommittedMeta.records[0].html).toContain('Captured before first commit.');
+
+    expect(branchMeta.records).toHaveLength(1);
+    expect(branchMeta.records[0].title).toBe('Session learning');
+    expect(branchMeta.records[0].html).toContain('Learning PR evidence.');
   });
 });

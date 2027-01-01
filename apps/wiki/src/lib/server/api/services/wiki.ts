@@ -13,6 +13,7 @@ import {
   listPageHistory,
   openWikiByUrl,
   readPageAtRef,
+  readPageMetaRecords,
   readPageRevision,
   refreshWiki,
   resolveHome,
@@ -25,6 +26,7 @@ import {
   type LinkGraph,
   type LocalGraph,
   type PageData,
+  type PageMetaRecordsResult,
   type PageRevisionSnapshot,
   type PageRevisionSummary,
   type SiteConfig,
@@ -61,6 +63,7 @@ export interface WikiServiceOptions {
   readonly currentBranch?: typeof currentBranch;
   readonly resolvePublishedRef?: typeof resolvePublishedRef;
   readonly readPageAtRef?: typeof readPageAtRef;
+  readonly readPageMetaRecords?: typeof readPageMetaRecords;
   readonly listPageHistory?: typeof listPageHistory;
   readonly readPageRevision?: typeof readPageRevision;
   readonly buildLinkGraph?: typeof buildLinkGraph;
@@ -86,6 +89,7 @@ export class WikiService {
   private readonly currentBranchFn: typeof currentBranch;
   private readonly resolvePublishedRefFn: typeof resolvePublishedRef;
   private readonly readPageAtRefFn: typeof readPageAtRef;
+  private readonly readPageMetaRecordsFn: typeof readPageMetaRecords;
   private readonly listPageHistoryFn: typeof listPageHistory;
   private readonly readPageRevisionFn: typeof readPageRevision;
   private readonly buildLinkGraphFn: typeof buildLinkGraph;
@@ -109,6 +113,7 @@ export class WikiService {
     this.currentBranchFn = options.currentBranch ?? currentBranch;
     this.resolvePublishedRefFn = options.resolvePublishedRef ?? resolvePublishedRef;
     this.readPageAtRefFn = options.readPageAtRef ?? readPageAtRef;
+    this.readPageMetaRecordsFn = options.readPageMetaRecords ?? readPageMetaRecords;
     this.listPageHistoryFn = options.listPageHistory ?? listPageHistory;
     this.readPageRevisionFn = options.readPageRevision ?? readPageRevision;
     this.buildLinkGraphFn = options.buildLinkGraph ?? buildLinkGraph;
@@ -227,6 +232,16 @@ export class WikiService {
     const snapshot = await this.readPageRevisionFn(wiki, slug, sha);
     this.logger.debug('read page revision', { wiki, slug, sha, found: snapshot != null });
     return snapshot;
+  }
+
+  async readPageMeta(
+    wiki: string,
+    slug: string,
+    opts?: { ref?: string; allowDiskFallback?: boolean },
+  ): Promise<PageMetaRecordsResult> {
+    const result = await this.readPageMetaRecordsFn(wiki, slug, opts);
+    this.logger.debug('read page meta records', { wiki, slug, ref: result.ref, count: result.records.length });
+    return result;
   }
 
   async getLinkGraph(): Promise<LinkGraph> {

@@ -11,6 +11,7 @@ import type {
   LinkGraph,
   LocalGraph,
   PageData,
+  PageMetaRecordsResult,
   PageRevisionSnapshot,
   PageRevisionSummary,
   PublishPageResult,
@@ -170,6 +171,33 @@ export function loadPage(wiki: string, slug: string, fetchFn: typeof fetch = fet
   const rel = slug ? `doc/${wiki}/${slug}.json` : `doc/${wiki}/index.json`;
   return readStaticJson<PageData | null>(rel, fetchFn).catch((err: unknown) => {
     if (err instanceof DataFetchError && err.status === 404) return null;
+    throw err;
+  });
+}
+
+export function loadPageMeta(
+  wiki: string,
+  slug: string,
+  opts?: { rev?: string | null; selector?: DraftSelector },
+  fetchFn: typeof fetch = fetch,
+): Promise<PageMetaRecordsResult> {
+  if (IS_STATIC) return Promise.resolve({ records: [] });
+  const cleanSlug = slug.replace(/^\/+/, '');
+  const encodedWiki = encodeURIComponent(wiki);
+  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const params = new URLSearchParams();
+  if (opts?.rev) {
+    params.set('rev', opts.rev);
+  } else if (opts?.selector) {
+    if (opts.selector.scope === 'personal') params.set('draft', 'personal');
+    else if (opts.selector.scope === 'learning') params.set('draft', `learning:${opts.selector.topic}`);
+    else if (opts.selector.scope === 'pr') params.set('pr', String(opts.selector.prNumber));
+    else if (opts.selector.scope === 'branch') params.set('branch', opts.selector.branch);
+  }
+  const qs = params.toString();
+  const path = `/api/doc/${encodedWiki}${encodedSlug}/meta${qs ? `?${qs}` : ''}`;
+  return readApiJson<PageMetaRecordsResult>(path, fetchFn).catch((err: unknown) => {
+    if (err instanceof DataFetchError && (err.status === 404 || err.status === 403)) return { records: [] };
     throw err;
   });
 }

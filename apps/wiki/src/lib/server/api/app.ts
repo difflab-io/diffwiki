@@ -43,7 +43,7 @@ export function createApiApp(options: ApiAppOptions = {}): Hono<ApiEnv> {
   app.route('/health', createHealthRoutes(healthService));
   app.route('/wikis', createWikisRoutes(wikiService));
   app.route('/nav-tree', createNavTreeRoutes(wikiService));
-  app.route('/doc', createDocRoutes(wikiService));
+  app.route('/doc', createDocRoutes(wikiService, { draftService, resolveActor: options.resolveActor }));
   app.route('/drafts', createDraftRoutes(draftService, { resolveActor: options.resolveActor }));
   app.route('/graph', createGraphRoutes(wikiService));
   app.route('/search', createSearchRoutes(searchService));

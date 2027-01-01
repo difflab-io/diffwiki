@@ -136,7 +136,7 @@ export function stripMetaSuffix(pathname: string): string {
   return clean.endsWith('/meta') ? clean.slice(0, -'/meta'.length) || '/' : pathname;
 }
 
-/** Return `pathname?search` with the lens applied (leaving `/meta` and clearing `rev`). */
+/** Return `pathname?search` with the lens applied (preserving `/meta` if active and clearing `rev`). */
 export function hrefWithLens(url: URL, lens: DraftLensValue): string {
   const params = new URLSearchParams(url.searchParams);
   clearLensParams(params);
@@ -146,7 +146,7 @@ export function hrefWithLens(url: URL, lens: DraftLensValue): string {
     else if (lens.scope === 'branch') params.set('branch', lens.branch);
     else params.set('draft', lensKey(lens));
   }
-  return withSearch(stripMetaSuffix(url.pathname), params, url.hash);
+  return withSearch(url.pathname, params, url.hash);
 }
 
 /** Return `pathname?search` with `rev` set (clearing draft params) or cleared when null; preserves `/meta`. */
@@ -161,12 +161,11 @@ export function hrefWithRev(url: URL, sha: string | null): string {
   return withSearch(url.pathname, params, url.hash);
 }
 
-/** Return the dedicated `/<wiki>/<slug>/meta` route (or base article route when `open` is false), preserving `rev`. */
+/** Return the dedicated `/<wiki>/<slug>/meta` route (or base article route when `open` is false), preserving `rev` and draft params. */
 export function hrefWithMeta(url: URL, open: boolean): string {
   const params = new URLSearchParams(url.searchParams);
   const basePath = stripMetaSuffix(url.pathname).replace(/\/+$/, '');
   if (open) {
-    clearLensParams(params);
     return withSearch(`${basePath}/meta`, params, '');
   }
   return withSearch(basePath || '/', params, '');

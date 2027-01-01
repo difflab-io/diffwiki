@@ -11,6 +11,7 @@
     loadDrafts,
     loadPage,
     loadPageHistory,
+    loadPageMeta,
     loadPageRevision,
     loadWikis,
     publishDraftPage,
@@ -24,7 +25,7 @@
     workspace,
     type DraftLensValue,
   } from '$lib/page-workspace.svelte';
-  import type { DraftPageSnapshot, PageData, PublishPageResult } from '$lib/types';
+  import type { DraftPageSnapshot, PageData, PageMetaRecordsResult, PublishPageResult } from '$lib/types';
   import ArticleBody from './ArticleBody.svelte';
   import AudienceBadge from './AudienceBadge.svelte';
   import DirListing from './DirListing.svelte';
@@ -39,7 +40,8 @@
   let actionError = $state<string | null>(null);
   let statusBanner = $state<string | null>(null);
   let revError = $state<string | null>(null);
-  let loadingMetaSnapshot = $state(false);
+  let metaResult = $state<PageMetaRecordsResult | null>(null);
+  let loadingMeta = $state(false);
 
   const urlLens = $derived<DraftLensValue>(IS_STATIC ? 'published' : lensFromParams(page.url.searchParams));
   const urlRev = $derived<string | null>(IS_STATIC ? null : page.url.searchParams.get('rev'));
@@ -63,12 +65,13 @@
     return basePage;
   });
 
-  const metaRecords = $derived(snapshot?.metaRecords ?? []);
+  const metaRecords = $derived(metaResult?.records ?? (viewingRev && snapshot ? snapshot.metaRecords : []));
+  const metaRefLabel = $derived(metaResult?.ref ?? snapshot?.revision.shortSha);
 
   const tocItems = $derived.by(() => {
-    if (workspace.metaOpen && snapshot) {
+    if (workspace.metaOpen) {
       const items: Array<{ value: string; label: string; depth: number }> = [];
-      for (const rec of snapshot.metaRecords) {
+      for (const rec of metaRecords) {
         items.push({ value: `meta-${rec.id}`, label: rec.title ?? rec.id, depth: 2 });
         for (const h of rec.toc ?? []) {
           items.push({ value: h.slug, label: h.text, depth: 3 });
@@ -165,31 +168,36 @@
     });
   });
 
-  // Load the latest revision snapshot when `?meta=1` targets the current version (no `?rev`).
+  // Load provenance records for the `/meta` route (supporting published, historical `?rev=`, draft lenses, and uncommitted drafts).
   $effect(() => {
     const doc = pageData;
-    if (IS_STATIC || doc.kind !== 'doc') return;
-    if (!urlMetaOpen || urlRev || workspace.activeRev || workspace.revisionSnapshot) return;
-    untrack(() => void loadLatestSnapshot(doc.wiki, doc.slug));
+    const open = urlMetaOpen;
+    const rev = urlRev;
+    const lens = urlLens;
+    void urlLensKey;
+    if (IS_STATIC || doc.kind !== 'doc' || !open) {
+      metaResult = null;
+      loadingMeta = false;
+      return;
+    }
+    let cancelled = false;
+    loadingMeta = true;
+    void loadPageMeta(doc.wiki, doc.slug, { rev, selector: lens === 'published' ? undefined : lens })
+      .then((res) => {
+        if (!cancelled) metaResult = res;
+      })
+      .catch(() => {
+        if (!cancelled) metaResult = { records: [] };
+      })
+      .finally(() => {
+        if (!cancelled) loadingMeta = false;
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   onDestroy(() => workspace.clear());
-
-  async function loadLatestSnapshot(wiki: string, slug: string): Promise<void> {
-    if (loadingMetaSnapshot) return;
-    loadingMetaSnapshot = true;
-    try {
-      if (workspace.revisions.length === 0 && !workspace.loadingHistory) await loadHistory(wiki, slug);
-      const sha = workspace.revisions[0]?.sha;
-      if (!sha) return;
-      const snap = await loadPageRevision(wiki, slug, sha);
-      if (workspace.activeRev === null && workspace.slug === slug) workspace.revisionSnapshot = snap;
-    } catch {
-      // Errors surface via historyError if list failed.
-    } finally {
-      loadingMetaSnapshot = false;
-    }
-  }
 
   async function applyLens(wiki: string, slug: string, lens: DraftLensValue): Promise<void> {
     workspace.activeLens = lens;
@@ -404,13 +412,15 @@
         <h1 class="mb-2 text-3xl font-bold tracking-tight">Provenance metadata</h1>
         <p class="mb-8 text-xs text-muted-foreground">
           {view.title}
-          {#if snapshot}
-            · {metaRecords.length} record{metaRecords.length === 1 ? '' : 's'} at
-            <code class="font-mono">{snapshot.revision.shortSha}</code>
+          {#if metaResult || snapshot}
+            · {metaRecords.length} record{metaRecords.length === 1 ? '' : 's'}
+            {#if metaRefLabel}
+              at <code class="font-mono">{metaRefLabel}</code>
+            {/if}
           {/if}
         </p>
 
-        {#if loadingMetaSnapshot && !snapshot}
+        {#if loadingMeta && !metaResult}
           <p class="text-sm text-muted-foreground">Loading provenance records…</p>
         {:else if metaRecords.length === 0}
           <p class="text-sm text-muted-foreground">No tracked provenance records attached at this version.</p>
@@ -436,7 +446,7 @@
                     <span>Captured {formatDate(rec.capturedAt)}</span>
                   {/if}
                 </div>
-                {#key `${snapshot?.revision.sha ?? 'latest'}:${rec.path}`}
+                {#key `${metaRefLabel ?? 'latest'}:${rec.path}`}
                   <ArticleBody html={rec.html} />
                 {/key}
               </section>

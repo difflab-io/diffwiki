@@ -37,6 +37,18 @@ export interface ReadPageAtRefOptions {
   runner?: CommandRunner;
 }
 
+export interface ReadPageMetaOptions {
+  ref?: string;
+  allowDiskFallback?: boolean;
+  runner?: CommandRunner;
+}
+
+export interface PageMetaRecordsResult {
+  records: MetaRecordSnapshot[];
+  ref?: string;
+  fromDisk?: boolean;
+}
+
 // api -------------------------------------------------------------------------
 
 const log = getLogger('history');
@@ -242,6 +254,74 @@ export async function readPageRevision(
     revisionSnapshotCache.set(cacheKey, snapshot);
   }
   return snapshot;
+}
+
+/**
+ * Read provenance metadata records for an article at an explicit Git ref (e.g. a
+ * draft/learning branch) or for the current page, falling back to on-disk
+ * `.meta/records/*.md` for uncommitted local drafts and legacy pre-DIFF-402 wikis.
+ */
+export async function readPageMetaRecords(
+  wiki: string,
+  slug: string,
+  opts?: ReadPageMetaOptions,
+): Promise<PageMetaRecordsResult> {
+  const entry = await findWiki(wiki);
+  if (!entry) throw new WikiNotFoundError(wiki);
+  const cleanSlug = normaliseSlug(slug);
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const allowDisk = opts?.allowDiskFallback ?? !opts?.ref;
+
+  if (opts?.ref) {
+    const fullSha = await gitRevParse(entry.repoRoot, opts.ref, runner);
+    if (fullSha) {
+      const dirRel = joinSubPath(entry.subPath, cleanSlug);
+      const records = await readMetaRecordsAtCommit(entry.repoRoot, entry.slug, cleanSlug, fullSha, dirRel, [], runner);
+      if (records.length > 0) return { records, ref: fullSha.slice(0, 7) };
+    }
+    if (allowDisk) {
+      const diskRecords = await readLegacyDiskMetaRecords(entry, cleanSlug);
+      if (diskRecords.length > 0) return { records: diskRecords, ref: opts.ref, fromDisk: true };
+    }
+    return { records: [], ref: opts.ref };
+  }
+
+  let ref = await resolvePublishedRef(entry, runner);
+  let indexRel = ref ? await resolveIndexPathAtRef(entry, cleanSlug, ref, runner) : undefined;
+  if (!indexRel && ref !== 'HEAD') {
+    const headRef = await gitRevParse(entry.repoRoot, 'HEAD', runner);
+    if (headRef) {
+      indexRel = await resolveIndexPathAtRef(entry, cleanSlug, 'HEAD', runner);
+      if (indexRel) ref = 'HEAD';
+    }
+  }
+
+  let shortRef: string | undefined;
+  if (ref && indexRel) {
+    const fullSha = await gitRevParse(entry.repoRoot, ref, runner);
+    if (fullSha) {
+      shortRef = fullSha.slice(0, 7);
+      const records = await readMetaRecordsAtCommit(
+        entry.repoRoot,
+        entry.slug,
+        cleanSlug,
+        fullSha,
+        dirnamePosix(indexRel),
+        [],
+        runner,
+      );
+      if (records.length > 0) return { records, ref: shortRef };
+    }
+  }
+
+  if (allowDisk) {
+    // Supports both uncommitted local drafts and temporary legacy pre-DIFF-402 gitignored `.meta/records/`.
+    // TODO(DIFF-402): Narrow disk fallback strictly to uncommitted personal drafts once legacy wikis migrate.
+    const diskRecords = await readLegacyDiskMetaRecords(entry, cleanSlug);
+    if (diskRecords.length > 0) return { records: diskRecords, ref: shortRef ?? 'local', fromDisk: true };
+  }
+
+  return { records: [], ...(shortRef ? { ref: shortRef } : {}) };
 }
 
 /**
@@ -536,19 +616,44 @@ function parseMetaRecordRaw(
 ): { id: string; kind: string; title?: string; status: 'active' | 'deprecated'; capturedAt?: string; body: string } {
   const fence = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
   if (!fence) {
-    return { id, kind: 'unknown', status: 'active', body: raw };
+    return { id, kind: 'unknown', title: extractHeadingTitle(raw) ?? 'Metadata', status: 'active', body: raw };
   }
   const body = raw.slice(fence[0].length);
   try {
     const data = parseDocument(fence[1]).toJS() as Record<string, unknown> | null;
     const kind = typeof data?.kind === 'string' && data.kind.trim() ? data.kind.trim() : 'unknown';
-    const title = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : undefined;
+    const explicitTitle = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : undefined;
+    const title = explicitTitle ?? extractHeadingTitle(body) ?? formatRecordKindTitle(kind);
     const status = data?.status === 'deprecated' ? 'deprecated' : 'active';
     const capturedAt = typeof data?.captured_at === 'string' ? data.captured_at : undefined;
     return { id, kind, title, status, capturedAt, body };
   } catch {
-    return { id, kind: 'unknown', status: 'active', body };
+    return { id, kind: 'unknown', title: extractHeadingTitle(body) ?? 'Metadata', status: 'active', body };
   }
+}
+
+function extractHeadingTitle(body: string): string | undefined {
+  const m = /^[ \t]*#[ \t]+(.+?)[ \t]*#*$/m.exec(body);
+  return m?.[1]?.trim() || undefined;
+}
+
+const RECORD_KIND_TITLES: Record<string, string> = {
+  'pr-learning': 'PR learning',
+  'session-learning': 'Session learning',
+  'codebase-learning': 'Codebase learning',
+  'external-source-learning': 'External source learning',
+  'incident-learning': 'Incident learning',
+  'dream-learning': 'Dream learning',
+  'session-summary': 'Session summary',
+  history: 'History',
+};
+
+function formatRecordKindTitle(kind: string): string {
+  const mapped = RECORD_KIND_TITLES[kind.toLowerCase()];
+  if (mapped) return mapped;
+  const words = kind.replace(/[-_]+/g, ' ').trim();
+  if (!words) return 'Metadata';
+  return words[0].toUpperCase() + words.slice(1);
 }
 
 async function refFileTimestamps(
