@@ -125,16 +125,25 @@ interface ForceGraphNode {
 }
 ```
 
-#### Subpath `@diffwiki/ui` (`libs/ui/src/index.ts`)
+#### Exported Components (`libs/ui/src/index.ts`)
 
-| Export | Signature / Props | Runtime | Usage |
-| --- | --- | --- | --- |
-| `DiffwikiMark` | `DiffwikiMarkProps` (`SVGAttributes<SVGSVGElement>`) | Browser / SSR | `<DiffwikiMark class="size-6" />` |
-| `Breadcrumbs` | `{ items: readonly BreadcrumbItem[]; link?: Snippet<[BreadcrumbLinkProps]>; class?: string }` | Browser / SSR | TopNav breadcrumb trail with SvelteKit `withBase()` link snippet |
-| `NavTree` | `{ nodes: readonly NavTreeNode[]; link?; badge?; trailing?; expandedIds?: ReadonlySet<string>; onToggleExpand?; class? }` | Browser / SSR | Left sidebar collapsible article tree with `sessionStorage` expansion persistence |
-| `TableOfContents` | `{ items: readonly TocItem[]; title?: string; class?: string }` | Browser / SSR | Right-gutter `ON THIS PAGE` outline on articles and `/meta` provenance routes |
-| `CyclingText` | `{ phrases: readonly string[]; intervalMs?: number; class?: string }` | Browser / SSR | Rotating hero/placeholder copy |
-| `ForceGraph` | `ForceGraphProps` (`nodes`, `edges`, `focus`, `selected`, `hovered`, `reorientTarget`, `width`, `height`, `labels`, `interactive`, `recenterSignal`, callbacks) | Browser / SSR | Sidebar preview and fullscreen interactive knowledge graph |
+##### `DiffwikiMark`
+SVG brand mark accepting `DiffwikiMarkProps` (`SVGAttributes<SVGSVGElement>`). Inherits theme colors via `currentColor`, `--primary`, and `--background`.
+
+##### `Breadcrumbs`
+Accepts `{ items: readonly BreadcrumbItem[]; link?: Snippet<[BreadcrumbLinkProps]>; class?: string }`. Renders chevron-separated breadcrumb items with a custom `link` snippet for host routing.
+
+##### `NavTree`
+Accepts `{ nodes: readonly NavTreeNode[]; link?; badge?; trailing?; expandedIds?: ReadonlySet<string>; onToggleExpand?: (id: string, open: boolean) => void; class?: string }`. Renders a recursive collapsible tree built on Helical `SidebarMenu`.
+
+##### `TableOfContents`
+Accepts `{ items: readonly TocItem[]; title?: string; class?: string }`. Renders nested right-gutter outlines for articles and `/meta` provenance records.
+
+##### `CyclingText`
+Accepts `{ phrases: readonly string[]; intervalMs?: number; class?: string }`. Cycles through placeholder or hero phrases on a timer.
+
+##### `ForceGraph`
+Accepts `ForceGraphProps` (`nodes`, `edges`, `focus`, `selected`, `hovered`, `reorientTarget`, `width`, `height`, `labels`, `interactive`, `recenterSignal`, and node/layout callbacks). Renders interactive pan/zoom/selection SVG knowledge graphs.
 
 ## Implementation
 
@@ -145,7 +154,7 @@ interface ForceGraphNode {
 
 ## References
 
-- [`app` (`apps/wiki`) Architecture](app/README.md)
+- [`app` (`apps/wiki`) Architecture](app/index.md)
 - [App Shell & Layout](app/app-shell.md)
 - [Knowledge Graph UI Architecture](diffwiki-graph/ui.md)
 - Source: `libs/ui/src/`

@@ -41,25 +41,25 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
 ### Apps
 
 - [`cli`](architecture/cli.md) (`apps/diffwiki`) — Commander command families, `withErrors()` home guard, `diffwiki-app` launcher, UI daemon lifecycle, static export runner, and self-update orchestration.
-- [`app`](architecture/app/README.md) (`apps/wiki`) — SvelteKit 2 + Svelte 5 routes, Hono `/api/*` contracts, hosted DI hooks, `/meta` provenance, and version history:
+- [`app`](architecture/app/index.md) (`apps/wiki`) — SvelteKit 2 + Svelte 5 routes, Hono `/api/*` contracts, hosted DI hooks, `/meta` provenance, and version history:
   - [App Shell & Layout](architecture/app/app-shell.md) — three-column responsive layout and tokens.
   - [Static Site Generation](architecture/app/static-site-generation.md) — compile-time `IS_STATIC` seam, precomputed `_data/*.json`, and prerendering.
 
 ### Libraries
 
-- [`diffwiki-core`](architecture/diffwiki-core/README.md) — core library overview and submodule docs:
-  - [Wikis, Storage, Policy & Migrations](architecture/diffwiki-core/wikis-and-storage.md)
-  - [Sync, Worktrees, Learning PRs & Publishing](architecture/diffwiki-core/sync-and-publishing.md)
-  - [History, Checkout-Free Git & Provenance Metadata](architecture/diffwiki-core/history-and-metadata.md)
-  - [Rendering, Browsing, Site Builders & Linting](architecture/diffwiki-core/rendering-and-site.md)
+- [`diffwiki-core`](architecture/diffwiki-core/index.md) — core domain library overview (full 29-module component graph) and per-module docs:
+  - Sync & publishing: [`publish.ts`](architecture/diffwiki-core/publish.md), [`learning-pr.ts`](architecture/diffwiki-core/learning-pr.md), [`sync.ts`](architecture/diffwiki-core/sync.md), [`worktrees.ts`](architecture/diffwiki-core/worktrees.md), [`forge.ts`](architecture/diffwiki-core/forge.md)
+  - History & metadata: [`history.ts`](architecture/diffwiki-core/history.md), [`git.ts`](architecture/diffwiki-core/git.md), [`meta.ts` & `templates.ts`](architecture/diffwiki-core/meta.md)
+  - Content & rendering: [`render.ts`](architecture/diffwiki-core/render.md), [`site.ts`, `browse.ts` & `select.ts`](architecture/diffwiki-core/site.md), [`articles.ts`, `frontmatter.ts` & `edit.ts`](architecture/diffwiki-core/articles.md), [`lint.ts`](architecture/diffwiki-core/lint.md)
+  - Wikis, policy & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`repo.ts` & `registry.ts`](architecture/diffwiki-core/repo-and-registry.md), [`project.ts`](architecture/diffwiki-core/project.md), [`governance.ts`](architecture/diffwiki-core/governance.md), [`migrate.ts`](architecture/diffwiki-core/migrate.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md), [`home.ts`, `config.ts`, `paths.ts`, `logger.ts`, `errors.ts`, `types.ts`](architecture/diffwiki-core/home-and-config.md)
 - [`diffwiki-search`](architecture/diffwiki-search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
-- [`diffwiki-graph`](architecture/diffwiki-graph/README.md) — server graph construction & precomputed layouts, plus client projection and UI.
+- [`diffwiki-graph`](architecture/diffwiki-graph/index.md) — server graph construction & precomputed layouts, plus client projection and UI.
 - [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `DiffwikiMark`, `CyclingText`).
 - [`tsutils`](architecture/tsutils.md) (`@diffwiki/tsutils`) — generic isomorphic, server, and client TypeScript utilities.
 - [`tsinstall`](architecture/tsinstall.md) (`@diffwiki/tsinstall`) — CLI installer and shim management.
 
 ## Concept & Usage Guides
 
-- [User Guide](user-guide/README.md) — getting started, wikis, drafts & publishing, source metadata, CLI, and local web UI.
+- [User Guide](user-guide/index.md) — getting started, wikis, drafts & publishing, source metadata, CLI, and local web UI.
 - [Agent Skills](agent-skills.md) — `dw-*` skill workflow, authoring templates, and vendored references.
 - [ADR-0001: Git-native sync & publishing](../adr/0001-git-sync-and-publishing/ADR.md) — architectural decisions for branches, policies, and Apache-2.0 licensing.

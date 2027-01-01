@@ -35,16 +35,19 @@ Diffwiki splits `.meta/` into two clear tiers using `.gitignore`:
 
 Bundled `category: meta` templates are split by tracking tier:
 
-| Template kind | Stored in | Best for |
-| --- | --- | --- |
-| `session-learning` | `.meta/records/` (tracked) | Pattern or gotcha discovered during a live session |
-| `pr-learning` | `.meta/records/` (tracked) | Verbatim PR/MR or plan-review feedback with Before/After diffs |
-| `codebase-learning` | `.meta/records/` (tracked) | Codebase constraint backed by exact `file:lines` snippets |
-| `external-source-learning` | `.meta/records/` (tracked) | Distilled recipe from external docs, papers, or blog posts |
-| `incident-learning` | `.meta/records/` (tracked) | Debugging or production incident with error evidence and fix |
-| `dream-learning` | `.meta/records/` (tracked) | Wiki maintenance consolidation or deprecation by `dw-dream` |
-| `session-summary` | `.meta/local/records/` (ignored) | End-of-session digest and raw harness attachments |
-| `external-source-extract` | `.meta/local/records/` (ignored) | Raw verbatim web excerpt with retrieval timestamp |
+### Git-Tracked (`.meta/records/`)
+
+- `session-learning` — pattern or gotcha discovered during a live session.
+- `pr-learning` — verbatim PR/MR or plan-review feedback with Before/After diffs.
+- `codebase-learning` — codebase constraint backed by exact `file:lines` snippets.
+- `external-source-learning` — distilled recipe from external docs, papers, or blog posts.
+- `incident-learning` — debugging or production incident with error evidence and fix.
+- `dream-learning` — wiki maintenance consolidation or deprecation by `dw-dream`.
+
+### Git-Ignored (`.meta/local/records/`)
+
+- `session-summary` — end-of-session digest and raw harness attachments.
+- `external-source-extract` — raw verbatim web excerpt with retrieval timestamp.
 
 Every Git-tracked record follows a compact four-section layout:
 

@@ -45,13 +45,14 @@ graph LR
 
 ### Public API Surface
 
-The static path is assembled from three seams:
+#### `apps/wiki/src/lib/data-source.ts`
+Build-time-switched loaders (`loadNavTree`, `loadWikis`, `loadPage`, `loadGraph`) called by SvelteKit routes: live mode hits `/api/*`, static mode fetches `${BASE_URL}_data/*.json`.
 
-| Seam | Location | Role |
-|------|----------|------|
-| `loadNavTree` / `loadCollections` / `loadPage` | `apps/wiki/src/lib/data-source.ts` | Build-time-switched loaders the route loaders call; live → server functions, static → `${BASE_URL}_data/` JSON. |
-| `buildNavTree` / `buildCollections` / `resolvePage` / `toTreeNodes` | `packages/diffwiki-core/src/site.ts` | Shared builders producing `CollectionTree[]`, `CollectionInfo[]`, and `PageData`. The thin app server functions (`server/collections.ts`, `server/doc.ts`) only wrap these. |
-| Export harness | `apps/wiki/bin/export.mjs` | Node script that assembles the bundle (steps below). |
+#### `libs/diffwiki-core/src/site.ts`
+Shared builders (`buildNavTree`, `buildWikis`, `resolvePage`, `toTreeNodes`, `buildSiteConfig`) producing `WikiTree[]`, `WikiInfo[]`, and `PageData` for both live server services and static export.
+
+#### `apps/wiki/bin/export.mjs`
+Node export harness that emits `_data/*.json`, precomputed `search-index.json` and `_data/graph.json`, copies `dist-static/` assets, and prerenders every route.
 
 ### Export flow
 
@@ -70,23 +71,19 @@ The harness is reached through `apps/wiki/bin/wiki-server.mjs` when its first ar
 
 ### Environment Variables / Configuration
 
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `VITE_DIFFWIKI_STATIC` | Set to `1` at build time to select the static data-source branch and disable live-reload. | no (default: live) |
-| `DIFFWIKI_STATIC` | Set to `1` at export time to make core omit git branch status (with a per-collection console warning). | no |
-| `DIFFWIKI_BASE` | Base URL path baked into the bundle (`vite base`); the router reads it as `import.meta.env.BASE_URL`. Pass a project sub-path such as `/my-repo/`. | no (default: `/`) |
+- `VITE_DIFFWIKI_STATIC` *(optional, default live)* — set to `1` at build time to select the static data-source branch and disable live-reload.
+- `DIFFWIKI_STATIC` *(optional)* — set to `1` at export time to omit live git branch status (with a per-wiki console warning).
+- `DIFFWIKI_BASE` *(optional, default `/`)* — base URL path baked into the bundle (`vite base`, e.g. `/my-repo/`).
 
 ## Deviations from the live app
 
-A static build renders the same React shell and layout as the live app (see [`app-shell.md`](app-shell.md)), but a few behaviours change because there is no server at runtime. All are gated by the build-time `VITE_DIFFWIKI_STATIC` / export-time `DIFFWIKI_STATIC` flags, so the live app is unaffected.
+A static build renders the same SvelteKit shell and layout as the live app (see [`app-shell.md`](app-shell.md)), gated by `VITE_DIFFWIKI_STATIC` / `DIFFWIKI_STATIC`:
 
-| Area | Live app | Static export |
-|------|----------|---------------|
-| Data loading | Route loaders call `createServerFn` RPCs | Loaders fetch pre-generated JSON under `${BASE_URL}_data/` (the `data-source` seam) |
-| Search | `/search` runs `native` BM25, `ripgrep` (bundled `@vscode/ripgrep` + in-process `fzf`), or optional `qmd` on the server via `/api/search` | Same `/search` page runs browser-safe `diffwiki-search/bm25` (`rankDocs`) client-side over precomputed `search-index.json`; `ripgrep` and `qmd` are server/CLI-only and excluded from exported bundles (no mode dropdown) |
-| Sidebar git badges | External collections show branch + "behind remote" | Omitted (git state is unavailable); the exporter logs a `console.warn` per affected collection |
-| Live reload | `/api/watch` SSE + chokidar re-render on file change | Compiled out — no server, content is frozen at export time |
-| Base path | Served at `/` | Prefixed with `--base` (`DIFFWIKI_BASE`); assets and `_data` URLs are rewritten |
+- **Data loading:** live routes call `/api/*`; static routes fetch pre-generated JSON under `${BASE_URL}_data/`.
+- **Search:** live `/search` runs `native`, `ripgrep`, or `qmd` on the server; static `/search` runs browser-safe `diffwiki-search/bm25` (`rankDocs`) client-side over precomputed `search-index.json` (no engine dropdown).
+- **Sidebar git badges:** omitted in static exports (git state unavailable at runtime).
+- **Live reload & drafts:** `/api/watch`, `/api/drafts/*`, `/api/doc/*/history`, and Git URL loaders are disabled in static mode.
+- **Base path:** prefixed with `--base` (`DIFFWIKI_BASE`); assets and `_data` URLs are rewritten.
 
 The layout itself (three responsive layouts, gutters, TOC placement) is identical to the live app — the shell is prerendered as-is and hydrates.
 
@@ -97,6 +94,6 @@ The layout itself (three responsive layouts, gutters, TOC placement) is identica
 - `packages/diffwiki-core/src/site.ts` — shared navigation and page builders.
 - `mise-tasks/export` — one-step task: static Vite build then harness run.
 - [`docs/architecture/diffwiki-search.md`](../diffwiki-search.md) — the static search index consumed by the exported site.
-- [`docs/architecture/diffwiki-core/wikis-and-storage.md`](../diffwiki-core/wikis-and-storage.md) — the wiki model the exporter enumerates.
-- [`docs/architecture/app/README.md`](README.md) — the `apps/wiki` SvelteKit and Hono API architecture.
+- [`docs/architecture/diffwiki-core/wikis.md`](../diffwiki-core/wikis.md) — the wiki model the exporter enumerates.
+- [`docs/architecture/app/index.md`](index.md) — the `apps/wiki` SvelteKit and Hono API architecture.
 - [SvelteKit](https://svelte.dev/docs/kit) — the SSR framework whose adapter-node handler the harness prerenders through.

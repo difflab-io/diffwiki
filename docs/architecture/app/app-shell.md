@@ -70,14 +70,12 @@ AppShell (SidebarProvider, row)
 
 ### Layout tokens & breakpoint
 
-| Token / breakpoint | Value              | Controls                                       |
-| ------------------ | ------------------ | ---------------------------------------------- |
-| `--nav-h`          | `3.5rem`           | Top bar height; sidebar/TOC top offset.        |
-| `--sidebar-w`      | `16rem`            | Sidebar rail width.                            |
-| `--toc-w`          | `16rem`            | TOC width in the right gutter.                 |
-| `--content-max`    | `48rem`            | Content lane max width.                        |
-| mobile breakpoint  | `768px` (`md`)     | Sheet ↔ inline rail (`use-mobile.ts`).         |
-| desktop breakpoint | `84rem` (`1344px`) | Push ↔ overlay; TOC show/hide (`min-[84rem]`). |
+- `--nav-h`: `3.5rem` — top bar height; sidebar/TOC top offset.
+- `--sidebar-w`: `16rem` — sidebar rail width.
+- `--toc-w`: `16rem` — TOC width in the right gutter.
+- `--content-max`: `48rem` — content lane max width.
+- Mobile breakpoint: `768px` (`md`) — Sheet ↔ inline rail (`use-mobile.ts`).
+- Desktop breakpoint: `84rem` (`1344px`) — push ↔ overlay; TOC show/hide (`min-[84rem]`).
 
 ## References
 

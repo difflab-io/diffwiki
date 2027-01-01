@@ -117,34 +117,46 @@ interface ApiAppOptions {
 
 #### Hono HTTP API (`/api/*`)
 
-| Endpoint | Contract | Runtime | Usage |
-| --- | --- | --- | --- |
-| `GET /api/health` | `200 { ok, state, detectedVersion, targetVersion, pendingMigrations }` | Node (Hono) | Startup/migration health check |
-| `GET /api/wikis` | `200 WikiInfo[]` | Node (Hono) | List visible remembered wikis |
-| `POST /api/wikis/open` | `{ url, subPath? }` → `200 { wiki, created }` / `403` (static) | Node (Hono) | Discover, clone, register remote Git wiki, invalidate graph |
-| `POST /api/wikis/:slug/refresh` | `200 WikiInfo[]` / `403` (static) / `404` | Node (Hono) | Fast-forward wiki and refresh cached write permissions |
-| `GET /api/nav-tree` | `200 WikiTree[]` | Node (Hono) | Sidebar navigation tree |
-| `GET /api/graph` | `200 LinkGraph` | Node (Hono) | Whole-wiki link graph with precomputed layouts |
-| `GET /api/site` | `200 SiteConfig` | Node (Hono) | Home cards, repo link, and copyright metadata |
-| `GET /api/doc/:wiki[/*]` | `200 PageData` / `404` | Node (Hono) | Published article or directory listing |
-| `GET /api/doc/:wiki/*/graph` | `200 LocalGraph` | Node (Hono) | Asynchronous per-page local knowledge graph |
-| `GET /api/doc/:wiki/*/history` | `?limit=` → `200 { revisions }` / `403` (static) | Node (Hono) | Paginated rename-safe commit history on published `main` |
-| `GET /api/doc/:wiki/*/revisions/:sha` | `200 PageRevisionSnapshot` (`immutable` cache unless legacy disk) | Node (Hono) | Historical article snapshot + `.meta/records/` at `sha` |
-| `GET /api/doc/:wiki/*/meta` | `?rev=&scope=&topic=&pr=&branch=` → `200 PageMetaRecordsResult` | Node (Hono) | All rendered provenance records for published, historical, or draft view |
-| `GET /api/doc/:wiki/*/meta/artifacts/*` | `?rev=&scope=&topic=&pr=&branch=` → binary/text bytes + MIME type | Node (Hono) | Checkout-free streaming of Git-tracked `<slug>/.meta/artifacts/*` |
-| `GET /api/drafts/:wiki` | `?scope=&topic=&fetch=` → `200 DraftListResult` | Node (Hono) | Active personal and rolling learning drafts + overlap metadata |
-| `GET /api/drafts/:wiki/*` | `?scope=&topic=&pr=&branch=` → `200 DraftPageSnapshot` | Node (Hono) | Scoped draft markdown, `baseSha`, and branch/PR metadata |
-| `PUT /api/drafts/:wiki/*` | `{ title?, body, tags?, selector?, baseSha?, message? }` → `200` / `403` / `409` | Node (Hono) | Commit draft update with `baseSha` optimistic concurrency |
-| `DELETE /api/drafts/:wiki/*` | `?scope=&topic=&pr=&branch=` → `200 DiscardResult` | Node (Hono) | Discard draft article (auto-closing empty learning PRs) |
-| `POST /api/drafts/:wiki/*/publish` | `{ selector?, message? }` → `200 PublishPageResult` | Node (Hono) | Single-page publish PR + learning/personal reconciliation |
-| `GET /api/search` / `GET /api/search-modes` | `?q=&w=&prefix=&engine=&type=` → `200` | Node (Hono) | Ranked search and available search engines |
-| `GET /api/watch` | `text/event-stream` (SSE) | Node (Hono) | Live reload notifications on local file changes |
+##### System & Wikis
 
-#### Hosted Dependency Injection (`src/lib/server/api/app.ts`)
+```http
+GET  /api/health                       -> 200 { ok, state, detectedVersion, targetVersion, pendingMigrations }
+GET  /api/wikis                        -> 200 WikiInfo[]
+POST /api/wikis/open                   -> { url, subPath? } -> 200 { wiki, created } (403 in static mode)
+POST /api/wikis/:slug/refresh          -> 200 WikiInfo[] (403 in static mode, 404 if unknown)
+GET  /api/nav-tree                     -> 200 WikiTree[]
+GET  /api/graph                        -> 200 LinkGraph
+GET  /api/site                         -> 200 SiteConfig
+```
 
-| Export | Signature | Runtime | Usage |
-| --- | --- | --- | --- |
-| `createApiApp` | `(options?: ApiAppOptions) => Hono<ApiEnv>` | Node | Mount `/api/*` with optional `authMiddleware`, `resolveActor`, `forgeFactory`, and custom services |
+##### Documents, Version History & Provenance
+
+```http
+GET  /api/doc/:wiki[/*]                -> 200 PageData | 404
+GET  /api/doc/:wiki/*/graph            -> 200 LocalGraph (async per-page neighbourhood)
+GET  /api/doc/:wiki/*/history?limit=   -> 200 { revisions: PageRevisionSummary[] } (403 in static mode)
+GET  /api/doc/:wiki/*/revisions/:sha   -> 200 PageRevisionSnapshot (immutable cache unless legacy disk)
+GET  /api/doc/:wiki/*/meta             -> ?rev=&scope=&topic=&pr=&branch= -> 200 PageMetaRecordsResult
+GET  /api/doc/:wiki/*/meta/artifacts/* -> ?rev=&scope=&topic=&pr=&branch= -> binary/text bytes + MIME type
+```
+
+##### Drafts & Single-Page Publishing
+
+```http
+GET    /api/drafts/:wiki               -> ?scope=&topic=&fetch= -> 200 DraftListResult
+GET    /api/drafts/:wiki/*             -> ?scope=&topic=&pr=&branch= -> 200 DraftPageSnapshot
+PUT    /api/drafts/:wiki/*             -> { title?, body, tags?, selector?, baseSha?, message? } -> 200 | 403 | 409
+DELETE /api/drafts/:wiki/*             -> ?scope=&topic=&pr=&branch= -> 200 DiscardResult
+POST   /api/drafts/:wiki/*/publish     -> { selector?, message? } -> 200 PublishPageResult
+```
+
+##### Search & Live Reload
+
+```http
+GET  /api/search?q=&w=&prefix=&engine=&type= -> 200 SearchResult
+GET  /api/search-modes                       -> 200 SearchMode[]
+GET  /api/watch                              -> 200 text/event-stream (SSE file-change events)
+```
 
 ## Implementation
 
@@ -161,7 +173,7 @@ Domain errors thrown by `diffwiki-core` map centrally to HTTP status codes: `Inv
 
 ## References
 
-- [`diffwiki-core` Architecture](../diffwiki-core/README.md)
+- [`diffwiki-core` Architecture](../diffwiki-core/index.md)
 - [`cli` Architecture](../cli.md)
 - [User Guide: CLI & Web UI Reference](../../user-guide/cli-and-ui.md)
 - Source: `apps/wiki/src/lib/server/api/` and `apps/wiki/src/routes/`

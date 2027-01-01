@@ -78,15 +78,21 @@ interface ShimReport {
 }
 ```
 
-#### Public Exports (`@diffwiki/tsinstall`)
+#### Public Exports (`@diffwiki/tsinstall`, Node only)
 
-| Export | Signature | Runtime | Description |
-| --- | --- | --- | --- |
-| `detectInstallMethod` | `(execScriptPath?: string, workspaceMarker?: string) => InstallMethod` | Node | Classify how the active CLI script was installed |
-| `buildInstallCommand` | `(method: InstallMethod, pkgName: string, target?: string) => { cmd: string; args: string[] } \| null` | Node | Build the package-manager install command for `method` |
-| `detectBinaryShims` | `(binName: string, opts?: DetectShimsOptions) => Promise<ShimReport>` | Node | Scan `PATH` and version-manager dirs for installed shims and conflicts |
-| `installGlobalPackage` | `(opts: InstallPackageOptions) => Promise<InstallPackageResult>` | Node | Run global package upgrade (or dry-run) and `mise reshim` when present |
-| `reExecJsonBinary` | `<T>(binPath: string, args: string[]) => Promise<T>` | Node | Re-execute an upgraded binary and parse its JSON stdout |
+```ts
+function detectInstallMethod(execScriptPath?: string, workspaceMarker?: string): InstallMethod;
+function buildInstallCommand(method: InstallMethod, pkgName: string, target?: string): { cmd: string; args: string[] } | null;
+function detectBinaryShims(binName: string, opts?: DetectShimsOptions): Promise<ShimReport>;
+function installGlobalPackage(opts: InstallPackageOptions): Promise<InstallPackageResult>;
+function reExecJsonBinary<T>(binPath: string, args: string[]): Promise<T>;
+```
+
+- `detectInstallMethod` classifies how the active CLI script was installed.
+- `buildInstallCommand` returns the package-manager install argv for `method`.
+- `detectBinaryShims` scans `PATH` and version-manager dirs (`mise`, `nvm`, `volta`, `bun`, Homebrew) for installed shims and conflicts.
+- `installGlobalPackage` runs the global upgrade (or dry-run) and invokes `mise reshim` when present.
+- `reExecJsonBinary` executes an upgraded binary and parses its JSON stdout.
 
 ## Implementation
 

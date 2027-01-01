@@ -80,44 +80,45 @@ const local = localGraph(full, 'eng/recipes/setup', new Set(['eng']));
 const view = deriveGraphView(local, 'proximity'); // { nodes, anchors, edges, settled }
 ```
 
-#### `diffwiki-graph/server`
+#### `diffwiki-graph/server` (Node)
 
-| Export | Signature | Runtime | Usage |
-| --- | --- | --- | --- |
-| `buildLinkGraph` | `() => Promise<LinkGraph>` | Node | `const graph = await buildLinkGraph()` — memoised whole-wiki graph with `revision` and `layouts`. |
-| `buildPublishableGraph` | `(opts?: PublishableGraphOptions) => Promise<LinkGraph>` | Node | `await buildPublishableGraph({ include, staticMode: true })` — leak-free static-export graph with precomputed layouts. |
-| `invalidateLinkGraph` | `() => void` | Node | `invalidateLinkGraph()` — clears memoised live graph and server layout cache. |
-| `computeGraphLayout` | `(graph: LinkGraph, mode: GraphMode) => Record<string, GraphPoint>` | Node | `computeGraphLayout(graph, 'proximity')` — deterministic synchronous settled layout for one mode. |
-| `computeGraphLayouts` | `(graph: LinkGraph) => GraphLayouts` | Node | `computeGraphLayouts(graph)` — computes or returns cached `{ proximity, hubs }` layouts by revision. |
-| `clearServerLayoutCache` | `() => void` | Node | `clearServerLayoutCache()` — evicts the in-memory per-revision layout cache. |
-| `computeGraphRevision` | `(graph: Pick<LinkGraph, 'nodes' \| 'edges'>) => string` | Isomorphic | `computeGraphRevision(graph)` — deterministic 16-hex content revision hash. |
-| `localGraph` | `(graph: LinkGraph, focusId: string, include?: ReadonlySet<string>, siblingCap?: number) => LocalGraph` | Isomorphic | `localGraph(full, 'notes/intro', include)` — slices focused neighbourhood (default `siblingCap = 12`). |
+```ts
+function buildLinkGraph(): Promise<LinkGraph>;
+function buildPublishableGraph(opts?: PublishableGraphOptions): Promise<LinkGraph>;
+function invalidateLinkGraph(): void;
+function computeGraphLayout(graph: LinkGraph, mode: GraphMode): Record<string, GraphPoint>;
+function computeGraphLayouts(graph: LinkGraph): GraphLayouts;
+function clearServerLayoutCache(): void;
+function computeGraphRevision(graph: Pick<LinkGraph, 'nodes' | 'edges'>): string;
+function localGraph(graph: LinkGraph, focusId: string, include?: ReadonlySet<string>, siblingCap?: number): LocalGraph;
+```
 
-#### `diffwiki-graph/client`
+#### `diffwiki-graph/client` (Browser + Node)
 
-| Export | Signature | Runtime | Usage |
-| --- | --- | --- | --- |
-| `deriveGraphView` | `(graph: LinkGraph, mode: GraphMode) => GraphView` | Browser / Node | `deriveGraphView(graph, 'proximity')` — O(E) projection with hydrated `(x, y)` coordinates and `settled` flag. |
-| `toGraphMode` / `DEFAULT_GRAPH_MODE` | `(value: unknown) => GraphMode` | Browser / Node | `toGraphMode(stored)` — normalizes stored values safely to `'proximity' \| 'hubs'`. |
-| `computeGraphRevision` | `(graph: Pick<LinkGraph, 'nodes' \| 'edges'>) => string` | Browser / Node | `computeGraphRevision(local)` — matches server revision hash for cache keys. |
-| `getCachedGraphLayout` | `(revision: string, mode: GraphMode) => Record<string, GraphPoint> \| undefined` | Browser / Node | `getCachedGraphLayout(rev, 'proximity')` — fetches client-cached settled coordinates. |
-| `setCachedGraphLayout` | `(revision: string, mode: GraphMode, points: Record<string, GraphPoint>) => void` | Browser / Node | `setCachedGraphLayout(rev, mode, pts)` — writes settled positions into bounded LRU cache. |
-| `seedGraphLayoutCache` | `(revision: string, layouts: GraphLayouts) => void` | Browser / Node | `seedGraphLayoutCache(rev, layouts)` — seeds both modes from precomputed payload. |
-| `clearGraphLayoutCache` | `() => void` | Browser / Node | `clearGraphLayoutCache()` — clears client layout cache on live reload or in tests. |
-| `localGraph` | `(graph: LinkGraph, focusId: string, include?: ReadonlySet<string>, siblingCap?: number) => LocalGraph` | Browser / Node | Pure neighbourhood slicer shared with server. |
+```ts
+function deriveGraphView(graph: LinkGraph, mode: GraphMode): GraphView;
+function toGraphMode(value: unknown): GraphMode;
+const DEFAULT_GRAPH_MODE: GraphMode;
+function computeGraphRevision(graph: Pick<LinkGraph, 'nodes' | 'edges'>): string;
+function getCachedGraphLayout(revision: string, mode: GraphMode): Record<string, GraphPoint> | undefined;
+function setCachedGraphLayout(revision: string, mode: GraphMode, points: Record<string, GraphPoint>): void;
+function seedGraphLayoutCache(revision: string, layouts: GraphLayouts): void;
+function clearGraphLayoutCache(): void;
+function localGraph(graph: LinkGraph, focusId: string, include?: ReadonlySet<string>, siblingCap?: number): LocalGraph;
+```
 
-Core payload types:
+#### Core Payload Types
 
-| Type | Fields | Notes |
-| --- | --- | --- |
-| `GraphPoint` | `x: number`, `y: number` | Settled 2D coordinates rounded to 1 decimal place. |
-| `GraphLayouts` | `proximity: Record<string, GraphPoint>`, `hubs: Record<string, GraphPoint>` | Precomputed layouts per `GraphMode`. |
-| `GraphNode` | `id`, `kind: 'article' \| 'tag'`, `wiki`, `slug`, `title` | Article id is `<wiki>/<slug>`; tag hub id is `tag:<name>` with title `#<name>`. |
-| `GraphEdge` | `source`, `target`, `kind: 'link' \| 'tag'` | Self, dead, external, and duplicate edges are dropped during assembly. |
-| `LinkGraph` | `nodes`, `edges`, `revision?`, `layouts?` | Whole-wiki or filtered publishable graph with precomputed coordinates. |
-| `LocalGraph` | `focus`, `nodes`, `edges`, `revision?`, `layouts?` | Embedded in `DocData.graph` for sidebar and Local fullscreen views. |
-| `GraphView` | `nodes: GraphViewNode[]`, `anchors: GraphAnchor[]`, `edges: GraphViewEdge[]`, `settled: boolean` | Projected view with O(E) invisible tag anchors in `proximity` mode. |
-| `PublishableGraphOptions` | `include?`, `staticMode?`, `showSystem?` | Controls static leak filtering and wiki subsetting. |
+```ts
+interface GraphPoint { x: number; y: number }
+interface GraphLayouts { proximity: Record<string, GraphPoint>; hubs: Record<string, GraphPoint> }
+interface GraphNode { id: string; kind: 'article' | 'tag'; wiki: string; slug: string; title: string }
+interface GraphEdge { source: string; target: string; kind: 'link' | 'tag' }
+interface LinkGraph { nodes: GraphNode[]; edges: GraphEdge[]; revision?: string; layouts?: GraphLayouts }
+interface LocalGraph extends LinkGraph { focus: string }
+interface GraphView { nodes: GraphViewNode[]; anchors: GraphAnchor[]; edges: GraphViewEdge[]; settled: boolean }
+interface PublishableGraphOptions { include?: ReadonlySet<string>; staticMode?: boolean; showSystem?: boolean }
+```
 
 ## Implementation
 

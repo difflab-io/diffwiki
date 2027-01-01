@@ -21,12 +21,10 @@ flowchart TD
   Main -->|"auto-rebase"| Personal
 ```
 
-| Branch pattern | Purpose | Rebase / Force-push | PR created by default? |
-| --- | --- | --- | --- |
-| `main` | Published articles and Git version history | Protected (no force-push, no delete) | — |
-| `user/<username>` | Personal edits and local agent drafts | Rebased onto `origin/main` via `--force-with-lease` | No (pass `--pr` to opt in) |
-| `learning/<topic>` | Topic-isolated rolling agent learnings | Append-only fast-forward + merge from `origin/main` (never force-pushed) | Yes (one rolling PR per topic) |
-| `publish/<slug>` | Ephemeral single-page publish branch | Created from `origin/main`, deleted after merge | Yes (squash-merged when checks allow) |
+- **`main`** — published articles and Git version history. Protected (no force-push, no delete).
+- **`user/<username>`** — personal edits and local agent drafts. Rebased onto `origin/main` via `--force-with-lease`; no PR opened by default (pass `--pr` to opt in).
+- **`learning/<topic>`** — topic-isolated rolling agent learnings. Append-only fast-forward + reconciliation merges from `origin/main` (never force-pushed); one rolling PR per topic.
+- **`publish/<slug>`** — ephemeral single-page publish branch cut from `origin/main`, squash-merged when checks allow, and deleted after merge.
 
 ## Targeting Drafts (`DraftSelector`)
 
@@ -111,10 +109,8 @@ diffwiki article history "eng/recipes:setup" --sha abc1234
 
 For shared team wikis on GitHub, configure three branch Rulesets:
 
-| Target pattern | Recommended Rules | Avoid |
-| --- | --- | --- |
-| `main` (`~DEFAULT_BRANCH`) | Block force pushes, Restrict deletions, Require PRs (0 approvals for solo auto-merge; ≥1 + `CODEOWNERS` for team review) | `Require signed commits` unless every contributor signs commits |
-| `learning/**` | Block force pushes, Restrict deletions | `Require linear history` (blocks forward reconciliation merges from `origin/main`) |
-| `user/**` | None restricting force-push | `Block force pushes` (breaks `user/<username>` `--force-with-lease` rebases) |
+- **`main` (`~DEFAULT_BRANCH`):** enable *Block force pushes*, *Restrict deletions*, and *Require PRs* (`0` approvals for solo auto-merge; `≥ 1` + `CODEOWNERS` for team review). Avoid *Require signed commits* unless every contributor signs commits.
+- **`learning/**`:** enable *Block force pushes* and *Restrict deletions*. Do **not** enable *Require linear history* (it blocks forward reconciliation merges from `origin/main`).
+- **`user/**`:** do **not** enable *Block force pushes* (breaks `user/<username>` `--force-with-lease` rebases).
 
 Add `.github/CODEOWNERS` (for example `recipes/** @acme/platform`) to route topic reviews automatically.

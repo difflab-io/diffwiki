@@ -52,15 +52,13 @@ flowchart TD
 
 - `src/bin.ts`, `src/cli.ts`, `src/logging.ts`: parse global `--verbose`/`--log` flags, configure LogTape file/stderr sinks (never polluting stdout), and invoke `createProgram().parseAsync()`.
 - `src/runtime.ts`: wraps every command action in `withErrors()`, guarding home schema version via `assertHomeCurrent()` (opt-out via `{ guardHome: false }`), formatting `DiffwikiError` failures, and flagging stale UI server drift warnings.
-- `src/cmd/*.ts`: thin, one-family-per-file Commander command modules (`wiki`, `draft`, `article`, `tags`, `sync`, `search`, `meta`, `lint`, `context`, `config`, `templates`, `migrate`, `site`, `ui`, `update`, `doctor`) that parse flags, delegate to libraries, and format human or `--json` output.
+- `src/cmd/*.ts`: thin, one-family-per-file Commander command modules that parse flags, delegate to libraries, and format human or `--json` output.
 - `src/app.ts`: resolves how to launch `diffwiki-app` (`DIFFWIKI_APP_CMD` → `DIFFWIKI_APP_SPEC` → workspace `apps/wiki/bin/` → co-installed `diffwiki-app` → `npx -y diffwiki-app@<version>`).
 - `src/ui-server.ts`: manages `~/.diffwiki/ui.json` PID/port state, `/api/health` probing, browser opening, version-drift detection, and `reconcileUiServer()`.
 - `src/exporter.ts`, `src/preview.ts`: drive `diffwiki-app` (`wiki-server.mjs export` and preview server) for `diffwiki site export` and `diffwiki site preview`.
 - `src/update.ts`: orchestrates package-manager CLI upgrades via `@diffwiki/tsinstall`, runs pending migrations, refreshes bundled templates, updates installed agent skills, and reconciles any running UI server.
 
 ### Data and Control Flow
-
-#### Command Execution & App Launch Flow
 
 ```mermaid
 sequenceDiagram
@@ -93,12 +91,17 @@ sequenceDiagram
 import { createProgram } from './cli';
 import { resolveAppLaunch, type AppLaunch } from './app';
 import { parseDraftSelector } from './cmd/draft';
+import { inspectUiServer, reconcileUiServer } from './ui-server';
+import { runUpdate } from './update';
 
 const program = createProgram();
 await program.parseAsync(['node', 'diffwiki', 'draft', 'list', 'personal', '--json']);
 
 const launch: AppLaunch = resolveAppLaunch({ localBin: 'wiki-server.mjs' });
 const selector = parseDraftSelector({ learning: 'recipes' }); // { scope: 'learning', topic: 'recipes' }
+const ui = await inspectUiServer();
+if (ui.status === 'stale') await reconcileUiServer({ restart: true });
+await runUpdate({ dryRun: true });
 ```
 
 ```ts
@@ -114,34 +117,74 @@ interface UiInspection {
   state?: { pid: number; port: number; url: string; version?: string };
   reasons: string[];
 }
+
+interface WithErrorsOptions {
+  guardHome?: boolean;
+}
 ```
 
-#### Programmatic CLI & Launcher API (`apps/diffwiki/src/`)
+#### Command Modules (`apps/diffwiki/src/cmd/`)
 
-| Module | Export | Signature | Runtime | Usage |
-| --- | --- | --- | --- | --- |
-| `cli.ts` | `createProgram` | `() => Command` | Node | Build an isolated Commander program tree for runtime or E2E testing |
-| `cmd/index.ts` | `registerCommands` | `(program: Command) => void` | Node | Register all 16 CLI command families |
-| `cmd/draft.ts` | `parseDraftSelector` | `(opts: SelectorCliOpts) => DraftSelector` | Node | Parse mutually exclusive `--personal` / `--learning` / `--pr` / `--branch` flags |
-| `runtime.ts` | `withErrors` | `<T>(fn: T, opts?: WithErrorsOptions) => T` | Node | Guard home version and normalize `DiffwikiError` exit handling |
-| `app.ts` | `resolveAppLaunch` | `(opts?: ResolveAppOptions) => AppLaunch` | Node | Resolve `diffwiki-app` binary/npx invocation in deterministic precedence order |
-| `ui-server.ts` | `startUi` / `stopUi` / `inspectUiServer` / `reconcileUiServer` | `(opts?) => Promise<...>` | Node | Manage local `diffwiki-app` daemon lifecycle and drift checks |
-| `exporter.ts` | `runExport` | `(opts: ExportOptions) => Promise<void>` | Node | Invoke `diffwiki-app` static export harness |
-| `update.ts` | `runUpdate` / `detectShims` | `(opts?: UpdateOptions) => Promise<...>` | Node | Upgrade CLI, run migrations, refresh templates/skills, and detect conflicting shims |
+##### Wikis & Migrations (`wiki.ts`, `migrate.ts`)
 
-#### Command Families (`apps/diffwiki/src/cmd/`)
+```bash
+diffwiki list | add | init | remove | refresh | edit
+diffwiki migrate [--target <dir>] [--dry-run] [--json]
+```
 
-| Module | Commands | Primary Dependency |
-| --- | --- | --- |
-| `wiki.ts` | `list`, `add`, `init`, `remove`, `refresh`, `edit` | `diffwiki-core` |
-| `draft.ts` | `draft list\|create\|update\|edit\|discard\|delete\|publish` | `diffwiki-core` |
-| `article.ts`, `tags.ts` | `article create\|remove\|edit\|history`, `tags add\|remove\|set` | `diffwiki-core` |
-| `sync.ts` | `link`, `pull`, `push`, `sync`, `status` | `diffwiki-core` |
-| `meta.ts`, `templates.ts` | `meta init\|new\|deprecate\|reindex`, `templates init\|refresh\|list` | `diffwiki-core` |
-| `search.ts` | `search query`, `search index` | `diffwiki-search` |
-| `lint.ts`, `context.ts`, `config.ts`, `migrate.ts` | `lint`, `context`, `config`, `migrate` | `diffwiki-core` |
-| `site.ts`, `ui.ts` | `site preview\|export`, `ui up\|open\|status\|down` | `app.ts`, `ui-server.ts` |
-| `doctor.ts`, `update.ts` | `doctor [--fix]`, `update` | `diffwiki-core`, `diffwiki-search`, `@diffwiki/tsinstall` |
+Delegates to `diffwiki-core` (`wikis.ts`, `migrate.ts`).
+
+##### Drafts & Publishing (`draft.ts`)
+
+```bash
+diffwiki draft list | create | update | edit | discard | delete | publish
+```
+
+Parses mutually exclusive `--personal` / `--learning` / `--pr` / `--branch` via `parseDraftSelector()` and delegates to `learning-pr.ts` and `publish.ts`.
+
+##### Articles & Tags (`article.ts`, `tags.ts`)
+
+```bash
+diffwiki article create | remove | edit | history
+diffwiki tags add | remove | set
+```
+
+Delegates to `articles.ts` and `history.ts`.
+
+##### Git Sync (`sync.ts`)
+
+```bash
+diffwiki link | pull | push | sync | status
+```
+
+Delegates to `sync.ts` and `learning-pr.ts` (`pushLearningTopic`).
+
+##### Metadata, Templates & Quality (`meta.ts`, `templates.ts`, `lint.ts`, `context.ts`, `config.ts`)
+
+```bash
+diffwiki meta init | new | deprecate | reindex
+diffwiki templates init | refresh | list
+diffwiki lint | context | config
+```
+
+##### Search (`search.ts`)
+
+```bash
+diffwiki search query | index
+```
+
+Delegates to `diffwiki-search`.
+
+##### Site, UI Daemon & Local Ops (`site.ts`, `ui.ts`, `doctor.ts`, `update.ts`)
+
+```bash
+diffwiki site preview | export
+diffwiki ui up | open | status | down
+diffwiki doctor [--fix] [--json]
+diffwiki update
+```
+
+Delegates to `exporter.ts`, `preview.ts`, `ui-server.ts`, `update.ts`, `diffwiki-core`, `diffwiki-search`, and `@diffwiki/tsinstall`.
 
 ## Implementation
 
@@ -156,7 +199,7 @@ interface UiInspection {
 ## References
 
 - [User Guide: CLI & Web UI Reference](../user-guide/cli-and-ui.md)
-- [`diffwiki-core` Architecture](diffwiki-core/README.md)
-- [`app` (`apps/wiki`) Architecture](app/README.md)
+- [`diffwiki-core` Architecture](diffwiki-core/index.md)
+- [`app` (`apps/wiki`) Architecture](app/index.md)
 - [`@diffwiki/tsinstall` Architecture](tsinstall.md)
 - Source: `apps/diffwiki/src/`

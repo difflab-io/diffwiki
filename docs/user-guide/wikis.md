@@ -65,11 +65,9 @@ site:
 
 Diffwiki always reads `contributions` and `learning` from the protected remote default branch (`origin/<defaultBranch>:diffwiki.yaml`), never from an unmerged branch or dirty working tree. An unmerged PR cannot loosen its own write allowlist.
 
-| `contributions.mode` | Behavior |
-| --- | --- |
-| `contributors-only` (default) | Requires remote push access and (when `contributors` is non-empty) a matching GitHub username or team |
-| `fork-pr` | Allows authenticated non-pushers to propose edits through fork pull requests |
-| `read-only` | Blocks all writes, edits, and pushes regardless of forge permissions |
+- **`contributors-only` *(default)*** — requires remote push access and (when `contributors` is non-empty) a matching GitHub username or team.
+- **`fork-pr`** — allows authenticated non-pushers to propose edits through fork pull requests.
+- **`read-only`** — blocks all writes, edits, and pushes regardless of forge permissions.
 
 If you lack push access or are unauthenticated on a remote repository, the wiki opens read-only (`writable: false`). Run `diffwiki refresh [slug]` to re-check permissions after access changes.
 

@@ -46,13 +46,16 @@ flowchart LR
 
 ### Interfaces and Contracts
 
-| Component / Export | Package | Signature / Key Props | Runtime |
-| --- | --- | --- | --- |
-| `ForceGraph` | `@diffwiki/ui` | `nodes: ForceGraphNode[]` (`x?`, `y?`, `hidden?`), `edges`, `focus?`, `selected?`, `hovered?`, `reorientTarget?`, `width`, `height`, `labels?`, `interactive?`, `recenterSignal?`, `onSelectNode?`, `onHoverNode?`, `onBackgroundClick?`, `onSelectedPositionChange?`, `onHoveredPositionChange?`, `onLayoutSettled?` | Browser (Svelte 5) |
-| `KnowledgeGraph` | `apps/wiki` | `graph: LocalGraph` | Browser / SSR (Svelte 5) |
-| `GraphOverlay` | `apps/wiki` | `open`, `onOpenChange`, `localGraph: LocalGraph`, `focus?`, `mode`, `onModeChange` | Browser / SSR (Svelte 5) |
-| `loadGraph` / `invalidateGraphCache` | `apps/wiki` | Cached `/api/graph` or `_data/graph.json` loader; invalidated on live-reload `/api/watch` events | Browser / SSR |
-| `deriveGraphView` | `diffwiki-graph/client` | `(graph: LinkGraph, mode: GraphMode) => GraphView` (`nodes`, `anchors`, `edges`, `settled`) | Browser / Node |
+#### `ForceGraph` (`@diffwiki/ui`, Browser Svelte 5)
+Accepts `ForceGraphProps` (`nodes`, `edges`, `focus?`, `selected?`, `hovered?`, `reorientTarget?`, `width`, `height`, `labels?`, `interactive?`, `recenterSignal?`, and interaction/layout callbacks).
+
+#### `KnowledgeGraph` & `GraphOverlay` (`apps/wiki`, Browser / SSR Svelte 5)
+- `KnowledgeGraph`: `{ graph: LocalGraph }` — compact sidebar preview + overlay trigger.
+- `GraphOverlay`: `{ open, onOpenChange, localGraph: LocalGraph, focus?, mode, onModeChange }` — fullscreen dialog with Local/Global scope toggle and node history.
+
+#### `loadGraph` / `invalidateGraphCache` (`apps/wiki`) & `deriveGraphView` (`diffwiki-graph/client`)
+- `loadGraph()` / `invalidateGraphCache()` cache `/api/graph` or `_data/graph.json` across dialog opens and clear on `/api/watch` live-reload events.
+- `deriveGraphView(graph: LinkGraph, mode: GraphMode): GraphView` projects O(E) proximity anchors and hydrates settled positions.
 
 ### State and Data Flow
 

@@ -24,10 +24,10 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
 - [Proposed] Isolate graph algorithms and client/server graph projections in `libs/diffwiki-graph` (`diffwiki-graph/server`, `diffwiki-graph/client`) rather than `libs/diffwiki-core`, and place graph architecture docs under `docs/architecture/diffwiki-graph/`.
-- Maintain a `docs/architecture/<app-or-lib>.md` architecture doc for every top-level app and library (or `docs/architecture/<app-or-lib>/` with focused submodule docs for complex ones — named `cli`, `app`, `diffwiki-core`, `diffwiki-graph`, `diffwiki-search`, `ui`, `tsutils`, `tsinstall`), scaffolded with Difflab `software-architecture-design` / `ui-component-architecture` templates showing public APIs, Mermaid calling/callee graphs, and core logic visualized.
+- Maintain a `docs/architecture/<app-or-lib>.md` architecture doc for every top-level app and library (or `docs/architecture/<app-or-lib>/index.md` with focused submodule docs for complex ones — named `cli`, `app`, `diffwiki-core`, `diffwiki-graph`, `diffwiki-search`, `ui`, `tsutils`, `tsinstall`), scaffolded with Difflab `software-architecture-design` / `ui-component-architecture` templates showing public APIs, Mermaid calling/callee graphs, and core logic visualized. Use `index.md` (not `README.md`) as folder index files under `docs/`.
 - Keep user-facing concept guides, CLI usage, and workflow docs under `docs/user-guide/` rather than mixing conceptual guides into `docs/architecture/`.
 - Keep `diffwiki doctor` scoped to local Diffwiki installation and home health (home dir, migrations, registry, local paths, templates, UI server, CLI shims); keep remote repository governance and policy checks out of `doctor`.
-- Document library and app APIs under `### Interfaces and Contracts` in `docs/architecture/<app-or-lib>.md` (or its submodule docs) with core TypeScript type definitions, runnable usage examples, and structured Markdown reference tables; omit `FR`/`NFR` prefixes in `## Requirement`.
+- Document commands, functions, and APIs under `### Interfaces and Contracts` using subheadings with TypeScript type definitions, signatures, and runnable usage examples rather than Markdown tables; omit `FR`/`NFR` prefixes in `## Requirement`.
 
 ## Tests
 

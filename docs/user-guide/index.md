@@ -20,12 +20,10 @@ flowchart LR
 
 ## Guides
 
-| Guide | Covers |
-| --- | --- |
-| [Wikis, Discovery & Policy](wikis.md) | First-class wikis, `diffwiki.yaml` configuration, contribution policies, migrations, and safe removal |
-| [Sync, Drafts & Publishing](sync-and-publishing.md) | Personal drafts vs rolling `learning/<topic>` PRs, `DraftSelector`, single-page publishing, and branch Rulesets |
-| [Source Metadata & Provenance](source-metadata.md) | Colocated `<slug>/.meta/` storage, tracked records & artifacts vs local captures, deprecation, and `/meta` views |
-| [CLI & Web UI Reference](cli-and-ui.md) | Complete CLI commands, local web UI routes, search, and static site export |
+- **[Wikis, Discovery & Policy](wikis.md)** — first-class wikis, `diffwiki.yaml` configuration, contribution policies, migrations, and safe removal.
+- **[Sync, Drafts & Publishing](sync-and-publishing.md)** — personal drafts vs rolling `learning/<topic>` PRs, `DraftSelector`, single-page publishing, and branch Rulesets.
+- **[Source Metadata & Provenance](source-metadata.md)** — colocated `<slug>/.meta/` storage, tracked records & artifacts vs local captures, deprecation, and `/meta` views.
+- **[CLI & Web UI Reference](cli-and-ui.md)** — complete CLI commands, local web UI routes, search, and static site export.
 
 ## Requirements
 
