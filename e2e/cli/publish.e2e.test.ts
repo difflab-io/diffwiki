@@ -63,8 +63,8 @@ afterEach(async () => {
 
 // e2e -------------------------------------------------------------------------
 
-describe('given personal and learning drafts in a local wiki', () => {
-  it('when running diffwiki draft publish and diffwiki article history --sha, then main updates cleanly and historical prose + .meta/records print', async () => {
+describe('given a contributor publishing a personal draft and inspecting page history via CLI', () => {
+  it('when publishing one draft page and viewing an earlier revision, then main updates and historical content with provenance prints cleanly', async () => {
     // Arrange
     const sha1 = await git(repoDir, ['rev-parse', 'main']);
     const draftRes = await run([

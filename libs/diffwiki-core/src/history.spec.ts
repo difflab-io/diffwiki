@@ -55,7 +55,7 @@ afterEach(async () => {
 
 // integration -----------------------------------------------------------------
 
-describe('given a wiki page with multi-commit history, a rename, and tracked .meta/records/', () => {
+describe('given a published article renamed across commits with tracked provenance records', () => {
   let sha1: string;
   let sha2: string;
   let sha3: string;
@@ -99,7 +99,7 @@ describe('given a wiki page with multi-commit history, a rename, and tracked .me
     sha3 = await git(repoDir, ['rev-parse', 'HEAD']);
   });
 
-  it('when listing history, then git log --follow returns all commits across the rename with PR numbers and historical dirs', async () => {
+  it('when a reader opens its version history, then commits before and after the rename appear with PR numbers and provenance badges', async () => {
     // Act
     const revisions = await listPageHistory('eng', 'recipes/setup');
 
@@ -115,7 +115,7 @@ describe('given a wiki page with multi-commit history, a rename, and tracked .me
     ]);
   });
 
-  it('when reading an older pre-rename SHA, then returns historical prose and linked .meta/records/ at that commit', async () => {
+  it('when viewing an older pre-rename version, then the historical content and its matching provenance records are returned', async () => {
     // Act
     const snap1 = await readPageRevision('eng', 'recipes/setup', sha1);
     const snap3 = await readPageRevision('eng', 'recipes/setup', sha3);
@@ -135,7 +135,7 @@ describe('given a wiki page with multi-commit history, a rename, and tracked .me
     expect(snap3!.metaRecords.find((r) => r.id === '20261224-update')?.changeInCommit).toBe('A');
   });
 
-  it('when reading pages at another branch ref, then reads via git show without disturbing a dirty working tree', async () => {
+  it('when previewing a draft branch while local edits exist on disk, then both published and draft versions render without touching uncommitted work', async () => {
     // Arrange
     await git(repoDir, ['checkout', '-b', 'learning/recipes']);
     await fs.writeFile(
@@ -161,14 +161,14 @@ describe('given a wiki page with multi-commit history, a rename, and tracked .me
     expect(diskContent).toBe('DIRTY UNCOMMITTED WORK\n');
   });
 
-  it('when reading with an invalid SHA, then throws InvalidTargetError', async () => {
+  it('when requesting an invalid revision identifier, then the request is rejected', async () => {
     // Act & Assert
     await expect(readPageRevision('eng', 'recipes/setup', 'not-a-sha!')).rejects.toThrow(InvalidTargetError);
   });
 });
 
-describe('given a wiki whose article was migrated from flat markdown on a local branch not yet merged to main', () => {
-  it('when listing history and reading the pre-migration commit, then falls back to HEAD and renders the legacy flat file', async () => {
+describe('given an article migrated from a flat markdown file with legacy or uncommitted provenance', () => {
+  it('when viewing history before the migration commit, then the pre-migration flat article still renders', async () => {
     // Arrange
     await fs.mkdir(path.join(repoDir, 'legacy'), { recursive: true });
     await fs.writeFile(
@@ -198,7 +198,7 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(oldestSnap!.doc.html).toContain('Pre-migration flat prose.');
   });
 
-  it('when legacy .meta/records exist only on disk (gitignored), then HEAD snapshot surfaces them without leaking into older commits', async () => {
+  it('when legacy gitignored provenance records exist on disk, then they appear on the latest version without leaking into older commits', async () => {
     // Arrange
     await fs.writeFile(path.join(repoDir, '.gitignore'), '.meta/\n', 'utf8');
     await fs.mkdir(path.join(repoDir, 'guides', 'legacy-meta'), { recursive: true });
@@ -243,7 +243,7 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(oldSnap?.metaRecords).toHaveLength(0);
   });
 
-  it('when an article is uncommitted or lives on a learning draft branch, then readPageMetaRecords returns its provenance records', async () => {
+  it('when viewing provenance for an uncommitted draft or a learning PR branch, then its records render with readable fallback titles', async () => {
     // Arrange — uncommitted local draft with a record lacking an explicit title
     await fs.mkdir(path.join(repoDir, 'drafts', 'new-tip', '.meta', 'records'), { recursive: true });
     await fs.writeFile(
@@ -288,7 +288,7 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(branchMeta.records[0].html).toContain('Learning PR evidence.');
   });
 
-  it('when rendering multiple provenance records with mixed links, then sorts active newest-first and neutralizes unroutable .meta/ links', async () => {
+  it('when viewing multiple provenance records with mixed links, then active records sort newest-first and unroutable metadata links are neutralized', async () => {
     // Arrange
     const metaDir = path.join(repoDir, 'guides', 'meta-links', '.meta', 'records');
     await fs.mkdir(metaDir, { recursive: true });
@@ -373,7 +373,7 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(oldHtml).not.toContain('href="/eng/guides/meta-links/20261001-missing"');
   });
 
-  it('when a provenance record embeds images or links under ../artifacts/, then rewrites URLs and readPageMetaArtifact serves committed binary bytes checkout-free', async () => {
+  it('when a provenance record embeds images or reports under artifacts, then links resolve to versioned URLs and committed bytes stream safely', async () => {
     // Arrange
     const metaRecDir = path.join(repoDir, 'guides', 'with-artifacts', '.meta', 'records');
     const metaArtDir = path.join(repoDir, 'guides', 'with-artifacts', '.meta', 'artifacts');

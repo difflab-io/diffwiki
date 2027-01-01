@@ -58,12 +58,18 @@ flowchart TD
     select["select.ts"]
   end
 
+  subgraph Services["DI Services & Schemas (defineService)"]
+    configSvc["config/ (ConfigService + schema)"]
+    storeSvc["store/ (StoreService + schema)"]
+    userSvc["services/user.ts (UserService)"]
+    domainSvcs["services/{wiki,history,draft,publish,sync,index}.ts"]
+  end
+
   subgraph WikisPolicy["Wikis, Policy & Ops"]
     wikis["wikis.ts"]
     repo["repo.ts"]
     registry["registry.ts"]
     project["project.ts"]
-    governance["governance.ts"]
     doctor["doctor.ts"]
     migrate["migrate.ts"]
     home["home.ts"]
@@ -159,8 +165,22 @@ flowchart TD
   project --> git
   project --> forge
   project --> migrate
-  governance --> project
-  governance --> forge
+  configSvc --> config
+  configSvc --> project
+  storeSvc --> home
+  storeSvc --> migrate
+  storeSvc --> registry
+  storeSvc --> articles
+  storeSvc --> meta
+  userSvc --> configSvc
+  userSvc --> project
+  userSvc --> forge
+  domainSvcs --> userSvc
+  domainSvcs --> wikis
+  domainSvcs --> history
+  domainSvcs --> learningPr
+  domainSvcs --> publish
+  domainSvcs --> sync
   doctor --> config
   doctor --> migrate
   doctor --> registry
@@ -193,9 +213,17 @@ sequenceDiagram
 
 ### Interfaces and Contracts
 
-Import from the root package entrypoint `diffwiki-core` (`libs/diffwiki-core/src/index.ts`, Node only).
+Package subpaths (`libs/diffwiki-core/package.json`, Node only):
+
+- `diffwiki-core` (`src/index.ts`) — full domain barrel including services, config, and store exports.
+- `diffwiki-core/config` (`src/config/index.ts`) — `ConfigService` and configuration schema validators.
+- `diffwiki-core/store` (`src/store/index.ts`) — `StoreService`, home paths, and registry schemas.
+- `diffwiki-core/services` (`src/services/index.ts`) — `createCoreServices()`, `UserService`, `CoreWikiService`, `HistoryService`, `CoreDraftService`, `PublishService`, and `SyncService`.
 
 #### Module Architecture Docs
+
+##### Modular Services, Config & Store
+- [`config/`, `store/` & `services/`](services.md) — `defineService()` container (`createCoreServices`), `ConfigService`, `StoreService`, `UserService` (identities, abilities, and repository policy checks), and domain services.
 
 ##### Sync, Drafts & Publishing
 - [`publish.ts`](publish.md) — single-page `publish/<slug>` tree extraction, PR merge, and draft reconciliation.
@@ -219,7 +247,6 @@ Import from the root package entrypoint `diffwiki-core` (`libs/diffwiki-core/src
 - [`wikis.ts`](wikis.md) — wiki registration, URL opening, refresh, safe removal, and write guards.
 - [`repo.ts` & `registry.ts`](repo-and-registry.md) — `diffwiki.yaml` vs `docs/` discovery, `<repoId>:<subPath>` identity, and `wikis.json` v2.
 - [`project.ts`](project.md) — `diffwiki.yaml` parsing, protected `origin/main` reads, and `contributions` policy evaluation.
-- [`governance.ts`](governance.md) — standalone remote Ruleset and `CODEOWNERS` inspection.
 - [`migrate.ts` & `migrations/*`](migrate.md) — SemVer home version checks and chained rollback-safe migrations.
 - [`doctor.ts`](doctor.md) — local-only home, registry, path, and template health diagnostics.
 - [`home.ts`, `config.ts`, `paths.ts`, `logger.ts`, `errors.ts`, `types.ts`](home-and-config.md) — home bootstrap, atomic config, paths, passive logging, and `DiffwikiError` hierarchy.

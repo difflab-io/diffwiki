@@ -210,13 +210,13 @@ function makeTestApp(
 
 // integration -----------------------------------------------------------------
 
-describe('given the Hono /api/* application', () => {
+describe('given a client calling the wiki web API', () => {
   afterEach(() => {
     resetSync();
     vi.restoreAllMocks();
   });
 
-  it('when requesting /api/health, /api/wikis, /api/nav-tree, /api/graph, /api/site, and /api/search-modes, then each returns JSON 200', async () => {
+  it('when requesting health, wikis, navigation, graph, site config, and search modes, then every endpoint succeeds with JSON', async () => {
     // Arrange
     const app = makeTestApp();
 
@@ -241,7 +241,7 @@ describe('given the Hono /api/* application', () => {
     expect(modes.status).toBe(200);
   });
 
-  it('when requesting /api/doc/:wiki with empty or nested slugs, then resolvePage receives decoded wiki and slug and 404s when missing', async () => {
+  it('when opening root, nested, or missing document paths, then decoded pages return 200 and unknown pages return 404', async () => {
     // Arrange
     const resolvePage = vi.fn(async (wiki: string, slug: string): Promise<PageData | null> => {
       if (slug === 'missing') return null;
@@ -263,7 +263,7 @@ describe('given the Hono /api/* application', () => {
     expect(await missingRes.json()).toEqual({ error: 'Not found' });
   });
 
-  it('when requesting /api/doc/:wiki/:slug/history and /revisions/:sha, then returns revisions, validates SHAs, and returns 403 in static mode', async () => {
+  it('when browsing page history and past revisions, then live mode serves immutable snapshots and static mode forbids history', async () => {
     // Arrange
     const listPageHistory = vi.fn(async () => [
       {
@@ -309,7 +309,7 @@ describe('given the Hono /api/* application', () => {
     expect(staticHistRes.status).toBe(403);
   });
 
-  it('when querying /api/search with parameters, then q, w, prefix, engine, and type are forwarded to SearchService', async () => {
+  it('when searching with wiki, folder, engine, and mode filters, then all filters reach the search backend', async () => {
     // Arrange
     const search = vi.fn(async () => ({ hits: [], engine: 'ripgrep' as const, fellBackToNative: false }));
     const app = makeTestApp({ search: { search } });
@@ -328,7 +328,7 @@ describe('given the Hono /api/* application', () => {
     });
   });
 
-  it('when posting to /api/wikis/open and /api/wikis/:slug/refresh, then validation, static-mode 403, graph invalidation, and domain error codes are preserved', async () => {
+  it('when opening a remote wiki URL or refreshing a wiki, then valid requests update the graph while malformed or static requests are rejected', async () => {
     // Arrange
     const invalidateLinkGraph = vi.fn();
     const openWikiByUrl = vi.fn(async ({ url }: { url: string; subPath?: string }) => {
@@ -384,7 +384,7 @@ describe('given the Hono /api/* application', () => {
     expect(staticRefresh.status).toBe(403);
   });
 
-  it('when a route throws LegacyMigrationRequiredError or HomeVersionTooNewError, then the error middleware returns structured HTTP 503', async () => {
+  it('when the local wiki store requires migration or a newer CLI, then API routes return structured 503 recovery guidance', async () => {
     // Arrange
     const legacyStatus = makeStatus({
       state: 'migration-required',
@@ -426,7 +426,7 @@ describe('given the Hono /api/* application', () => {
     expect(newBody.command).toBe('diffwiki update');
   });
 
-  it('when connecting to /api/watch, then it emits SSE connected preamble, forwards article change events, and cleans up on abort', async () => {
+  it('when subscribing to live reload events, then clients receive article changes and disconnect cleanly on abort', async () => {
     // Arrange
     let listener: ((change: ArticleChange) => void) | undefined;
     const unsub = vi.fn();
@@ -458,7 +458,7 @@ describe('given the Hono /api/* application', () => {
     expect(unsub).toHaveBeenCalledTimes(1);
   });
 
-  it('when custom loggers are injected into health, wiki, and search services, then API requests emit structured records to those loggers', async () => {
+  it('when custom loggers are injected into API services, then requests emit structured log records to those loggers', async () => {
     // Arrange
     const records: LogRecord[] = [];
     configureSync({
@@ -507,8 +507,8 @@ describe('given the Hono /api/* application', () => {
     ).toBe(true);
   });
 
-  describe('given a writable wiki with an open learning/recipes PR', () => {
-    it('when PUT /api/drafts includes a stale baseSha, then API returns 409 Conflict', async () => {
+  describe('given a contributor working on an open topic learning PR', () => {
+    it('when saving a draft over a newer commit, then the server rejects the stale edit with 409 Conflict', async () => {
       // Arrange
       const app = makeTestApp({
         draft: {
@@ -536,7 +536,7 @@ describe('given the Hono /api/* application', () => {
       expect(payload.actualSha).toBe('bbbbbbb');
     });
 
-    it('when PUT /api/drafts targets scope=learning topic=recipes with current baseSha, then commit lands on learning/recipes', async () => {
+    it('when saving a learning draft with the latest base revision, then the commit lands on that topic PR', async () => {
       // Arrange
       const writeDraftArticle = vi.fn(async () => ({
         wiki: 'notes',
@@ -577,7 +577,7 @@ describe('given the Hono /api/* application', () => {
       );
     });
 
-    it('when DELETE /api/drafts discards an article from learning/recipes, then article reverts and empty PR closes', async () => {
+    it('when discarding the last change in a learning PR, then the page reverts and the empty PR closes', async () => {
       // Arrange
       const app = makeTestApp();
 
@@ -593,7 +593,7 @@ describe('given the Hono /api/* application', () => {
       expect(payload.prClosed).toBe(true);
     });
 
-    it('when POST /api/drafts/:wiki/*/publish targets scope=pr, then publish/<slug> lands and learning/recipes reconciles', async () => {
+    it('when publishing a page from a specific learning PR, then the page publishes and the learning PR reconciles', async () => {
       // Arrange
       const app = makeTestApp();
 
@@ -612,7 +612,7 @@ describe('given the Hono /api/* application', () => {
     });
   });
 
-  it('given a read-only wiki, when mutating /api/drafts, then API returns 403 while /api/doc and history return 200', async () => {
+  it('given a read-only wiki, when a client attempts to save a draft, then writes are forbidden while reading and history still work', async () => {
     // Arrange
     const app = makeTestApp({
       wiki: { listPageHistory: vi.fn(async () => []) },
@@ -638,7 +638,7 @@ describe('given the Hono /api/* application', () => {
     expect(histRes.status).toBe(200);
   });
 
-  it('when authMiddleware and resolveActor DI hooks are supplied to createApiApp, then actor flows into DraftService', async () => {
+  it('when hosted auth and actor resolution are configured, then unauthenticated requests get 401 and authenticated edits record the caller identity', async () => {
     // Arrange
     const writeDraftArticle = vi.fn(async () => ({
       wiki: 'notes',
@@ -682,7 +682,7 @@ describe('given the Hono /api/* application', () => {
     );
   });
 
-  it('given a learning draft backed by index.mdx, when reading via GET /api/drafts/:wiki/*, then returns the parsed mdx markdown body', async () => {
+  it('given a learning draft backed by an MDX file, when loading the draft, then the MDX body and base revision are returned', async () => {
     // Arrange
     const app = makeTestApp({
       draft: {

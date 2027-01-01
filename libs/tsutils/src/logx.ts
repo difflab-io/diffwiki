@@ -13,11 +13,12 @@ import {
   type LogLevel,
   type Logger,
   type LogRecord,
+  type Sink,
 } from '@logtape/logtape';
 
 // types -----------------------------------------------------------------------
 
-export type { LogLevel, Logger, LogRecord };
+export type { LogLevel, Logger, LogRecord, Sink };
 
 export interface ConsoleLoggingOptions {
   root: string;
@@ -55,6 +56,25 @@ export function formatLogLine(record: LogRecord): string {
   const propKeys = Object.keys(record.properties);
   const props = propKeys.length > 0 ? ` ${JSON.stringify(record.properties)}` : '';
   return `${record.level.toUpperCase()} [${category}] ${message}${props}`;
+}
+
+/** Serialize a LogTape record into one structured JSONL entry for machine and E2E debugging. */
+export function formatJsonlRecord(record: LogRecord): string {
+  const message = record.message.map((part) => (typeof part === 'string' ? part : String(part))).join('');
+  return JSON.stringify({
+    timestamp: new Date(record.timestamp).toISOString(),
+    level: record.level,
+    category: record.category.join('.'),
+    message,
+    ...record.properties,
+  });
+}
+
+/** Create a LogTape sink that emits one JSONL line per log record to `writeLine`. */
+export function createJsonlSink(writeLine: (line: string) => void): Sink {
+  return (record: LogRecord): void => {
+    writeLine(formatJsonlRecord(record));
+  };
 }
 
 /**

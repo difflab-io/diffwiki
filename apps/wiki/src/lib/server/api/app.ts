@@ -27,10 +27,55 @@ const DEFAULT_WATCH_HEARTBEAT_MS = 25_000;
 
 /** Compose the mounted Hono `/api/*` application from middleware, services, and domain routes. */
 export function createApiApp(options: ApiAppOptions = {}): Hono<ApiEnv> {
-  const healthService = options.healthService ?? new HealthService();
-  const wikiService = options.wikiService ?? new WikiService();
+  const core = options.coreServices;
+  const healthService =
+    options.healthService ??
+    new HealthService(
+      core
+        ? {
+            resolveHome: () => core.store.paths().home,
+            detectHomeVersionStatus: (opts) => core.store.detectHomeVersionStatus(opts),
+          }
+        : undefined,
+    );
+  const wikiService =
+    options.wikiService ??
+    new WikiService(
+      core
+        ? {
+            showSystemEnabled: () => core.config.isShowSystemEnabled(),
+            findWiki: (slug) => core.wikis.find(slug),
+            openWikiByUrl: (opts) => core.wikis.openByUrl(opts),
+            refreshWiki: (slug, opts) => core.wikis.refresh(slug, opts),
+            listPageHistory: (wiki, slug, opts) => core.history.listHistory(wiki, slug, opts),
+            readPageRevision: (wiki, slug, sha, opts) => core.history.readRevision(wiki, slug, sha, opts),
+            readPageMetaRecords: (wiki, slug, opts) => core.history.readMetaRecords(wiki, slug, opts),
+            readPageMetaArtifact: (wiki, slug, artifactPath, opts) =>
+              core.history.readMetaArtifact(wiki, slug, artifactPath, opts),
+            readPageAtRef: (wiki, slug, ref, opts) => core.history.readAtRef(wiki, slug, ref, opts),
+          }
+        : undefined,
+    );
   const searchService = options.searchService ?? new SearchService();
-  const draftService = options.draftService ?? new DraftService({ forgeFactory: options.forgeFactory });
+  const draftService =
+    options.draftService ??
+    new DraftService({
+      forgeFactory: options.forgeFactory,
+      ...(core
+        ? {
+            findWiki: (slug) => core.wikis.find(slug),
+            listDrafts: (wiki, opts) => core.drafts.list(wiki, opts),
+            resolveDraftRef: (wiki, sel, opts) => core.drafts.resolveRef(wiki, sel, opts),
+            writeDraftArticle: (wiki, slug, opts) => core.drafts.write(wiki, slug, opts ?? {}),
+            discardDraftArticle: (wiki, slug, opts) => core.drafts.discard(wiki, slug, opts),
+            publishPage: (wiki, slug, opts) => core.publish.publishPage(wiki, slug, opts),
+            readPageAtRef: (wiki, slug, ref, opts) => core.history.readAtRef(wiki, slug, ref, opts),
+            readPageMetaRecords: (wiki, slug, opts) => core.history.readMetaRecords(wiki, slug, opts),
+            readPageMetaArtifact: (wiki, slug, artifactPath, opts) =>
+              core.history.readMetaArtifact(wiki, slug, artifactPath, opts),
+          }
+        : {}),
+    });
   const watchHeartbeatMs = options.watchHeartbeatMs ?? DEFAULT_WATCH_HEARTBEAT_MS;
   const app = new Hono<ApiEnv>().basePath('/api');
 

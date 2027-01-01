@@ -101,7 +101,7 @@ function restoreFixture(): void {
 
 // e2e -------------------------------------------------------------------------
 
-test.describe('given a live local wiki server with an open learning/recipes PR and a read-only wiki', () => {
+test.describe('given a contributor browsing a writable wiki with pending drafts and a read-only wiki', () => {
   test.beforeAll(() => {
     seedEditableAndReadOnlyWikis();
     fs.mkdirSync(E2E_SCREENSHOTS_DIR, { recursive: true });
@@ -111,7 +111,7 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
     restoreFixture();
   });
 
-  test('when opening the wiki, switching draft lenses via toolbar query params, and publishing, then UI hides drafts by default, omits the deferred editor, preserves query params across reload, and updates main cleanly', async ({
+  test('when switching to a learning draft and publishing from the toolbar, then drafts stay hidden by default, selection survives reload, and publishing updates the live page', async ({
     page,
     request,
   }) => {
@@ -178,7 +178,9 @@ test.describe('given a live local wiki server with an open learning/recipes PR a
     });
   });
 
-  test('when opening a read-only wiki, then Discard and Publish stay hidden while History works', async ({ page }) => {
+  test('when opening a read-only wiki, then draft mutation controls stay hidden while version history remains accessible', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/${RO_SLUG}/intro`);
     await expect(page.getByRole('heading', { level: 1, name: 'Read Only Intro' })).toBeVisible();

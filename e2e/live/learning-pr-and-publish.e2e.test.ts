@@ -67,12 +67,12 @@ afterAll(async () => {
 
 // e2e -------------------------------------------------------------------------
 
-describe('given a live run-scoped rolling learning/<run-topic> PR and personal branch on difflab-io/diffwiki-e2e', () => {
+describe('given a contributor collaborating on a live GitHub wiki repository', () => {
   let topic: string;
   let branch: string;
   let prNumber: number;
 
-  it('when a human commits to learning/<run-topic> and an agent appends later, then live GitHub PR preserves both commits with agent trailers', async () => {
+  it('when a teammate commits to a learning PR before an agent appends, then both commits remain on GitHub with session trailers', async () => {
     // Arrange
     topic = `${ctx.runId}-recipes`;
     branch = `learning/${topic}`;
@@ -153,7 +153,7 @@ describe('given a live run-scoped rolling learning/<run-topic> PR and personal b
     expect(commitBodies).toContain(`Diffwiki-Session: ${ctx.runId}-s2`);
   }, 90_000);
 
-  it('when publishing one page via publishPage --pr <n>, then publish/<slug> merges to main, origin/main merges forward into learning/<run-topic>, and live gh pr view --json files no longer lists <slug>', async () => {
+  it('when publishing one page from an open learning PR, then main updates and the open PR drops that page cleanly', async () => {
     // Arrange
     const slugToPublish = `recipes/${ctx.runId}-item-a`;
     publishedCleanupSlug = slugToPublish;
@@ -208,7 +208,7 @@ describe('given a live run-scoped rolling learning/<run-topic> PR and personal b
     expect(afterView.files.some((f) => f.path === `recipes/${ctx.runId}-item-b/index.md`)).toBe(true);
   }, 120_000);
 
-  it('when discarding the remaining articles from learning/<run-topic>, then the live GitHub PR closes cleanly', async () => {
+  it('when discarding the last remaining draft from a learning PR, then the GitHub PR closes automatically', async () => {
     // Act: discard remaining two articles on PR (item-a was already dropped by reconciliation!)
     const d1 = await discardDraftArticle('live-lpr', `recipes/${ctx.runId}-human-edit`, {
       selector: { scope: 'pr', prNumber },
@@ -234,7 +234,7 @@ describe('given a live run-scoped rolling learning/<run-topic> PR and personal b
     expect(prJson.state).toBe('CLOSED');
   }, 90_000);
 
-  it('when opening the repo without push access, then writes reject with WikiReadOnlyError while history reading succeeds', async () => {
+  it('when a reader opens the wiki without push access, then writes are denied while version history still works', async () => {
     // Arrange: clone as read-only via stub forge with canPush() = false
     const roForge = {
       kind: 'github' as const,

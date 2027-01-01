@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { getRotatingFileSink } from '@logtape/file';
 import { configureSync, getConfig, type LogLevel, type LogRecord } from '@logtape/logtape';
-import { formatLogLine } from '../logx';
+import { formatJsonlRecord, formatLogLine } from '../logx';
 
 // types -----------------------------------------------------------------------
 
@@ -16,6 +16,7 @@ export interface StderrFileLoggingOptions {
   root: string;
   level: LogLevel;
   logFilePath: string;
+  format?: 'text' | 'jsonl';
 }
 
 // api -------------------------------------------------------------------------
@@ -28,8 +29,9 @@ export function configureStderrAndFileLogging(opts: StderrFileLoggingOptions): b
   if (getConfig() != null) return false;
 
   mkdirSync(path.dirname(opts.logFilePath), { recursive: true });
+  const formatter = opts.format === 'jsonl' ? formatJsonlRecord : formatLogLine;
   const stderrSink = (record: LogRecord): void => {
-    process.stderr.write(`${formatLogLine(record)}\n`);
+    process.stderr.write(`${formatter(record)}\n`);
   };
 
   configureSync({

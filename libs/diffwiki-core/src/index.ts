@@ -49,9 +49,13 @@ export * from './sync';
 export * from './site';
 export * from './select';
 
-// Diagnostics & governance
+// Modular config, store, and DI services
+export * from './config/index';
+export * from './store/index';
+export * from './services/index';
+
+// Diagnostics
 export { doctor, type DoctorOptions } from './doctor';
-export { inspectRepoGovernance, type InspectRepoGovernanceOptions } from './governance';
 
 // Linter
 export { lintArticle, lintWikis } from './lint';

@@ -6,7 +6,7 @@
 
 ## Requirement
 
-- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/logx`, `./server/netx`, `./server/processx`).
+- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./service`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/gitx`, `./server/logx`, `./server/netx`, `./server/processx`).
 - Keep isomorphic modules and the root barrel (`src/index.ts`) free of Node built-ins so web client bundles never pull `node:fs` or `node:child_process`.
 - Keep CLI logging strictly on `process.stderr` plus rotating file sinks (`./server/logx`) and keep console logging idempotent across Vite SSR reloads (`./logx`).
 - Keep `@diffwiki/tsutils` strictly private (`"private": true`), free of diffwiki domain types, and within `oxlint` complexity limits.
@@ -34,19 +34,88 @@ flowchart LR
   ServerLogx --> Logx
 ```
 
-- `src/logx.ts`: isomorphic LogTape library logger factory, level resolution, line formatting, and idempotent console configuration.
+- `src/logx.ts`: isomorphic LogTape library logger factory, level resolution, line and JSONL record formatting (`formatJsonlRecord`, `createJsonlSink`), and idempotent console configuration.
+- `src/service.ts`: lightweight `defineService()` DI and structured-logging service factory with lazy `.default` singletons and `.create(overrides?)`.
 - `src/migrations.ts`: generic SemVer-keyed migration pipeline primitives with reverse-order rollback on failure.
 - `src/pathx.ts`: URL base-path helpers (`ensureTrailingSlash`, `withBasePath`, `stripBasePath`) and directory containment guard (`assertPathInsideDir`).
 - `src/semver.ts`: lightweight SemVer parsing, comparison, and max selection.
 - `src/slug.ts`: lowercase filesystem-safe `slugify` and `slugifyPath`.
 - `src/server/fsx.ts`: Node-only atomic writes, executable and symlink probes, and SHA-256 verified file and tree copy helpers.
-- `src/server/logx.ts`: Node-only `process.stderr` and rotating file sink configuration.
+- `src/server/gitx.ts`: Node-only generic Git CLI wrappers (checkout-free `gitShow`/`gitLsTree`/`gitRevParse`, repo inspection, `readLocalGitUserProfile`, clone/pull, and SHA-aware `fileTimestamps`).
+- `src/server/logx.ts`: Node-only `process.stderr` (text or JSONL) and rotating file sink configuration.
 - `src/server/netx.ts`: Node-only TCP port availability probing (`isPortFree`), free port discovery (`findFreePort`), and HTTP readiness polling (`waitForHttp`).
-- `src/server/processx.ts`: Node-only shell-free subprocess execution and PATH command checks.
+- `src/server/processx.ts`: Node-only shell-free subprocess execution (`runCommand`, injectable `CommandRunner` / `defaultCommandRunner`) and PATH command checks.
 
 ### Interfaces and Contracts
 
 Import from explicit subpaths rather than the root barrel. Isomorphic modules live at `@diffwiki/tsutils/<module>`, Node/server-only modules live at `@diffwiki/tsutils/server/<module>`, and browser-only modules belong under `@diffwiki/tsutils/client/<module>`.
+
+#### `@diffwiki/tsutils/service` (Browser and Node)
+
+```ts
+import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+
+interface GreeterDeps extends BaseServiceDeps {
+  readonly prefix: string;
+}
+
+const GreeterService = defineService({
+  name: 'greeter',
+  defaults: (): GreeterDeps => ({ prefix: 'Hello' }),
+  create: ({ deps, logger }) => ({
+    greet(name: string) {
+      logger.debug('greeting', { name });
+      return `${deps.prefix}, ${name}!`;
+    },
+  }),
+});
+
+const svc = GreeterService.create({ prefix: 'Hi', logger: customLogger });
+```
+
+```ts
+interface BaseServiceDeps { readonly logger?: Logger }
+interface ServiceContext<TDeps extends BaseServiceDeps> { readonly deps: TDeps; readonly logger: Logger }
+interface ServiceFactory<TDeps extends BaseServiceDeps, TApi extends object> {
+  readonly name: string;
+  create(overrides?: Partial<TDeps>): TApi;
+  readonly default: TApi;
+}
+function defineService<TDeps extends BaseServiceDeps, TApi extends object>(spec: ServiceDefinition<TDeps, TApi>): ServiceFactory<TDeps, TApi>;
+```
+
+#### `@diffwiki/tsutils/server/gitx` (Node only)
+
+```ts
+import { gitLsTree, gitRevParse, gitShow, readLocalGitUserProfile } from '@diffwiki/tsutils/server/gitx';
+
+const sha = await gitRevParse(repoRoot, 'origin/main');
+const raw = await gitShow(repoRoot, sha!, 'recipes/setup/index.md');
+const entries = await gitLsTree(repoRoot, sha!, { dirPath: 'recipes/setup/.meta/records', recursive: true });
+const profile = await readLocalGitUserProfile(repoRoot);
+```
+
+```ts
+class GitCommandError extends Error {}
+function gitToplevel(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function isLinkedWorktree(cwd: string, runner?: CommandRunner): Promise<boolean>;
+function remoteOriginUrl(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function repoRemoteName(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function repoId(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function currentBranch(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function defaultRemoteBranch(cwd: string, runner?: CommandRunner): Promise<string>;
+function upstreamStatus(cwd: string, runner?: CommandRunner): Promise<UpstreamStatus>;
+function readLocalGitUserProfile(cwd?: string, runner?: CommandRunner): Promise<LocalGitUserProfile>;
+function ensureGitRepo(cwd: string, runner?: CommandRunner): Promise<string>;
+function cloneRepo(remoteUrl: string, destDir: string, runner?: CommandRunner): Promise<void>;
+function pullFastForward(repoRoot: string, runner?: CommandRunner): Promise<{ branch: string; updated: boolean }>;
+function isRepoDirtyOrUnpushed(repoRoot: string, runner?: CommandRunner): Promise<RepoDirtyStatus>;
+function gitRevParse(repoRoot: string, ref: string, runner?: CommandRunner): Promise<string | undefined>;
+function gitShow(repoRoot: string, ref: string, repoRelPath: string, runner?: CommandRunner): Promise<string | undefined>;
+function gitLsTree(repoRoot: string, ref: string, opts?: { dirPath?: string; recursive?: boolean; runner?: CommandRunner }): Promise<string[]>;
+function fileTimestamps(absPath: string, runner?: CommandRunner): Promise<FileTimestamps>;
+function invalidateTimestampCache(pathOrRepoPrefix?: string): void;
+```
 
 #### `@diffwiki/tsutils/server/fsx` (Node only)
 
@@ -86,6 +155,8 @@ const LOG_LEVELS: readonly LogLevel[];
 function createLibLogger(root: string, scope: string | readonly string[]): Logger;
 function resolveLogLevel(env?: Record<string, string | undefined>, envKey?: string, fallback?: LogLevel): LogLevel;
 function formatLogLine(record: LogRecord): string;
+function formatJsonlRecord(record: LogRecord): string;
+function createJsonlSink(writeLine: (line: string) => void): Sink;
 function configureConsoleLogging(opts: ConsoleLoggingOptions): boolean;
 ```
 
@@ -112,6 +183,9 @@ if (await hasCommand('git')) {
 ```
 
 ```ts
+interface CommandOutput { exitCode: number; stdout: string; stderr: string }
+type CommandRunner = (cmd: string, args: string[], opts?: { cwd?: string; env?: NodeJS.ProcessEnv }) => Promise<CommandOutput>;
+const defaultCommandRunner: CommandRunner;
 function runCommand(cmd: string, args: readonly string[], opts?: RunCommandOptions): Promise<CommandResult>;
 function hasCommand(cmd: string, timeoutMs?: number): Promise<boolean>;
 function splitCommand(raw: string): string[];

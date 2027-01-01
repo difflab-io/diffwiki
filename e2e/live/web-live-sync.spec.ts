@@ -107,8 +107,8 @@ afterAll(async () => {
 
 // e2e -------------------------------------------------------------------------
 
-describe('given apps/wiki connected to a local clone of difflab-io/diffwiki-e2e', () => {
-  it('when editing a learning draft and publishing via the live web API, then live GitHub main updates and Version History returns the new commit with linked .meta/records', async () => {
+describe('given a contributor using the web app connected to a live GitHub wiki', () => {
+  it('when editing a learning draft and publishing through the web API, then GitHub main updates and version history shows the new commit with provenance', async () => {
     // Arrange: seed a learning draft with a tracked .meta/records/ provenance note
     const topic = `${ctx.runId}-web`;
     const branch = `learning/${topic}`;

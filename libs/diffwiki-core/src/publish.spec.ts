@@ -170,8 +170,8 @@ afterEach(async () => {
 
 // integration -----------------------------------------------------------------
 
-describe('given personal drafts and overlapping open learning/* PRs', () => {
-  it('when publishing one page from user/alice, then publish/<slug> lands only that page on main and rebases user/alice', async () => {
+describe('given an author with personal drafts and overlapping topic learning proposals', () => {
+  it('when publishing one page from a personal draft, then only that page lands on main and other personal drafts remain intact', async () => {
     // Arrange: two personal drafts, plus a broken link to an unpublished page
     await writeDraftArticle('pub', 'recipes/setup', {
       selector: { scope: 'personal' },
@@ -210,7 +210,7 @@ describe('given personal drafts and overlapping open learning/* PRs', () => {
     expect(personalTree).toContain('recipes/wip-other/index.md');
   });
 
-  it('when publishing one page from a specific learning PR, then all affected open learning/* PRs drop <slug> cleanly while keeping other topic edits', async () => {
+  it('when publishing a page from a specific learning PR, then overlapping learning PRs drop that page while keeping their other edits', async () => {
     // Arrange: TWO overlapping learning PRs touching recipes/setup, plus another file in learning/recipes
     const prA = await writeDraftArticle('pub', 'recipes/setup', {
       selector: { scope: 'learning', topic: 'recipes' },
@@ -265,7 +265,7 @@ describe('given personal drafts and overlapping open learning/* PRs', () => {
     expect(prB.prNumber).toBeDefined();
   });
 
-  it('when publishing a page that conflicts with user/bob, then user/bob stays untouched and is flagged out of date', async () => {
+  it('when publishing a page that another teammate also edited personally, then the teammate branch stays untouched and is flagged out of date', async () => {
     // Arrange: simulate Bob pushing his own personal branch user/bob
     const bobClone = path.join(tmpRoot, 'bob');
     await git(tmpRoot, ['clone', bareDir, bobClone]);
@@ -306,7 +306,7 @@ describe('given personal drafts and overlapping open learning/* PRs', () => {
     expect(bobDrafts.personal.outOfDate).toBe(true);
   });
 
-  it('when main requires PR review, then publish opens publish/<slug> and returns pending-review', async () => {
+  it('when the repository requires review before merging to main, then publishing opens a review PR and leaves main unchanged', async () => {
     // Arrange
     forge.requireReview = true;
     await writeDraftArticle('pub', 'recipes/setup', {

@@ -1,22 +1,11 @@
-import { execFile } from 'node:child_process';
+import { defaultCommandRunner, type CommandOutput, type CommandRunner } from '@diffwiki/tsutils/server/processx';
 import { DiffwikiError, ForgeUnavailableError, InvalidTargetError, UnsupportedForgeError } from './errors';
 import { getLogger } from './logger';
 
 // types -----------------------------------------------------------------------
 
 export type ForgeKind = 'github' | 'gitlab';
-
-export interface CommandOutput {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type CommandRunner = (
-  cmd: string,
-  args: string[],
-  opts?: { cwd?: string; env?: NodeJS.ProcessEnv },
-) => Promise<CommandOutput>;
+export type { CommandOutput, CommandRunner };
 
 export interface ForgeChangeRequest {
   number: number;
@@ -79,31 +68,7 @@ export interface ParseGitUrlOptions {
 
 const log = getLogger('forge');
 
-export const defaultCommandRunner: CommandRunner = (cmd, args, opts) =>
-  new Promise((resolve) => {
-    execFile(
-      cmd,
-      args,
-      {
-        cwd: opts?.cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts?.env },
-        maxBuffer: 16 * 1024 * 1024,
-      },
-      (err, stdout, stderr) => {
-        if (!err) {
-          resolve({ exitCode: 0, stdout: String(stdout), stderr: String(stderr) });
-          return;
-        }
-        const errno = err as NodeJS.ErrnoException & { code?: number | string };
-        const exitCode = typeof errno.code === 'number' ? errno.code : errno.code === 'ENOENT' ? 127 : 1;
-        resolve({
-          exitCode,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr || err.message),
-        });
-      },
-    );
-  });
+export { defaultCommandRunner };
 
 export class GitHubForge implements ForgeAdapter {
   readonly kind = 'github' as const;

@@ -4,7 +4,7 @@
 
 `libs/diffwiki-core/src/doctor.ts` runs local-only Diffwiki home and installation diagnostics: checking `~/.diffwiki`, home version and pending migrations, `wikis.json`, local wiki directory paths, `defaultWiki`, bundled template drift, and caller-supplied runtime diagnostics (search health, UI server, CLI shims).
 
-Non-goal: remote repository governance checks (GitHub Rulesets and `CODEOWNERS`) live in [`governance.ts`](governance.md) and are never executed by `doctor()`.
+Non-goal: remote repository branch-protection and ownership checks live in [`UserService`](services.md) (`inspectRepositoryPolicies`) and are never executed by `doctor()`.
 
 ## Requirement
 
@@ -81,5 +81,5 @@ function doctor(opts?: DoctorOptions): Promise<Diagnostic[]>;
 ## References
 
 - [Core Overview](index.md)
-- [`governance.ts`](governance.md)
+- [`UserService` (`services.md`)](services.md)
 - Source: `libs/diffwiki-core/src/doctor.ts`

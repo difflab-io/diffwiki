@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addWiki, createMetaRecord, inspectRepoGovernance, type WikiEntry } from 'diffwiki-core';
+import { addWiki, createMetaRecord, UserService, type WikiEntry } from 'diffwiki-core';
 import {
   cleanupLiveRunContext,
   createLiveRunContext,
@@ -35,8 +35,8 @@ afterAll(async () => {
 
 // e2e -------------------------------------------------------------------------
 
-describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
-  it('when pushing structured .meta/records and raw attachments, then GitHub PR contains records and excludes raw attachments', async () => {
+describe('given a live GitHub wiki repository protected by branch rulesets', () => {
+  it('when pushing an article with tracked learning records and local raw attachments, then the GitHub PR includes tracked records and excludes raw captures', async () => {
     // Arrange
     const branch = `learning/${ctx.runId}-meta`;
     ctx.createdBranches.add(branch);
@@ -124,7 +124,7 @@ describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
     expect(prPaths.some((p) => p.includes('.meta/attachments/'))).toBe(false);
   }, 60_000);
 
-  it('when force-pushing to learning/<run-topic>, then GitHub Ruleset rejects the push', async () => {
+  it('when attempting to force-push a shared learning branch, then GitHub rejects the rewrite', async () => {
     // Arrange
     const branch = `learning/${ctx.runId}-ruleset`;
     ctx.createdBranches.add(branch);
@@ -152,7 +152,7 @@ describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
     expect(forcePush.stderr).toMatch(/non-fast-forward|GH013|rule/i);
   }, 60_000);
 
-  it('when force-with-lease pushing rebased user/<run-user>, then GitHub accepts the rebase', async () => {
+  it('when pushing a rebased personal draft branch with lease protection, then GitHub accepts the update', async () => {
     // Arrange
     const branch = `user/${ctx.runId}-alice`;
     ctx.createdBranches.add(branch);
@@ -179,9 +179,9 @@ describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
     expect(pushRes.code, pushRes.stderr).toBe(0);
   }, 60_000);
 
-  it('when running inspectRepoGovernance against the live repo, then Ruleset and CODEOWNERS checks report aligned status', async () => {
+  it('when checking repository collaboration policies against GitHub, then branch rulesets and CODEOWNERS report aligned status', async () => {
     // Arrange / Act
-    const diagnostics = await inspectRepoGovernance(entry);
+    const diagnostics = await UserService.default.inspectRepositoryPolicies(entry);
     await writeLiveArtifact('phase1-doctor-governance.json', `${JSON.stringify(diagnostics, null, 2)}\n`);
 
     // Assert

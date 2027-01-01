@@ -104,6 +104,7 @@ interface ActorContext {
 }
 
 interface ApiAppOptions {
+  readonly coreServices?: CoreServices;
   readonly healthService?: HealthService;
   readonly wikiService?: WikiService;
   readonly searchService?: SearchService;

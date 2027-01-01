@@ -194,7 +194,7 @@ Delegates to `exporter.ts`, `preview.ts`, `ui-server.ts`, `update.ts`, `diffwiki
 
 ### Local Doctor Boundary
 
-`diffwiki doctor` (`cmd/doctor.ts`) combines `diffwiki-core`'s local `doctor()` checks with `checkSearchHealth()`, `inspectUiServer()`, and `detectShims()`. Remote repository governance checks (`inspectRepoGovernance`) remain decoupled from `doctor`.
+`diffwiki doctor` (`cmd/doctor.ts`) combines `diffwiki-core`'s local `doctor()` checks with `checkSearchHealth()`, `inspectUiServer()`, and `detectShims()`. Remote repository collaboration policy checks live on `UserService.inspectRepositoryPolicies()` and remain decoupled from `doctor`.
 
 ## References
 

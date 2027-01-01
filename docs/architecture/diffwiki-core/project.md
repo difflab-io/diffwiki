@@ -24,7 +24,7 @@
 ```mermaid
 flowchart LR
   Wikis["wikis.ts"] --> Project["project.ts"]
-  Gov["governance.ts"] --> Project
+  User["services/user.ts (UserService)"] --> Project
   LPR["learning-pr.ts"] --> Project
   Pub["publish.ts"] --> Project
   Site["site.ts"] --> Project
@@ -112,6 +112,6 @@ function seedProjectHome(dir: string, opts?: { title?: string }): Promise<void>;
 ## References
 
 - [Core Overview](index.md)
-- [`governance.ts`](governance.md)
+- [`UserService` (`services.md`)](services.md)
 - [User Guide: Wikis, Discovery & Policy](../../user-guide/wikis.md)
 - Source: `libs/diffwiki-core/src/project.ts`

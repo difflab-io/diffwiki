@@ -9,8 +9,10 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 
 - Workspace structure is managed by Premise (`premise.yaml`): `apps/*`,
   `libs/*`, and `e2e/*` with Bun workspaces and per-project `mise.toml` files.
-- Put generic, non-domain TypeScript utilities in private `libs/tsutils` (`@diffwiki/tsutils`), organized as one submodule per extension family (`fsx`, `processx`, `semver`, `migrations`, etc.).
+- Put generic, non-domain TypeScript utilities and library/runtime extensions (`fsx`, `gitx`, `processx`, `netx`, `logx`, `service`, `semver`, `migrations`, `pathx`, `slug`) in private `libs/tsutils` (`@diffwiki/tsutils`), organized as one submodule per extension family.
 - Place Node/server-only utilities under `src/server/<module>` (exported as `./server/<module>`) and browser/client-only utilities under `src/client/<module>` (exported as `./client/<module>`) inside `@diffwiki/tsutils`; keep isomorphic utilities at `src/<module>`.
+- Build domain services in `libs/*` with `defineService()` from `@diffwiki/tsutils/service`, accepting injectable dependencies and an optional LogTape logger (supporting JSONL debug logging) so services plug cleanly into CLI, web UI, hosted integrations, and tests.
+- Keep configuration (`diffwiki-core/config` / `ConfigService`), storage (`diffwiki-core/store` / `StoreService`), and Git user identity and permission abilities (`UserService`) cleanly separated into typed modules and services rather than ad-hoc free-function submodules.
 - Isolate TypeScript/JS CLI installation, shim detection, and package-manager update helpers in private `libs/tsinstall` (`@diffwiki/tsinstall`).
 - Define every search backend in `libs/diffwiki-search` via `defineSearchProvider()` and register it in `SEARCH_PROVIDERS`; keep `libs/diffwiki-search/src/bm25.ts` free of Node, `@vscode/ripgrep`, and `diffwiki-core` runtime imports, and document server-only vs static-export availability in `docs/architecture/diffwiki-search.md`.
 - Place end-to-end test suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`) rather than inside `apps/*` package test directories.
@@ -33,7 +35,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 
 - Colocate unit and integration tests beside source files as `*.spec.ts`; place end-to-end suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`).
 - Add unit or integration tests only when they guard important invariants not already covered by E2E tests; never duplicate E2E coverage.
-- Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
+- Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf), phrased from the user's or client's perspective rather than internal function or implementation names.
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
 - Group test files into clear top-level sections using 80-column comment headers (`// fixtures`, `// unit`, `// integration`, `// e2e`, `// helpers`, followed by a space and hyphens through column 80; omit empty sections).
 - [Proposed] Assert tight latency bounds (such as `<= 2000ms` and zero `/api/*` requests) in precomputed static-export E2E tests to verify precomputation eliminates runtime lag.

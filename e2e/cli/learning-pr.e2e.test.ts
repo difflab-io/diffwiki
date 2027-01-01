@@ -163,8 +163,8 @@ afterEach(async () => {
 
 // e2e -------------------------------------------------------------------------
 
-describe('given a bare remote and stub ForgeAdapter', () => {
-  it('when an agent runs diffwiki draft create/update with --personal (or default), then changes write locally to user/<username> and open no learning PR', async () => {
+describe('given a contributor syncing personal drafts and shared topic learning PRs via CLI', () => {
+  it('when creating or updating drafts without a topic flag, then edits stay on the personal branch without opening a PR', async () => {
     // Act
     const created = await run([
       'draft',
@@ -196,7 +196,7 @@ describe('given a bare remote and stub ForgeAdapter', () => {
     expect(remoteHeads).not.toContain('learning/');
   });
 
-  it('when running diffwiki sync or bare diffwiki push with personal drafts, then commits push to origin/user/<username> and open no PR unless --pr is passed', async () => {
+  it('when syncing or pushing personal drafts, then commits sync to the personal remote branch with no PR unless --pr is requested', async () => {
     // Arrange
     await writeDraftArticle('team', 'recipes/personal-draft', {
       selector: { scope: 'personal' },
@@ -222,7 +222,7 @@ describe('given a bare remote and stub ForgeAdapter', () => {
     expect(withPr.prNumber).toBe(100);
   });
 
-  it('when pushing two learning sessions for topic recipes with --learning recipes, then one rolling PR updates with trailers', async () => {
+  it('when pushing multiple learning sessions for the same topic, then a single rolling PR accumulates commits with session trailers', async () => {
     // Arrange
     await fs.mkdir(path.join(entry.path, 'recipes', 'caching'), { recursive: true });
     await fs.writeFile(
@@ -271,7 +271,7 @@ describe('given a bare remote and stub ForgeAdapter', () => {
     expect(logText).toContain('Diffwiki-Session: sess-002');
   });
 
-  it('when a human commits to learning/recipes and an agent appends later, then human commits survive without force-push', async () => {
+  it('when a teammate commits to a learning topic before an agent appends, then the teammate commit survives without force-pushing', async () => {
     // Arrange: initial learning PR
     await writeDraftArticle('team', 'recipes/setup', {
       selector: { scope: 'learning', topic: 'recipes' },
@@ -329,7 +329,7 @@ describe('given a bare remote and stub ForgeAdapter', () => {
     expect(tree).toContain('recipes/agent-extra/index.md');
   });
 
-  it('when discarding an article from learning/recipes, then branch drops the article and closes if empty', async () => {
+  it('when discarding the last page from a learning PR, then the branch drops the page and closes the empty PR', async () => {
     // Arrange
     const written = await writeDraftArticle('team', 'recipes/disposable', {
       selector: { scope: 'learning', topic: 'recipes' },

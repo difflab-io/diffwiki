@@ -1,4 +1,4 @@
-import type { ForgeAdapter, WikiEntry } from 'diffwiki-core';
+import type { CoreServices, ForgeAdapter, WikiEntry } from 'diffwiki-core';
 import type { Context, MiddlewareHandler } from 'hono';
 import type { DraftService, HealthService, SearchService, WikiService } from './services';
 
@@ -24,6 +24,8 @@ export interface ApiServices {
 
 export interface ApiAppOptions extends Partial<ApiServices> {
   watchHeartbeatMs?: number;
+  /** Optional DI-composed core services container (for CLI, hosted Difflab, or tests). */
+  coreServices?: CoreServices;
   /** Optional auth middleware injected by hosted deployments (for example Difflab OAuth). */
   authMiddleware?: MiddlewareHandler<ApiEnv>;
   /** Optional actor resolver returning the authenticated user handle and teams for policy checks. */

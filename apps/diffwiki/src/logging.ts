@@ -22,7 +22,8 @@ export function configureCliLogging(argv: readonly string[] = process.argv): voi
   if (configured) return;
   const level = resolveCliLevel(argv);
   const logFilePath = path.join(diffwikiHome(), 'logs', 'diffwiki.log');
-  configureStderrAndFileLogging({ root: 'diffwiki', level, logFilePath });
+  const format = process.env.DIFFWIKI_LOG_FORMAT === 'jsonl' ? 'jsonl' : 'text';
+  configureStderrAndFileLogging({ root: 'diffwiki', level, logFilePath, format });
   configured = true;
 }
 

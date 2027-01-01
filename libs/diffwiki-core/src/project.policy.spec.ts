@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultCommandRunner } from './forge';
 import { evaluateContributionAccess, readProtectedProjectConfig } from './project';
-import { inspectRepoGovernance } from './governance';
+import { UserService } from './services/user';
 import { checkWikiWritable } from './wikis';
 
 // fixtures --------------------------------------------------------------------
@@ -21,7 +21,7 @@ afterEach(async () => {
 
 // integration -----------------------------------------------------------------
 
-describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
+describe('given a team wiki with contribution policies on its default branch', () => {
   let bareDir: string;
   let cloneDir: string;
 
@@ -63,7 +63,7 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
     await git(cloneDir, ['config', 'user.email', 'test@example.test']);
   });
 
-  it('when an unmerged branch edits diffwiki.yaml, then policy still reads origin/main', async () => {
+  it('when an unmerged branch edits diffwiki.yaml, then contribution checks still follow the protected default branch', async () => {
     // Arrange
     await git(cloneDir, ['checkout', '-b', 'user/mallory']);
     await fs.writeFile(
@@ -84,7 +84,7 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
     expect(cfg?.learning?.topics).toEqual({ recipes: ['recipes/**'] });
   });
 
-  it('when user is excluded from contributors, then write authorization rejects', async () => {
+  it('when a user is not listed in the contributor allowlist, then write access is denied', async () => {
     // Arrange
     const cfg = await readProtectedProjectConfig(cloneDir);
     const stubForge = {
@@ -132,7 +132,7 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
     expect(writableBob).toBe(false);
   });
 
-  it('when rulesets enable linear history on learning/** or block force-push on user/**, then inspectRepoGovernance flags errors', async () => {
+  it('when repository branch rulesets conflict with rolling learning merges or personal rebases, then policy inspection reports errors', async () => {
     // Arrange
     const runner = async (cmd: string, args: string[]) => {
       if (cmd === 'gh' && args[0] === 'api' && args[1]?.includes('/rulesets?')) {
@@ -189,19 +189,17 @@ describe('given a wiki with origin/main:diffwiki.yaml policy', () => {
     };
 
     // Act
-    const diagnostics = await inspectRepoGovernance(
-      {
-        slug: 'team-wiki',
-        repoRoot: cloneDir,
-        source: {
-          kind: 'remote',
-          remoteUrl: 'https://github.com/difflab-io/team-wiki.git',
-          forge: 'github',
-          defaultBranch: 'main',
-        },
+    const userService = UserService.create({ runner });
+    const diagnostics = await userService.inspectRepositoryPolicies({
+      slug: 'team-wiki',
+      repoRoot: cloneDir,
+      source: {
+        kind: 'remote',
+        remoteUrl: 'https://github.com/difflab-io/team-wiki.git',
+        forge: 'github',
+        defaultBranch: 'main',
       },
-      { runner },
-    );
+    });
 
     // Assert
     expect(diagnostics.some((d) => d.level === 'error' && d.message.includes('Require linear history'))).toBe(true);

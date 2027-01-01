@@ -2,7 +2,7 @@
 
 ## Overview
 
-`libs/diffwiki-core/src/git.ts` provides low-level Git plumbing and inspection wrappers (`gitRevParse`, `gitShow`, `gitLsTree`, `cloneRepo`, `pullFastForward`, `upstreamStatus`, `isLinkedWorktree`, `isRepoDirtyOrUnpushed`, `fileTimestamps`) plus a SHA/ref-keyed file timestamp cache (`invalidateTimestampCache`).
+`libs/diffwiki-core/src/git.ts` delegates generic Git plumbing to [`@diffwiki/tsutils/server/gitx`](../tsutils.md) (`gitRevParse`, `gitShow`, `gitLsTree`, `readLocalGitUserProfile`, `fileTimestamps`, `invalidateTimestampCache`) and maps `GitCommandError` into `DiffwikiError` for `cloneRepo` and `pullFastForward`.
 
 ## Requirement
 

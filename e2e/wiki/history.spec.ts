@@ -134,7 +134,7 @@ function restoreFixture(): void {
 
 // e2e -------------------------------------------------------------------------
 
-test.describe('given a seeded wiki with multi-commit renamed page history and .meta/records', () => {
+test.describe('given a reader inspecting a page with renamed commit history and provenance records', () => {
   let shas: { sha1: string; sha2: string; sha3: string };
 
   test.beforeAll(() => {
@@ -145,7 +145,7 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     restoreFixture();
   });
 
-  test('when opening the dedicated /meta provenance route and stepping through commits in the overlay History sidebar, then all meta records and subheadings flow inline with > meta breadcrumb and survive reload', async ({
+  test('when opening the provenance view and stepping through past versions in the History sidebar, then records flow inline with a meta breadcrumb and survive reload', async ({
     page,
     request,
   }) => {
