@@ -32,6 +32,8 @@ import type {
   WikiTree,
 } from 'diffwiki-core';
 
+// types -----------------------------------------------------------------------
+
 export type {
   Audience,
   DiscardResult,

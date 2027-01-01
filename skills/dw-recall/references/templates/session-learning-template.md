@@ -1,17 +1,19 @@
 ---
 shape: session-learning
 category: meta
-purpose: Reusable takeaway extracted from a live session with verbatim dialogue and focused diffs.
+purpose: Reusable takeaway extracted from a live session with causal Before -> Feedback -> After evidence.
 ---
 
 <!--
 SELF-CONTAINED & SCANNABLE CHECKLIST:
-- Reader was NOT in the session: include brief project and trigger context in the table.
+- Reader was NOT in the session: follow strict causal order in ## Context:
+  1. What existed (Before): the exact code, report, command output, or screenshot (`![Before](../artifacts/before.png)`) the user reacted to.
+  2. Feedback / Conversation: one blockquote per turn, bold speaker labels, preserve exact wording (light typo fixes and `[...]` trimming allowed; never paraphrase), <=4 turns.
+  3. What changed (After): focused `diff` or `After` code/report/screenshot (`![After](../artifacts/after.png)`).
 - Metadata in table (<=5 rows), never jammed into prose paragraphs.
-- Dialogue: one blockquote per turn, bold speaker labels, preserve exact wording (light typo fixes and `[...]` noise trimming allowed; never paraphrase), <=4 turns.
 - Code: `file:lines` header, real lang tag or `diff`, <=20 lines (+/-3 lines context).
-- Excerpts: `**Source:**` line -> `>` blockquote (<=15 lines) -> optional `*Relevance:*`.
-- References: real external URLs or published wiki article paths only. Never link `.meta/local/`, `.meta/attachments/`, or other wikis; keep local session IDs as inline code in the table.
+- Lightweight visual/text evidence belongs in Git-tracked `../artifacts/<file>` (never gitignored `../attachments/` or `../local/`).
+- References: real external URLs, `../artifacts/<file>`, or published wiki article paths (relative from `.meta/records/`) only.
 -->
 
 ## Summary
@@ -26,15 +28,27 @@ One to two sentences stating what triggered this learning and the rule or patter
 
 ## Context
 
+### What existed (Before)
+
+`path/to/file.ts:42-51`
+
+```ts
+// Exact code, report excerpt, or agent proposal the user was looking at (<=20 lines)
+```
+
+<!-- Optional lightweight visual artifact stored in `<slug>/.meta/artifacts/`:
+![Before state](../artifacts/before.png)
+-->
+
 ### Conversation
 
 > **User:**
-> Verbatim user request or correction (light typo fixes and `[...]` trimming allowed; never paraphrase).
+> Verbatim user request or correction reacting to the state above (light typo fixes and `[...]` trimming allowed; never paraphrase).
 
 > **Agent (unverified):**
 > Short verbatim reply only when needed to understand the next turn.
 
-### Code change
+### What changed (After)
 
 `path/to/file.ts:42-51`
 
@@ -42,6 +56,10 @@ One to two sentences stating what triggered this learning and the rule or patter
 - prior or faulty implementation
 + corrected implementation
 ```
+
+<!-- Optional updated visual or report artifact stored in `<slug>/.meta/artifacts/`:
+![After state](../artifacts/after.png)
+-->
 
 ## Implication
 

@@ -36,6 +36,11 @@ export function createDocRoutes(wikiService: WikiService, options: DocRoutesOpti
       return handleHistoryRoute(c, wikiService, wiki, slug);
     }
 
+    const artifactMatch = /^(?:(.+)\/)?meta\/artifacts\/(.+)$/.exec(tail);
+    if (artifactMatch) {
+      return handleMetaArtifactRoute(c, wikiService, options, wiki, artifactMatch[1] ?? '', artifactMatch[2] ?? '');
+    }
+
     if (tail === 'meta' || tail.endsWith('/meta')) {
       const slug = tail === 'meta' ? '' : tail.slice(0, -'/meta'.length);
       return handleMetaRoute(c, wikiService, options, wiki, slug);
@@ -117,7 +122,8 @@ async function handleMetaRoute(
     const selector = parseMetaDraftSelector(c);
     if (selector && options.draftService) {
       const actor = await options.resolveActor?.(c);
-      const res = await options.draftService.readDraftMeta(wiki, slug, selector, actor);
+      const artifactQuery = buildMetaArtifactQuery(c);
+      const res = await options.draftService.readDraftMeta(wiki, slug, selector, actor, artifactQuery);
       c.header('cache-control', 'no-store');
       return c.json(res);
     }
@@ -130,6 +136,62 @@ async function handleMetaRoute(
     if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
     throw err;
   }
+}
+
+async function handleMetaArtifactRoute(
+  c: Context<ApiEnv>,
+  wikiService: WikiService,
+  options: DocRoutesOptions,
+  wiki: string,
+  slug: string,
+  artifactPath: string,
+) {
+  if (wikiService.isStatic()) {
+    return c.json({ error: 'Provenance artifacts are disabled in static mode' }, 403);
+  }
+  try {
+    const rev = c.req.query('rev')?.trim();
+    const selector = rev ? null : parseMetaDraftSelector(c);
+    const artifact =
+      selector && options.draftService
+        ? await options.draftService.readDraftMetaArtifact(
+            wiki,
+            slug,
+            artifactPath,
+            selector,
+            await options.resolveActor?.(c),
+          )
+        : await wikiService.readPageMetaArtifact(wiki, slug, artifactPath, {
+            ...(rev ? { ref: rev } : {}),
+            allowDiskFallback: !rev,
+          });
+    if (!artifact) return c.json({ error: 'Not found' }, 404);
+    const cacheControl = rev && !artifact.fromDisk ? 'public, max-age=31536000, immutable' : 'no-store';
+    const body = new Uint8Array(artifact.bytes.byteLength);
+    body.set(artifact.bytes);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'content-type': artifact.contentType,
+        'cache-control': cacheControl,
+        'x-content-type-options': 'nosniff',
+      },
+    });
+  } catch (err) {
+    if (err instanceof WikiNotFoundError) return c.json({ error: err.message }, 404);
+    if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
+    throw err;
+  }
+}
+
+function buildMetaArtifactQuery(c: Context<ApiEnv>): string | undefined {
+  const params = new URLSearchParams();
+  for (const key of ['rev', 'draft', 'pr', 'branch']) {
+    const val = c.req.query(key)?.trim();
+    if (val) params.set(key, val);
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : undefined;
 }
 
 function parseMetaDraftSelector(c: Context<ApiEnv>): DraftSelector | null {

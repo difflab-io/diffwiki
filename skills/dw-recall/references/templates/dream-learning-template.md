@@ -9,8 +9,8 @@ SELF-CONTAINED & SCANNABLE CHECKLIST:
 - Never write "Not repeated; see linked record." Carry forward the load-bearing quote and snippet inline.
 - Metadata in table (<=5 rows), never jammed into prose.
 - Quote triggering evidence verbatim (`> **User:**` or `**Source:**`).
-- Show focused Before/After or `diff` snippet (<=20 lines) with file path header.
-- References: real external URLs or published wiki article links only. Never link gitignored `.meta/local/` or broken sibling `.meta/` files.
+- Show causal Before -> Feedback -> After: triggering evidence, focused `diff` snippet (<=20 lines) with file path header, and optional `../artifacts/<file>` screenshots.
+- References: real external URLs, Git-tracked `../artifacts/<file>`, or published wiki article links only. Never link gitignored `.meta/local/` or broken sibling `.meta/` files.
 -->
 
 ## Summary

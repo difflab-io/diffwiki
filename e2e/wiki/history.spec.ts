@@ -42,7 +42,18 @@ function seedHistoryWiki(): { sha1: string; sha2: string; sha3: string } {
   git(repoDir, ['commit', '-m', 'docs(setup): move setup under recipes (#12)']);
   const sha2 = git(repoDir, ['rev-parse', 'HEAD']);
 
-  // Commit 3: update prose + add PR learning record
+  // Commit 3: update prose + add PR learning record with Before/Feedback/After, code diff, and .meta/artifacts/
+  fs.mkdirSync(path.join(repoDir, 'recipes', 'setup', '.meta', 'artifacts'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoDir, 'recipes', 'setup', '.meta', 'artifacts', 'verification-after.svg'),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80" viewBox="0 0 320 80"><rect width="320" height="80" rx="8" fill="#0f172a"/><text x="20" y="46" fill="#38bdf8" font-family="monospace" font-size="16">Setup Verified: 3/3 checks</text></svg>\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(repoDir, 'recipes', 'setup', '.meta', 'artifacts', 'report.md'),
+    '# Setup Verification Report\n\nAll 3 smoke checks passed.\n',
+    'utf8',
+  );
   fs.writeFileSync(
     path.join(repoDir, 'recipes', 'setup', 'index.md'),
     '---\ntitle: Setup Recipe\ntags: [setup, recipe]\n---\n\n# Setup Recipe\n\nLatest updated prose from commit three.\n',
@@ -50,7 +61,43 @@ function seedHistoryWiki(): { sha1: string; sha2: string; sha3: string } {
   );
   fs.writeFileSync(
     path.join(repoDir, 'recipes', 'setup', '.meta', 'records', '20261224-pr-review.md'),
-    '---\ntitle: PR Review Clarification\nkind: pr-learning\nwiki: hist-kb\ncaptured_at: "2026-12-24T00:00:00.000Z"\n---\n\n## Review notes\n\nReviewer clarified recipe steps in PR #15.\n',
+    [
+      '---',
+      'title: PR Review Clarification',
+      'kind: pr-learning',
+      'wiki: hist-kb',
+      'captured_at: "2026-12-24T00:00:00.000Z"',
+      '---',
+      '',
+      '## Summary',
+      '',
+      'Reviewer clarified recipe steps in PR #15 and added verified output proof.',
+      '',
+      '| Field | Value |',
+      '| --- | --- |',
+      '| **Project** | `difflab-io/hist-kb` |',
+      '| **PR** | PR #15 |',
+      '',
+      '## Context',
+      '',
+      '### Review notes',
+      '',
+      '> **Reviewer (@alice):**',
+      '> Show the exact config diff and attach the verification output.',
+      '',
+      '`recipes/setup.ts:12-20`',
+      '',
+      '```diff',
+      '- const retries = 0;',
+      '+ const retries = 3;',
+      '```',
+      '',
+      '![Verified setup output](../artifacts/verification-after.svg)',
+      '',
+      '## References',
+      '',
+      '- [Full verification report](../artifacts/report.md)',
+    ].join('\n'),
     'utf8',
   );
   git(repoDir, ['add', '-A']);
@@ -128,7 +175,21 @@ test.describe('given a seeded wiki with multi-commit renamed page history and .m
     await expect(page.getByTestId('meta-record-view')).toContainText('Seed Session Evidence');
     await expect(page.getByTestId('meta-record-view')).toContainText('Verbatim evidence captured in commit one.');
     await expect(page.getByTestId('meta-record-view')).toContainText('PR Review Clarification');
-    await expect(page.getByTestId('meta-record-view')).toContainText('Reviewer clarified recipe steps in PR #15.');
+    await expect(page.getByTestId('meta-record-view')).toContainText('Reviewer clarified recipe steps in PR #15');
+    // Verify folded CodeBlock filename header + non-empty code content + embedded .meta/artifacts/ SVG image
+    const codeBlock = page.locator('[data-testid="meta-record-view"] [data-code-block]').first();
+    await expect(codeBlock).toBeVisible();
+    await expect(codeBlock).toContainText('recipes/setup.ts:12-20');
+    await expect(codeBlock).toContainText('const retries = 3;');
+    const artifactImg = page.locator('[data-testid="meta-record-view"] img[alt="Verified setup output"]');
+    await expect(artifactImg).toBeVisible();
+    await expect(async () => {
+      const loaded = await artifactImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
+      expect(loaded).toBe(true);
+    }).toPass();
+    const reportRes = await request.get(`/api/doc/${HIST_SLUG}/recipes/setup/meta/artifacts/report.md`);
+    expect(reportRes.status()).toBe(200);
+    expect(await reportRes.text()).toContain('All 3 smoke checks passed.');
     const toc = page.locator('aside[aria-label="Page context"] nav[aria-label="Table of contents"]');
     await expect(toc).toContainText('Seed Session Evidence');
     await expect(toc).toContainText('Session quote');

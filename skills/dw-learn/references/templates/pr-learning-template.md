@@ -1,16 +1,17 @@
 ---
 shape: pr-learning
 category: meta
-purpose: Human PR, MR, or plan-revision review feedback with verbatim comments and focused diffs.
+purpose: Human PR, MR, or plan-revision review feedback with causal Before -> Review -> After evidence.
 ---
 
 <!--
 SELF-CONTAINED & SCANNABLE CHECKLIST:
-- Reader was NOT on the PR: include repo, PR/revision, and trigger in the table.
-- Copy human reviewer comments verbatim (exclude AI review comments); <=4 turns per snippet.
-- Dialogue: one blockquote per turn, bold speaker labels (`**Reviewer (@handle):**`, `**Author (@handle):**`).
-- Code: `file:lines` header, single `diff` fence (or labeled Before/After with real lang tags), <=20 lines (+/-3 lines context).
-- References: real PR, commit, or published wiki links only. Never link `.meta/local/` or `.meta/attachments/`.
+- Reader was NOT on the PR: follow strict causal order in ## Context:
+  1. What existed (Before): exact code, test, or plan excerpt under review (so the reviewer's comment has full context).
+  2. Review thread: verbatim human reviewer comment (exclude AI review comments), one blockquote per turn, bold speaker labels (`**Reviewer (@handle):**`, `**Author (@handle):**`), <=4 turns.
+  3. What changed (After): focused `diff` or `After` code/screenshot (`![After](../artifacts/after.png)`), <=20 lines (+/-3 lines context).
+- Lightweight visual/text evidence belongs in Git-tracked `../artifacts/<file>` (never gitignored `../attachments/` or `../local/`).
+- References: real PR, commit, `../artifacts/<file>`, or published wiki links only.
 -->
 
 ## Summary
@@ -25,6 +26,14 @@ One to two sentences stating the human review feedback and the resulting enginee
 
 ## Context
 
+### Code or plan under review (Before)
+
+`path/to/file.ts:18-30`
+
+```ts
+// Exact snippet the reviewer commented on (<=20 lines)
+```
+
 ### Review thread
 
 > **Reviewer (@handle):**
@@ -33,7 +42,7 @@ One to two sentences stating the human review feedback and the resulting enginee
 > **Author (@handle):**
 > Short verbatim reply only when needed for context.
 
-### Code change
+### Resolution (After)
 
 `path/to/file.ts:18-30`
 

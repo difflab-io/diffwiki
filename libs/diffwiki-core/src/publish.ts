@@ -41,41 +41,14 @@ const MAX_RECONCILE_RETRIES = 3;
  * personal branches untouched.
  */
 export async function publishPage(wiki: string, slug: string, opts?: PublishPageOptions): Promise<PublishPageResult> {
-  const entry = await findWiki(wiki);
-  if (!entry) throw new WikiNotFoundError(wiki);
-  assertWikiWritable(entry, 'publish');
-
   const runner = opts?.runner ?? defaultCommandRunner;
-  const policy = await checkWikiWritePolicy(entry, { forge: opts?.forge, runner, actor: opts?.actor });
-  if (!policy.allowed) {
-    throw new DiffwikiError(policy.reason ?? `publish denied by origin/main:diffwiki.yaml policy for "${entry.slug}"`);
-  }
-
+  const entry = await requirePublishableWiki(wiki, opts, runner);
   const cleanSlug = normaliseSlug(slug);
   const baseBranch = entry.source.defaultBranch ?? 'main';
-  const hasRemote = Boolean(entry.source.remoteUrl);
-  const forge = hasRemote ? (opts?.forge ?? resolveForge(entry.source.remoteUrl!, runner)) : undefined;
-  if (forge) await forge.ensureAvailable();
+  const forge = await preparePublishRemote(entry, opts?.forge, runner);
+  const { baseRef, baseSha } = await resolvePublishBase(entry, baseBranch, Boolean(forge), runner);
 
-  if (hasRemote) {
-    await runGitChecked(entry.repoRoot, ['fetch', '--prune', 'origin'], runner);
-  }
-
-  const baseRef = hasRemote
-    ? `refs/remotes/origin/${baseBranch}`
-    : (await gitRevParse(entry.repoRoot, `refs/heads/${baseBranch}`, runner))
-      ? `refs/heads/${baseBranch}`
-      : 'HEAD';
-  const baseSha = await gitRevParse(entry.repoRoot, baseRef, runner);
-  if (!baseSha) {
-    throw new DiffwikiError(`unable to resolve base ref "${baseRef}" for wiki "${entry.slug}"`);
-  }
-
-  // Ambiguity check when caller did not specify an explicit selector.
-  if (!opts?.selector) {
-    await assertUnambiguousPublish(entry.slug, cleanSlug, forge, runner);
-  }
-
+  if (!opts?.selector) await assertUnambiguousPublish(entry.slug, cleanSlug, forge, runner);
   const resolved = await resolveDraftRef(entry.slug, opts?.selector, { forge, runner });
   const repoRelDir = joinPosix(entry.subPath === '.' ? '' : entry.subPath, cleanSlug);
   const filesToPublish = await collectPublishFiles(
@@ -97,7 +70,6 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
     baseRef,
     runner,
   );
-
   await ensureGitIdentity(entry.repoRoot, runner);
   const commitMsg = opts?.message?.trim() || `docs(${cleanSlug || entry.slug}): publish page`;
   const publishCommitSha = await createSinglePageCommit(
@@ -109,8 +81,7 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
     runner,
   );
 
-  // Local-only wiki (no remote): advance local baseBranch directly.
-  if (!hasRemote || !forge) {
+  if (!forge) {
     return publishLocally({
       entry,
       cleanSlug,
@@ -121,35 +92,114 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
       runner,
     });
   }
+  return publishRemotely({
+    entry,
+    cleanSlug,
+    baseBranch,
+    repoRelDir,
+    sourceBranch: resolved.branch,
+    indexEntry,
+    publishCommitSha,
+    brokenLinkWarnings,
+    forge,
+    runner,
+  });
+}
 
-  // Remote-linked wiki: push ephemeral publish/<slug> branch and open PR -> main.
-  const suffix = crypto.randomBytes(3).toString('hex');
-  const safeSlug = slugify(cleanSlug.replace(/\//g, '-')) || 'page';
-  const publishBranch = `publish/${safeSlug}-${suffix}`;
+// helpers ---------------------------------------------------------------------
+
+async function requirePublishableWiki(
+  wiki: string,
+  opts: PublishPageOptions | undefined,
+  runner: CommandRunner,
+): Promise<WikiEntry> {
+  const entry = await findWiki(wiki);
+  if (!entry) throw new WikiNotFoundError(wiki);
+  assertWikiWritable(entry, 'publish');
+  const policy = await checkWikiWritePolicy(entry, { forge: opts?.forge, runner, actor: opts?.actor });
+  if (!policy.allowed) {
+    throw new DiffwikiError(policy.reason ?? `publish denied by origin/main:diffwiki.yaml policy for "${entry.slug}"`);
+  }
+  return entry;
+}
+
+async function preparePublishRemote(
+  entry: WikiEntry,
+  explicitForge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<ForgeAdapter | undefined> {
+  if (!entry.source.remoteUrl) return undefined;
+  const forge = explicitForge ?? resolveForge(entry.source.remoteUrl, runner);
+  await forge.ensureAvailable();
+  await runGitChecked(entry.repoRoot, ['fetch', '--prune', 'origin'], runner);
+  return forge;
+}
+
+async function resolvePublishBase(
+  entry: Pick<WikiEntry, 'slug' | 'repoRoot'>,
+  baseBranch: string,
+  hasRemote: boolean,
+  runner: CommandRunner,
+): Promise<{ baseRef: string; baseSha: string }> {
+  let baseRef = `refs/remotes/origin/${baseBranch}`;
+  if (!hasRemote) {
+    baseRef = (await gitRevParse(entry.repoRoot, `refs/heads/${baseBranch}`, runner))
+      ? `refs/heads/${baseBranch}`
+      : 'HEAD';
+  }
+  const baseSha = await gitRevParse(entry.repoRoot, baseRef, runner);
+  if (!baseSha) throw new DiffwikiError(`unable to resolve base ref "${baseRef}" for wiki "${entry.slug}"`);
+  return { baseRef, baseSha };
+}
+
+async function publishRemotely(ctx: {
+  entry: WikiEntry;
+  cleanSlug: string;
+  baseBranch: string;
+  repoRelDir: string;
+  sourceBranch: string;
+  indexEntry?: StagedBlobFile;
+  publishCommitSha: string;
+  brokenLinkWarnings: string[];
+  forge: ForgeAdapter;
+  runner: CommandRunner;
+}): Promise<PublishPageResult> {
+  const {
+    entry,
+    cleanSlug,
+    baseBranch,
+    repoRelDir,
+    sourceBranch,
+    indexEntry,
+    publishCommitSha,
+    brokenLinkWarnings,
+    forge,
+    runner,
+  } = ctx;
+  const publishBranch = `publish/${slugify(cleanSlug.replace(/\//g, '-')) || 'page'}-${crypto.randomBytes(3).toString('hex')}`;
   await runGitChecked(entry.repoRoot, ['push', 'origin', `${publishCommitSha}:refs/heads/${publishBranch}`], runner);
 
+  const pageTitle = (indexEntry ? parseArticle(indexEntry.content.toString('utf8')).title : '') || cleanSlug;
   const pr = await forge.createChangeRequest({
     headBranch: publishBranch,
     baseBranch,
-    title: `publish(${cleanSlug || entry.slug}): ${indexEntry ? parseArticle(indexEntry.content.toString('utf8')).title || cleanSlug : cleanSlug}`,
-    body: `Single-page publish of \`${cleanSlug || 'index'}\` from \`${resolved.branch}\` into \`${baseBranch}\`.`,
+    title: `publish(${cleanSlug || entry.slug}): ${pageTitle}`,
+    body: `Single-page publish of \`${cleanSlug || 'index'}\` from \`${sourceBranch}\` into \`${baseBranch}\`.`,
   });
 
-  // Attempt to squash-merge on the remote. Protected repos requiring review stay `pending-review`.
   try {
     await forge.squashMergeChangeRequest({ number: pr.number });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
     log.info('publish PR requires review or checks before merge', {
       wiki: entry.slug,
       slug: cleanSlug,
       prNumber: pr.number,
-      detail,
+      detail: err instanceof Error ? err.message : String(err),
     });
     return {
       wiki: entry.slug,
       slug: cleanSlug,
-      sourceBranch: resolved.branch,
+      sourceBranch,
       prNumber: pr.number,
       prUrl: pr.url,
       status: 'pending-review',
@@ -159,19 +209,10 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
     };
   }
 
-  // Cleanup ephemeral publish/* branch (ignore failure if delete_branch_on_merge already deleted it).
   await runGit(entry.repoRoot, ['push', 'origin', '--delete', publishBranch], runner);
   await runGitChecked(entry.repoRoot, ['fetch', '--prune', 'origin'], runner);
+  await syncLocalBaseRef(entry.repoRoot, baseBranch, runner);
 
-  const newOriginBaseSha = await gitRevParse(entry.repoRoot, `refs/remotes/origin/${baseBranch}`, runner);
-  if (newOriginBaseSha) {
-    const cur = await currentShortBranch(entry.repoRoot, runner);
-    if (cur !== baseBranch) {
-      await runGit(entry.repoRoot, ['update-ref', `refs/heads/${baseBranch}`, newOriginBaseSha], runner);
-    }
-  }
-
-  // Reconcile ALL affected open learning/* PRs touching `<slug>/` by merging origin/<baseBranch> forward.
   const reconciledLearningBranches = await reconcileAffectedLearningPrs(
     entry,
     baseBranch,
@@ -180,8 +221,6 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
     forge,
     runner,
   );
-
-  // Rebase the publisher's personal user/<username> branch onto origin/<baseBranch> (never touch user/<other>).
   const rebasedPersonalBranch = await rebasePersonalBranchOnto(
     entry,
     baseBranch,
@@ -202,7 +241,7 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
   return {
     wiki: entry.slug,
     slug: cleanSlug,
-    sourceBranch: resolved.branch,
+    sourceBranch,
     prNumber: pr.number,
     prUrl: pr.url,
     status: 'published',
@@ -212,7 +251,14 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
   };
 }
 
-// helpers ---------------------------------------------------------------------
+async function syncLocalBaseRef(repoRoot: string, baseBranch: string, runner: CommandRunner): Promise<void> {
+  const newOriginBaseSha = await gitRevParse(repoRoot, `refs/remotes/origin/${baseBranch}`, runner);
+  if (!newOriginBaseSha) return;
+  const cur = await currentShortBranch(repoRoot, runner);
+  if (cur !== baseBranch) {
+    await runGit(repoRoot, ['update-ref', `refs/heads/${baseBranch}`, newOriginBaseSha], runner);
+  }
+}
 
 async function assertUnambiguousPublish(
   wikiSlug: string,
@@ -491,86 +537,131 @@ async function reconcileAffectedLearningPrs(
   const reconciled: string[] = [];
 
   for (const pr of openPrs) {
-    const branch = pr.headBranch;
-    const remoteBranchRef = `refs/remotes/origin/${branch}`;
-    if (!(await gitRevParse(entry.repoRoot, remoteBranchRef, runner))) continue;
-
-    // Check whether this learning PR actually touches `repoRelDir`.
-    const diffArgs = ['diff', '--name-only', `${originBaseRef}...${remoteBranchRef}`];
-    if (repoRelDir) diffArgs.push('--', repoRelDir);
-    const diffRes = await runGit(entry.repoRoot, diffArgs, runner);
-    if (diffRes.exitCode !== 0 || !diffRes.stdout.trim()) continue;
-
-    const worktreePath = await ensureManagedWorktree(entry, branch, { runner });
-    await ensureGitIdentity(worktreePath, runner);
-
-    for (let attempt = 1; attempt <= MAX_RECONCILE_RETRIES; attempt++) {
-      await runGitChecked(worktreePath, ['fetch', '--prune', 'origin'], runner);
-      await runGit(worktreePath, ['merge', '--ff-only', remoteBranchRef], runner);
-
-      // Fast-forward-safe merge of origin/<baseBranch> into learning/<topic>, resolving `<slug>/` to published main.
-      const mergeRes = await runGit(worktreePath, ['merge', '--no-commit', '--no-ff', originBaseRef], runner);
-      if (mergeRes.exitCode !== 0) {
-        // Resolve conflicts inside `<repoRelDir>/` strictly to `origin/<baseBranch>` (published truth).
-        const unmerged = await runGit(worktreePath, ['diff', '--name-only', '--diff-filter=U'], runner);
-        const conflictFiles = unmerged.stdout
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        const outsideSlug = conflictFiles.filter(
-          (f) => repoRelDir && !f.startsWith(`${repoRelDir}/`) && f !== repoRelDir,
-        );
-        if (outsideSlug.length > 0) {
-          await runGit(worktreePath, ['merge', '--abort'], runner);
-          log.warn('skipped reconciling learning branch due to unrelated conflicts', {
-            branch,
-            outsideSlug,
-          });
-          break;
-        }
-      }
-
-      // Explicitly force `<repoRelDir>/` in the merge result to match `origin/<baseBranch>` so `<slug>/` drops from PR diff!
-      if (repoRelDir) {
-        await runGit(worktreePath, ['rm', '-rf', '--ignore-unmatch', '--', repoRelDir], runner);
-        await fs.rm(path.join(worktreePath, repoRelDir), { recursive: true, force: true });
-        await runGitChecked(worktreePath, ['checkout', originBaseRef, '--', repoRelDir], runner);
-      }
-
-      const mergeHeadCheck = await runGit(worktreePath, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], runner);
-      const hasStaged = (await runGit(worktreePath, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
-      if (mergeHeadCheck.exitCode === 0 || hasStaged) {
-        await runGitChecked(
-          worktreePath,
-          ['commit', '-m', `chore(reconcile): drop published ${cleanSlug || 'index'} from ${branch}`],
-          runner,
-        );
-      }
-
-      // Fast-forward push (NEVER bare force-push on learning/**!)
-      const pushRes = await runGit(worktreePath, ['push', 'origin', `HEAD:refs/heads/${branch}`], runner);
-      if (pushRes.exitCode === 0) {
-        reconciled.push(branch);
-        // If zero files differ from origin/<baseBranch>, close the now-empty learning PR cleanly.
-        const remaining = await runGit(worktreePath, ['diff', '--name-only', `${originBaseRef}...HEAD`], runner);
-        const remainingFiles = remaining.stdout
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (remainingFiles.length === 0) {
-          await forge.closeChangeRequest({ number: pr.number, deleteBranch: true }).catch(() => undefined);
-          await pruneManagedWorktree(entry, branch, { runner });
-        }
-        break;
-      }
-
-      if (attempt === MAX_RECONCILE_RETRIES) {
-        log.warn('reconciliation push exhausted retries for learning branch', { branch, stderr: pushRes.stderr });
-      }
-    }
+    const ok = await reconcileSingleLearningPr({
+      entry,
+      prNumber: pr.number,
+      branch: pr.headBranch,
+      originBaseRef,
+      repoRelDir,
+      cleanSlug,
+      forge,
+      runner,
+    });
+    if (ok) reconciled.push(pr.headBranch);
   }
 
   return reconciled;
+}
+
+async function reconcileSingleLearningPr(ctx: {
+  entry: WikiEntry;
+  prNumber: number;
+  branch: string;
+  originBaseRef: string;
+  repoRelDir: string;
+  cleanSlug: string;
+  forge: ForgeAdapter;
+  runner: CommandRunner;
+}): Promise<boolean> {
+  const { entry, prNumber, branch, originBaseRef, repoRelDir, cleanSlug, forge, runner } = ctx;
+  const remoteBranchRef = `refs/remotes/origin/${branch}`;
+  if (!(await gitRevParse(entry.repoRoot, remoteBranchRef, runner))) return false;
+
+  const diffArgs = ['diff', '--name-only', `${originBaseRef}...${remoteBranchRef}`];
+  if (repoRelDir) diffArgs.push('--', repoRelDir);
+  const diffRes = await runGit(entry.repoRoot, diffArgs, runner);
+  if (diffRes.exitCode !== 0 || !diffRes.stdout.trim()) return false;
+
+  const worktreePath = await ensureManagedWorktree(entry, branch, { runner });
+  await ensureGitIdentity(worktreePath, runner);
+
+  for (let attempt = 1; attempt <= MAX_RECONCILE_RETRIES; attempt++) {
+    const merged = await mergePublishedSlugIntoLearning(
+      worktreePath,
+      branch,
+      remoteBranchRef,
+      originBaseRef,
+      repoRelDir,
+      cleanSlug,
+      runner,
+    );
+    if (!merged) return false;
+
+    // Fast-forward push (NEVER bare force-push on learning/**!)
+    const pushRes = await runGit(worktreePath, ['push', 'origin', `HEAD:refs/heads/${branch}`], runner);
+    if (pushRes.exitCode === 0) {
+      await closeLearningPrIfEmpty(entry, worktreePath, branch, prNumber, originBaseRef, forge, runner);
+      return true;
+    }
+    if (attempt === MAX_RECONCILE_RETRIES) {
+      log.warn('reconciliation push exhausted retries for learning branch', { branch, stderr: pushRes.stderr });
+    }
+  }
+  return false;
+}
+
+async function mergePublishedSlugIntoLearning(
+  worktreePath: string,
+  branch: string,
+  remoteBranchRef: string,
+  originBaseRef: string,
+  repoRelDir: string,
+  cleanSlug: string,
+  runner: CommandRunner,
+): Promise<boolean> {
+  await runGitChecked(worktreePath, ['fetch', '--prune', 'origin'], runner);
+  await runGit(worktreePath, ['merge', '--ff-only', remoteBranchRef], runner);
+
+  const mergeRes = await runGit(worktreePath, ['merge', '--no-commit', '--no-ff', originBaseRef], runner);
+  if (mergeRes.exitCode !== 0) {
+    const unmerged = await runGit(worktreePath, ['diff', '--name-only', '--diff-filter=U'], runner);
+    const conflictFiles = unmerged.stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const outsideSlug = conflictFiles.filter((f) => repoRelDir && !f.startsWith(`${repoRelDir}/`) && f !== repoRelDir);
+    if (outsideSlug.length > 0) {
+      await runGit(worktreePath, ['merge', '--abort'], runner);
+      log.warn('skipped reconciling learning branch due to unrelated conflicts', { branch, outsideSlug });
+      return false;
+    }
+  }
+
+  if (repoRelDir) {
+    await runGit(worktreePath, ['rm', '-rf', '--ignore-unmatch', '--', repoRelDir], runner);
+    await fs.rm(path.join(worktreePath, repoRelDir), { recursive: true, force: true });
+    await runGitChecked(worktreePath, ['checkout', originBaseRef, '--', repoRelDir], runner);
+  }
+
+  const mergeHeadCheck = await runGit(worktreePath, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], runner);
+  const hasStaged = (await runGit(worktreePath, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
+  if (mergeHeadCheck.exitCode === 0 || hasStaged) {
+    await runGitChecked(
+      worktreePath,
+      ['commit', '-m', `chore(reconcile): drop published ${cleanSlug || 'index'} from ${branch}`],
+      runner,
+    );
+  }
+  return true;
+}
+
+async function closeLearningPrIfEmpty(
+  entry: WikiEntry,
+  worktreePath: string,
+  branch: string,
+  prNumber: number,
+  originBaseRef: string,
+  forge: ForgeAdapter,
+  runner: CommandRunner,
+): Promise<void> {
+  const remaining = await runGit(worktreePath, ['diff', '--name-only', `${originBaseRef}...HEAD`], runner);
+  const remainingFiles = remaining.stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (remainingFiles.length > 0) return;
+  await forge.closeChangeRequest({ number: prNumber, deleteBranch: true }).catch(() => undefined);
+  await pruneManagedWorktree(entry, branch, { runner });
 }
 
 async function rebasePersonalBranchOnto(

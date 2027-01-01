@@ -12,6 +12,7 @@ import {
   parseArticle,
   publishPage,
   readPageAtRef,
+  readPageMetaArtifact,
   readPageMetaRecords,
   resolveDraftRef,
   resolvePage,
@@ -22,6 +23,7 @@ import {
   type DraftListResult,
   type DraftSelector,
   type ForgeAdapter,
+  type MetaArtifactData,
   type PageData,
   type PageMetaRecordsResult,
   type PublishPageResult,
@@ -70,6 +72,7 @@ export interface DraftServiceOptions {
   readonly listDrafts?: typeof listDrafts;
   readonly resolveDraftRef?: typeof resolveDraftRef;
   readonly readPageAtRef?: typeof readPageAtRef;
+  readonly readPageMetaArtifact?: typeof readPageMetaArtifact;
   readonly readPageMetaRecords?: typeof readPageMetaRecords;
   readonly resolvePage?: typeof resolvePage;
   readonly writeDraftArticle?: typeof writeDraftArticle;
@@ -92,6 +95,7 @@ export class DraftService {
   private readonly listDraftsFn: typeof listDrafts;
   private readonly resolveDraftRefFn: typeof resolveDraftRef;
   private readonly readPageAtRefFn: typeof readPageAtRef;
+  private readonly readPageMetaArtifactFn: typeof readPageMetaArtifact;
   private readonly readPageMetaRecordsFn: typeof readPageMetaRecords;
   private readonly resolvePageFn: typeof resolvePage;
   private readonly writeDraftArticleFn: typeof writeDraftArticle;
@@ -112,6 +116,7 @@ export class DraftService {
     this.listDraftsFn = options.listDrafts ?? listDrafts;
     this.resolveDraftRefFn = options.resolveDraftRef ?? resolveDraftRef;
     this.readPageAtRefFn = options.readPageAtRef ?? readPageAtRef;
+    this.readPageMetaArtifactFn = options.readPageMetaArtifact ?? readPageMetaArtifact;
     this.readPageMetaRecordsFn = options.readPageMetaRecords ?? readPageMetaRecords;
     this.resolvePageFn = options.resolvePage ?? resolvePage;
     this.writeDraftArticleFn = options.writeDraftArticle ?? writeDraftArticle;
@@ -236,25 +241,46 @@ export class DraftService {
     slug: string,
     selector: DraftSelector,
     actor?: ActorContext,
+    artifactQuery?: string,
   ): Promise<PageMetaRecordsResult> {
     const entry = await this.requireEntry(wiki);
     const forge = this.forgeFactory?.(entry, actor);
     const resolved = await this.resolveDraftRefFn(wiki, selector, { forge });
-    const localRef = `refs/heads/${resolved.branch}`;
-    const remoteRef = `refs/remotes/origin/${resolved.branch}`;
-    const targetRef = (await this.gitRevParseFn(entry.repoRoot, localRef))
-      ? localRef
-      : (await this.gitRevParseFn(entry.repoRoot, remoteRef))
-        ? remoteRef
-        : 'HEAD';
+    const targetRef = await this.resolveBranchTargetRef(entry.repoRoot, resolved.branch);
     const result = await this.readPageMetaRecordsFn(wiki, slug, {
       ref: targetRef,
       allowDiskFallback: resolved.scope === 'personal',
+      ...(artifactQuery ? { artifactQuery } : {}),
     });
     return {
       ...result,
       ref: resolved.prNumber ? `PR #${resolved.prNumber} (${resolved.branch})` : resolved.branch,
     };
+  }
+
+  async readDraftMetaArtifact(
+    wiki: string,
+    slug: string,
+    artifactPath: string,
+    selector: DraftSelector,
+    actor?: ActorContext,
+  ): Promise<MetaArtifactData | null> {
+    const entry = await this.requireEntry(wiki);
+    const forge = this.forgeFactory?.(entry, actor);
+    const resolved = await this.resolveDraftRefFn(wiki, selector, { forge });
+    const targetRef = await this.resolveBranchTargetRef(entry.repoRoot, resolved.branch);
+    return this.readPageMetaArtifactFn(wiki, slug, artifactPath, {
+      ref: targetRef,
+      allowDiskFallback: resolved.scope === 'personal',
+    });
+  }
+
+  private async resolveBranchTargetRef(repoRoot: string, branch: string): Promise<string> {
+    const localRef = `refs/heads/${branch}`;
+    if (await this.gitRevParseFn(repoRoot, localRef)) return localRef;
+    const remoteRef = `refs/remotes/origin/${branch}`;
+    if (await this.gitRevParseFn(repoRoot, remoteRef)) return remoteRef;
+    return 'HEAD';
   }
 
   async saveDraft(wiki: string, slug: string, input: SaveDraftInput, actor?: ActorContext): Promise<SaveDraftResponse> {

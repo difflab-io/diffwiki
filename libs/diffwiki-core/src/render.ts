@@ -38,10 +38,17 @@ export interface RenderContext {
   /**
    * When rendering a `.meta/records/*.md` provenance record, set to the sibling
    * record IDs rendered on the same `/meta` page so `./<id>.md` resolves to
-   * `#meta-<id>` and unroutable `.meta/` / local file paths render as inline
-   * code instead of broken 404 article links.
+   * `#meta-<id>`, `../artifacts/<file>` resolves to the artifact API route, and
+   * unroutable `.meta/` / local file paths render as inline code instead of
+   * broken 404 article links.
    */
   metaRecordIds?: ReadonlySet<string>;
+  /**
+   * Optional query string (e.g. `?rev=abc1234` or `?draft=personal`) appended
+   * to rewritten `.meta/artifacts/` URLs so historical revs and draft lenses
+   * serve the matching commit's artifacts.
+   */
+  metaArtifactQuery?: string;
 }
 
 /** The result of rendering an article body to HTML. */
@@ -117,6 +124,15 @@ const shikiProcessor = unified()
     langAlias: LANG_ALIASES,
     defaultLanguage: 'plaintext',
     fallbackLanguage: 'plaintext',
+    transformers: [
+      {
+        pre(node) {
+          if (this.options.lang) {
+            node.properties['data-lang'] = this.options.lang;
+          }
+        },
+      },
+    ],
   })
   .freeze();
 
@@ -125,6 +141,30 @@ function isNonRelativeHref(href: string): boolean {
   if (href.startsWith('/') || href.startsWith('#') || href.startsWith('?')) return true;
   if (href.startsWith('//')) return true;
   return /^[a-z][a-z0-9+.-]*:/i.test(href);
+}
+
+function encodePathSegments(relPath: string): string {
+  return relPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+function resolveMetaArtifactUrl(pathPart: string, ctx: RenderContext): string | null {
+  const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
+  const recordDir = slugDir === '.' ? '.meta/records' : `${slugDir}/.meta/records`;
+  const normalized = path.posix.normalize(path.posix.join(recordDir, pathPart));
+  const artifactsPrefix = slugDir === '.' ? '.meta/artifacts/' : `${slugDir}/.meta/artifacts/`;
+  if (!normalized.startsWith(artifactsPrefix)) return null;
+  const relArtifact = normalized.slice(artifactsPrefix.length);
+  if (!relArtifact || relArtifact.startsWith('..') || relArtifact.split('/').some((s) => s === '.' || s === '..')) {
+    return null;
+  }
+  const baseRaw = (ctx.base ?? process.env.DIFFWIKI_BASE ?? '').replace(/\/+$/, '');
+  const slugSegs = ctx.slug ? `/${encodePathSegments(ctx.slug)}` : '';
+  const query = ctx.metaArtifactQuery ?? '';
+  return `${baseRaw}/api/doc/${encodeURIComponent(ctx.wiki)}${slugSegs}/meta/artifacts/${encodePathSegments(relArtifact)}${query}`;
 }
 
 function isUnroutableMetaPath(rawPath: string, normalized: string): boolean {
@@ -141,6 +181,11 @@ function convertAnchorToCode(node: Element): void {
 
 function rewriteMetaRelativeLink(node: Element, pathPart: string, suffix: string, ctx: RenderContext): boolean {
   if (!ctx.metaRecordIds) return false;
+  const artifactUrl = resolveMetaArtifactUrl(pathPart, ctx);
+  if (artifactUrl) {
+    node.properties = { ...node.properties, href: `${artifactUrl}${suffix}` };
+    return true;
+  }
   const siblingMatch = /^(?:\.\/)?([^/]+)\.md$/i.exec(pathPart);
   if (siblingMatch) {
     const stem = siblingMatch[1];
@@ -172,11 +217,29 @@ function rewriteMetaRelativeLink(node: Element, pathPart: string, suffix: string
   return true;
 }
 
+function rewriteMetaMediaNode(node: Element, ctx: RenderContext): void {
+  if (!ctx.metaRecordIds) return;
+  if (node.tagName !== 'img' && node.tagName !== 'video' && node.tagName !== 'source') return;
+  const raw = node.properties?.src;
+  if (typeof raw !== 'string' || isNonRelativeHref(raw)) return;
+  const pathPart = raw.replace(/[#?].*$/, '');
+  const artifactUrl = resolveMetaArtifactUrl(pathPart, ctx);
+  if (!artifactUrl) return;
+  node.properties = {
+    ...node.properties,
+    src: artifactUrl,
+    ...(node.tagName === 'img' ? { loading: 'lazy' } : {}),
+  };
+}
+
 function rehypeRewriteLinks(ctx: RenderContext) {
   const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
   return (tree: Root) => {
     visit(tree, 'element', (node: Element) => {
-      if (node.tagName !== 'a') return;
+      if (node.tagName !== 'a') {
+        rewriteMetaMediaNode(node, ctx);
+        return;
+      }
       const raw = node.properties?.href;
       if (typeof raw !== 'string' || isNonRelativeHref(raw)) return;
 

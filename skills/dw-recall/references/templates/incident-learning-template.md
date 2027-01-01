@@ -8,8 +8,8 @@ purpose: Root-cause and fix provenance from a bug, outage, or regression with ve
 SELF-CONTAINED & SCANNABLE CHECKLIST:
 - Include project, symptom, and root cause summary in the table so a reader sees the incident at a glance.
 - Error logs: short verbatim snippet (<=20 lines) with command/context header.
-- Fix: `file:lines` header + single `diff` fence (or labeled Before/After with real lang tags), <=20 lines.
-- References: real issue, PR, commit, or published wiki links only. Never link `.meta/local/` or `.meta/attachments/`.
+- Fix: `file:lines` header + single `diff` fence (or labeled Before/After with real lang tags), <=20 lines. Lightweight screenshots/traces belong in Git-tracked `../artifacts/<file>`.
+- References: real issue, PR, commit, `../artifacts/<file>`, or published wiki links only. Never link `.meta/local/` or `.meta/attachments/`.
 -->
 
 ## Summary

@@ -8,6 +8,7 @@ import {
   invalidateHistoryCache,
   listPageHistory,
   readPageAtRef,
+  readPageMetaArtifact,
   readPageMetaRecords,
   readPageRevision,
 } from './history';
@@ -372,5 +373,68 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(oldHtml).toContain('<code class="meta-unlinked-ref">Raw Attachment</code>');
     expect(oldHtml).toContain('<code class="meta-unlinked-ref">Other Wiki</code>');
     expect(oldHtml).not.toContain('href="/eng/guides/meta-links/20261001-missing"');
+  });
+
+  it('when a provenance record embeds images or links under ../artifacts/, then rewrites URLs and readPageMetaArtifact serves committed binary bytes checkout-free', async () => {
+    // Arrange
+    const metaRecDir = path.join(repoDir, 'guides', 'with-artifacts', '.meta', 'records');
+    const metaArtDir = path.join(repoDir, 'guides', 'with-artifacts', '.meta', 'artifacts');
+    await fs.mkdir(metaRecDir, { recursive: true });
+    await fs.mkdir(metaArtDir, { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'with-artifacts', 'index.md'),
+      '---\ntitle: Artifact Provenance\n---\n\n# Artifact Provenance\n',
+      'utf8',
+    );
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    await fs.writeFile(path.join(metaArtDir, 'before.png'), pngBytes);
+    await fs.writeFile(path.join(metaArtDir, 'report.md'), '# Verification Report\n\nAll checks green.\n', 'utf8');
+    await fs.writeFile(
+      path.join(metaRecDir, '20261224-visual-proof.md'),
+      [
+        '---',
+        'title: Visual Proof Artifact',
+        'kind: session-learning',
+        'wiki: eng',
+        'captured_at: "2026-12-24T12:00:00Z"',
+        '---',
+        '',
+        '## Context',
+        '',
+        '![Before state](../artifacts/before.png)',
+        '',
+        '- [Full report](../artifacts/report.md)',
+      ].join('\n'),
+      'utf8',
+    );
+    await git(repoDir, ['add', 'guides/with-artifacts']);
+    await git(repoDir, ['commit', '-m', 'docs: add provenance record with .meta/artifacts']);
+    const sha = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    // Act
+    const snap = await readPageRevision('eng', 'guides/with-artifacts', sha);
+    const imgArtifact = await readPageMetaArtifact('eng', 'guides/with-artifacts', 'before.png', { ref: sha });
+    const mdArtifact = await readPageMetaArtifact('eng', 'guides/with-artifacts', 'report.md', { ref: sha });
+    const traversalErr = await readPageMetaArtifact(
+      'eng',
+      'guides/with-artifacts',
+      '../records/20261224-visual-proof.md',
+      {
+        ref: sha,
+      },
+    ).catch((err: unknown) => err);
+
+    // Assert
+    expect(snap?.metaRecords).toHaveLength(1);
+    const html = snap!.metaRecords[0].html;
+    expect(html).toContain(`src="/api/doc/eng/guides/with-artifacts/meta/artifacts/before.png?rev=${sha}"`);
+    expect(html).toContain(`href="/api/doc/eng/guides/with-artifacts/meta/artifacts/report.md?rev=${sha}"`);
+    expect(imgArtifact).not.toBeNull();
+    expect(imgArtifact!.contentType).toBe('image/png');
+    expect(Buffer.from(imgArtifact!.bytes)).toEqual(pngBytes);
+    expect(mdArtifact).not.toBeNull();
+    expect(mdArtifact!.contentType).toBe('text/markdown; charset=utf-8');
+    expect(Buffer.from(mdArtifact!.bytes).toString('utf8')).toContain('All checks green.');
+    expect(traversalErr).toBeInstanceOf(Error);
   });
 });

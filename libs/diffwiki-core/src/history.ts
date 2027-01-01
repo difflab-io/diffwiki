@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { parseDocument } from 'yaml';
 import { InvalidTargetError, WikiNotFoundError } from './errors';
 import { defaultCommandRunner, type CommandRunner } from './forge';
@@ -40,7 +42,21 @@ export interface ReadPageAtRefOptions {
 export interface ReadPageMetaOptions {
   ref?: string;
   allowDiskFallback?: boolean;
+  artifactQuery?: string;
   runner?: CommandRunner;
+}
+
+export interface ReadPageMetaArtifactOptions {
+  ref?: string;
+  allowDiskFallback?: boolean;
+  runner?: CommandRunner;
+}
+
+export interface MetaArtifactData {
+  bytes: Uint8Array;
+  contentType: string;
+  fileName: string;
+  fromDisk?: boolean;
 }
 
 export interface PageMetaRecordsResult {
@@ -95,62 +111,26 @@ export async function listPageHistory(
   if (!entry) throw new WikiNotFoundError(wiki);
   const cleanSlug = normaliseSlug(slug);
   const runner = opts?.runner ?? defaultCommandRunner;
-  let ref = opts?.ref ?? (await resolvePublishedRef(entry, runner));
-  if (!ref) return [];
-
-  let indexRel = await resolveIndexPathAtRef(entry, cleanSlug, ref, runner);
-  if (!indexRel && !opts?.ref && ref !== 'HEAD') {
-    const headRef = await gitRevParse(entry.repoRoot, 'HEAD', runner);
-    if (headRef) {
-      indexRel = await resolveIndexPathAtRef(entry, cleanSlug, 'HEAD', runner);
-      if (indexRel) ref = 'HEAD';
-    }
-  }
-  if (!indexRel) return [];
+  const target = await resolveArticleRefAndIndex(entry, cleanSlug, opts?.ref, runner);
+  if (!target) return [];
 
   const limit = Math.max(1, Math.min(200, opts?.limit ?? 50));
   const format = `${COMMIT_SEP}%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%ae${FIELD_SEP}%aI${FIELD_SEP}%s`;
   const res = await runner(
     'git',
-    ['log', '--follow', '--name-only', `--format=${format}`, '-n', String(limit), ref, '--', indexRel],
+    ['log', '--follow', '--name-only', `--format=${format}`, '-n', String(limit), target.ref, '--', target.indexRel],
     { cwd: entry.repoRoot },
   );
   if (res.exitCode !== 0 || !res.stdout.trim()) return [];
 
   const blocks = res.stdout.split(COMMIT_SEP).filter((b) => b.trim().length > 0);
   const summaries: PageRevisionSummary[] = [];
-
   for (const block of blocks) {
-    const lines = block.split(/\r?\n/).filter((l) => l.length > 0);
-    const header = lines[0];
-    if (!header) continue;
-    const [sha, shortSha, authorName, authorEmail, date, subject] = header.split(FIELD_SEP);
-    if (!sha || !shortSha) continue;
-
-    const followedFile =
-      lines
-        .slice(1)
-        .find((l) => l.trim().length > 0)
-        ?.trim() ?? indexRel;
-    const historicalDir = dirnamePosix(followedFile);
-    const metaChanged = await listMetaChangesInCommit(entry.repoRoot, sha, historicalDir, runner);
-    const prNumber = extractPrNumber(subject ?? '');
-
-    summaries.push({
-      sha,
-      shortSha,
-      authorName: authorName ?? '',
-      authorEmail: authorEmail ?? '',
-      date: date ?? '',
-      subject: subject ?? '',
-      ...(prNumber !== undefined ? { prNumber } : {}),
-      historicalDir,
-      historicalFile: followedFile,
-      metaChanged,
-    });
+    const item = await parseHistoryCommitBlock(block, entry.repoRoot, target.indexRel, runner);
+    if (item) summaries.push(item);
   }
 
-  log.debug('listed page history', { wiki, slug: cleanSlug, ref, count: summaries.length });
+  log.debug('listed page history', { wiki, slug: cleanSlug, ref: target.ref, count: summaries.length });
   return summaries;
 }
 
@@ -179,80 +159,14 @@ export async function readPageRevision(
   const cached = revisionSnapshotCache.get(cacheKey);
   if (cached) return cached;
 
-  // Locate the page's historical directory at `fullSha` (supporting renames via --follow).
-  const history = await listPageHistory(wiki, cleanSlug, { ref: opts?.ref, limit: 200, runner });
-  let revision = history.find((item) => item.sha === fullSha);
-  let indexRel: string | undefined;
+  const located = await resolveRevisionTarget(entry, wiki, cleanSlug, fullSha, opts?.ref, runner);
+  if (!located) return null;
 
-  if (revision) {
-    indexRel =
-      (await resolveIndexPathInDirAtRef(entry.repoRoot, revision.historicalDir, fullSha, runner)) ??
-      revision.historicalFile;
-  } else {
-    indexRel = await resolveIndexPathAtRef(entry, cleanSlug, fullSha, runner);
-    if (indexRel) {
-      const historicalDir = dirnamePosix(indexRel);
-      revision = await readSingleCommitSummary(entry.repoRoot, fullSha, historicalDir, runner);
-    }
-  }
-
-  if (!revision || !indexRel) return null;
-
-  const rawMarkdown = await gitShow(entry.repoRoot, fullSha, indexRel, runner);
+  const rawMarkdown = await gitShow(entry.repoRoot, fullSha, located.indexRel, runner);
   if (rawMarkdown === undefined) return null;
 
-  const parsed = parseArticle(rawMarkdown);
-  const title = parsed.title?.trim() || (cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : (entry.title ?? wiki));
-  const { html, toc } = await renderArticle(parsed.body, {
-    wiki: entry.slug,
-    slug: cleanSlug,
-    isIndex: true,
-  });
-
-  let metaRecords = await readMetaRecordsAtCommit(
-    entry.repoRoot,
-    entry.slug,
-    cleanSlug,
-    fullSha,
-    revision.historicalDir,
-    revision.metaChanged,
-    runner,
-  );
-  // TODO(DIFF-402): Remove legacy on-disk `.meta/records/` fallback once existing
-  // pre-DIFF-402 wikis (whose `.gitignore` ignored `.meta/`) are migrated and tracked
-  // provenance records are committed to Git.
-  let usedLegacyDiskMeta = false;
-  if (metaRecords.length === 0) {
-    const headSha = await gitRevParse(entry.repoRoot, 'HEAD', runner);
-    if (headSha === fullSha) {
-      metaRecords = await readLegacyDiskMetaRecords(entry, cleanSlug);
-      usedLegacyDiskMeta = metaRecords.length > 0;
-    }
-  }
-
-  const snapshot: PageRevisionSnapshot = {
-    revision,
-    rawMarkdown,
-    doc: {
-      wiki: entry.slug,
-      slug: cleanSlug,
-      title,
-      tags: parsed.tags,
-      ...(parsed.audience === 'private' ? { audience: parsed.audience } : {}),
-      ...(parsed.status === 'draft' ? { status: parsed.status } : {}),
-      html,
-      toc,
-      path: `/${entry.slug}${cleanSlug ? `/${cleanSlug}` : ''}`,
-      updated: revision.date,
-      graph: { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] },
-    },
-    metaRecords,
-    ...(usedLegacyDiskMeta ? { fromLegacyDisk: true } : {}),
-  };
-
-  if (!usedLegacyDiskMeta) {
-    revisionSnapshotCache.set(cacheKey, snapshot);
-  }
+  const snapshot = await buildRevisionSnapshot(entry, wiki, cleanSlug, fullSha, located.revision, rawMarkdown, runner);
+  if (!snapshot.fromLegacyDisk) revisionSnapshotCache.set(cacheKey, snapshot);
   return snapshot;
 }
 
@@ -272,56 +186,39 @@ export async function readPageMetaRecords(
   const runner = opts?.runner ?? defaultCommandRunner;
   const allowDisk = opts?.allowDiskFallback ?? !opts?.ref;
 
-  if (opts?.ref) {
-    const fullSha = await gitRevParse(entry.repoRoot, opts.ref, runner);
-    if (fullSha) {
-      const dirRel = joinSubPath(entry.subPath, cleanSlug);
-      const records = await readMetaRecordsAtCommit(entry.repoRoot, entry.slug, cleanSlug, fullSha, dirRel, [], runner);
-      if (records.length > 0) return { records, ref: fullSha.slice(0, 7) };
-    }
-    if (allowDisk) {
-      const diskRecords = await readLegacyDiskMetaRecords(entry, cleanSlug);
-      if (diskRecords.length > 0) return { records: diskRecords, ref: opts.ref, fromDisk: true };
-    }
-    return { records: [], ref: opts.ref };
-  }
+  const gitResult = opts?.ref
+    ? await readMetaAtExplicitRef(entry, cleanSlug, opts.ref, opts.artifactQuery, runner)
+    : await readMetaAtPublishedOrHead(entry, cleanSlug, opts?.artifactQuery, runner);
 
-  let ref = await resolvePublishedRef(entry, runner);
-  let indexRel = ref ? await resolveIndexPathAtRef(entry, cleanSlug, ref, runner) : undefined;
-  if (!indexRel && ref !== 'HEAD') {
-    const headRef = await gitRevParse(entry.repoRoot, 'HEAD', runner);
-    if (headRef) {
-      indexRel = await resolveIndexPathAtRef(entry, cleanSlug, 'HEAD', runner);
-      if (indexRel) ref = 'HEAD';
-    }
-  }
+  if (gitResult.records.length > 0 || !allowDisk) return gitResult;
+  return readDiskMetaFallback(entry, cleanSlug, opts?.ref ?? gitResult.ref, opts?.artifactQuery, gitResult);
+}
 
-  let shortRef: string | undefined;
-  if (ref && indexRel) {
-    const fullSha = await gitRevParse(entry.repoRoot, ref, runner);
-    if (fullSha) {
-      shortRef = fullSha.slice(0, 7);
-      const records = await readMetaRecordsAtCommit(
-        entry.repoRoot,
-        entry.slug,
-        cleanSlug,
-        fullSha,
-        dirnamePosix(indexRel),
-        [],
-        runner,
-      );
-      if (records.length > 0) return { records, ref: shortRef };
-    }
-  }
+/**
+ * Read a Git-tracked binary or text artifact from `<slug>/.meta/artifacts/<artifactPath>`
+ * at a commit ref (checkout-free) or from disk for uncommitted drafts.
+ */
+export async function readPageMetaArtifact(
+  wiki: string,
+  slug: string,
+  artifactPath: string,
+  opts?: ReadPageMetaArtifactOptions,
+): Promise<MetaArtifactData | null> {
+  const entry = await findWiki(wiki);
+  if (!entry) throw new WikiNotFoundError(wiki);
+  const cleanSlug = normaliseSlug(slug);
+  const cleanArtifact = normaliseArtifactPath(artifactPath);
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const allowDisk = opts?.allowDiskFallback ?? !opts?.ref;
+
+  const gitBytes = await readGitMetaArtifact(entry, cleanSlug, cleanArtifact, opts?.ref, runner);
+  if (gitBytes) return buildMetaArtifactData(gitBytes, cleanArtifact, false);
 
   if (allowDisk) {
-    // Supports both uncommitted local drafts and temporary legacy pre-DIFF-402 gitignored `.meta/records/`.
-    // TODO(DIFF-402): Narrow disk fallback strictly to uncommitted personal drafts once legacy wikis migrate.
-    const diskRecords = await readLegacyDiskMetaRecords(entry, cleanSlug);
-    if (diskRecords.length > 0) return { records: diskRecords, ref: shortRef ?? 'local', fromDisk: true };
+    const diskBytes = await readDiskMetaArtifact(entry.path, cleanSlug, cleanArtifact);
+    if (diskBytes) return buildMetaArtifactData(diskBytes, cleanArtifact, true);
   }
-
-  return { records: [], ...(shortRef ? { ref: shortRef } : {}) };
+  return null;
 }
 
 /**
@@ -344,20 +241,106 @@ export async function readPageAtRef(
 
   const indexRel = await resolveIndexPathAtRef(entry, cleanSlug, resolvedSha, runner);
   if (indexRel) {
-    const raw = await gitShow(entry.repoRoot, resolvedSha, indexRel, runner);
-    if (raw === undefined) return null;
-    const parsed = parseArticle(raw);
-    const title =
-      parsed.title?.trim() || (cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : (entry.title ?? wiki));
-    const { html, toc } = await renderArticle(parsed.body, {
-      wiki: entry.slug,
-      slug: cleanSlug,
-      isIndex: true,
-    });
-    const timestamps = await refFileTimestamps(entry.repoRoot, resolvedSha, indexRel, runner);
-    const graph: LocalGraph = opts?.localGraph ?? { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] };
-    return {
-      kind: 'doc',
+    return readDocPageAtRef(entry, wiki, cleanSlug, resolvedSha, indexRel, opts?.localGraph, runner);
+  }
+  return readListingPageAtRef(entry, cleanSlug, resolvedSha, runner);
+}
+
+// helpers ---------------------------------------------------------------------
+
+function defaultSlugTitle(cleanSlug: string, fallback: string): string {
+  return cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : fallback;
+}
+
+async function resolveArticleRefAndIndex(
+  entry: Pick<WikiEntry, 'repoRoot' | 'subPath' | 'source'>,
+  cleanSlug: string,
+  explicitRef: string | undefined,
+  runner: CommandRunner,
+): Promise<{ ref: string; indexRel: string } | undefined> {
+  const ref = explicitRef ?? (await resolvePublishedRef(entry, runner));
+  if (!ref) return undefined;
+  const direct = await resolveIndexPathAtRef(entry, cleanSlug, ref, runner);
+  if (direct) return { ref, indexRel: direct };
+  if (explicitRef || ref === 'HEAD') return undefined;
+  if (!(await gitRevParse(entry.repoRoot, 'HEAD', runner))) return undefined;
+  const headIndex = await resolveIndexPathAtRef(entry, cleanSlug, 'HEAD', runner);
+  return headIndex ? { ref: 'HEAD', indexRel: headIndex } : undefined;
+}
+
+async function parseHistoryCommitBlock(
+  block: string,
+  repoRoot: string,
+  fallbackFile: string,
+  runner: CommandRunner,
+): Promise<PageRevisionSummary | undefined> {
+  const lines = block.split(/\r?\n/).filter((l) => l.length > 0);
+  const header = lines[0];
+  if (!header) return undefined;
+  const [sha, shortSha, authorName = '', authorEmail = '', date = '', subject = ''] = header.split(FIELD_SEP);
+  if (!sha || !shortSha) return undefined;
+
+  const followedFile =
+    lines
+      .slice(1)
+      .find((l) => l.trim().length > 0)
+      ?.trim() ?? fallbackFile;
+  const historicalDir = dirnamePosix(followedFile);
+  const metaChanged = await listMetaChangesInCommit(repoRoot, sha, historicalDir, runner);
+  const prNumber = extractPrNumber(subject);
+  return {
+    sha,
+    shortSha,
+    authorName,
+    authorEmail,
+    date,
+    subject,
+    ...(prNumber !== undefined ? { prNumber } : {}),
+    historicalDir,
+    historicalFile: followedFile,
+    metaChanged,
+  };
+}
+
+async function resolveRevisionTarget(
+  entry: Pick<WikiEntry, 'repoRoot' | 'subPath'>,
+  wiki: string,
+  cleanSlug: string,
+  fullSha: string,
+  ref: string | undefined,
+  runner: CommandRunner,
+): Promise<{ revision: PageRevisionSummary; indexRel: string } | undefined> {
+  const history = await listPageHistory(wiki, cleanSlug, { ref, limit: 200, runner });
+  const fromHistory = history.find((item) => item.sha === fullSha);
+  if (fromHistory) {
+    const indexRel =
+      (await resolveIndexPathInDirAtRef(entry.repoRoot, fromHistory.historicalDir, fullSha, runner)) ??
+      fromHistory.historicalFile;
+    return indexRel ? { revision: fromHistory, indexRel } : undefined;
+  }
+  const indexRel = await resolveIndexPathAtRef(entry, cleanSlug, fullSha, runner);
+  if (!indexRel) return undefined;
+  const revision = await readSingleCommitSummary(entry.repoRoot, fullSha, dirnamePosix(indexRel), runner);
+  return revision ? { revision, indexRel } : undefined;
+}
+
+async function buildRevisionSnapshot(
+  entry: Pick<WikiEntry, 'repoRoot' | 'path' | 'slug' | 'subPath' | 'title'>,
+  wiki: string,
+  cleanSlug: string,
+  fullSha: string,
+  revision: PageRevisionSummary,
+  rawMarkdown: string,
+  runner: CommandRunner,
+): Promise<PageRevisionSnapshot> {
+  const parsed = parseArticle(rawMarkdown);
+  const title = parsed.title?.trim() || defaultSlugTitle(cleanSlug, entry.title ?? wiki);
+  const { html, toc } = await renderArticle(parsed.body, { wiki: entry.slug, slug: cleanSlug, isIndex: true });
+  const { metaRecords, fromLegacyDisk } = await readRevisionMeta(entry, cleanSlug, fullSha, revision, runner);
+  return {
+    revision,
+    rawMarkdown,
+    doc: {
       wiki: entry.slug,
       slug: cleanSlug,
       title,
@@ -367,54 +350,206 @@ export async function readPageAtRef(
       html,
       toc,
       path: `/${entry.slug}${cleanSlug ? `/${cleanSlug}` : ''}`,
-      created: timestamps.created,
-      updated: timestamps.updated,
-      graph,
-    };
-  }
+      updated: revision.date,
+      graph: { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] },
+    },
+    metaRecords,
+    ...(fromLegacyDisk ? { fromLegacyDisk: true } : {}),
+  };
+}
 
-  // Fallback to directory listing at `ref` if child article directories exist.
+async function readDiskMetaFallback(
+  entry: Pick<WikiEntry, 'path' | 'slug' | 'subPath'>,
+  cleanSlug: string,
+  fallbackRef: string | undefined,
+  artifactQuery: string | undefined,
+  emptyResult: PageMetaRecordsResult,
+): Promise<PageMetaRecordsResult> {
+  // Supports both uncommitted local drafts and temporary legacy pre-DIFF-402 gitignored `.meta/records/`.
+  // TODO(DIFF-402): Narrow disk fallback strictly to uncommitted personal drafts once legacy wikis migrate.
+  const diskRecords = await readLegacyDiskMetaRecords(entry, cleanSlug, artifactQuery);
+  if (diskRecords.length === 0) return emptyResult;
+  return { records: diskRecords, ref: fallbackRef ?? 'local', fromDisk: true };
+}
+
+async function readRevisionMeta(
+  entry: Pick<WikiEntry, 'repoRoot' | 'path' | 'slug' | 'subPath'>,
+  cleanSlug: string,
+  fullSha: string,
+  revision: PageRevisionSummary,
+  runner: CommandRunner,
+): Promise<{ metaRecords: MetaRecordSnapshot[]; fromLegacyDisk: boolean }> {
+  const revArtifactQuery = `?rev=${encodeURIComponent(fullSha)}`;
+  const gitRecords = await readMetaRecordsAtCommit(
+    entry.repoRoot,
+    entry.slug,
+    cleanSlug,
+    fullSha,
+    revision.historicalDir,
+    revision.metaChanged,
+    runner,
+    revArtifactQuery,
+  );
+  if (gitRecords.length > 0) return { metaRecords: gitRecords, fromLegacyDisk: false };
+
+  // TODO(DIFF-402): Remove legacy on-disk `.meta/records/` fallback once pre-DIFF-402 wikis migrate.
+  const headSha = await gitRevParse(entry.repoRoot, 'HEAD', runner);
+  if (headSha !== fullSha) return { metaRecords: [], fromLegacyDisk: false };
+  const diskRecords = await readLegacyDiskMetaRecords(entry, cleanSlug, revArtifactQuery);
+  return { metaRecords: diskRecords, fromLegacyDisk: diskRecords.length > 0 };
+}
+
+async function readMetaAtExplicitRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'slug' | 'subPath'>,
+  cleanSlug: string,
+  ref: string,
+  artifactQuery: string | undefined,
+  runner: CommandRunner,
+): Promise<PageMetaRecordsResult> {
+  const fullSha = await gitRevParse(entry.repoRoot, ref, runner);
+  if (!fullSha) return { records: [], ref };
   const dirRel = joinSubPath(entry.subPath, cleanSlug);
-  const childNames = await gitLsTree(entry.repoRoot, resolvedSha, { dirPath: dirRel, runner });
-  const visibleChildren = childNames.filter((name) => !name.startsWith('.'));
+  const records = await readMetaRecordsAtCommit(
+    entry.repoRoot,
+    entry.slug,
+    cleanSlug,
+    fullSha,
+    dirRel,
+    [],
+    runner,
+    artifactQuery,
+  );
+  return { records, ref: fullSha.slice(0, 7) };
+}
+
+async function readMetaAtPublishedOrHead(
+  entry: Pick<WikiEntry, 'repoRoot' | 'slug' | 'subPath' | 'source'>,
+  cleanSlug: string,
+  artifactQuery: string | undefined,
+  runner: CommandRunner,
+): Promise<PageMetaRecordsResult> {
+  const target = await resolveArticleRefAndIndex(entry, cleanSlug, undefined, runner);
+  if (!target) return { records: [] };
+  const fullSha = await gitRevParse(entry.repoRoot, target.ref, runner);
+  if (!fullSha) return { records: [] };
+  const records = await readMetaRecordsAtCommit(
+    entry.repoRoot,
+    entry.slug,
+    cleanSlug,
+    fullSha,
+    dirnamePosix(target.indexRel),
+    [],
+    runner,
+    artifactQuery,
+  );
+  return { records, ref: fullSha.slice(0, 7) };
+}
+
+async function readGitMetaArtifact(
+  entry: Pick<WikiEntry, 'repoRoot' | 'subPath' | 'source'>,
+  cleanSlug: string,
+  cleanArtifact: string,
+  explicitRef: string | undefined,
+  runner: CommandRunner,
+): Promise<Uint8Array | undefined> {
+  const dirRel = joinSubPath(entry.subPath, cleanSlug);
+  const repoRel =
+    dirRel === '.' || dirRel === '' ? `.meta/artifacts/${cleanArtifact}` : `${dirRel}/.meta/artifacts/${cleanArtifact}`;
+  const gitRef = explicitRef ?? (await resolvePublishedRef(entry, runner)) ?? 'HEAD';
+  const fullSha = await gitRevParse(entry.repoRoot, gitRef, runner);
+  return fullSha ? gitShowBuffer(entry.repoRoot, fullSha, repoRel) : undefined;
+}
+
+function buildMetaArtifactData(bytes: Uint8Array, cleanArtifact: string, fromDisk: boolean): MetaArtifactData {
+  return {
+    bytes,
+    contentType: mimeForArtifact(cleanArtifact),
+    fileName: path.posix.basename(cleanArtifact),
+    ...(fromDisk ? { fromDisk: true } : {}),
+  };
+}
+
+async function readDocPageAtRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'slug' | 'title'>,
+  wiki: string,
+  cleanSlug: string,
+  resolvedSha: string,
+  indexRel: string,
+  localGraph: LocalGraph | undefined,
+  runner: CommandRunner,
+): Promise<PageData | null> {
+  const raw = await gitShow(entry.repoRoot, resolvedSha, indexRel, runner);
+  if (raw === undefined) return null;
+  const parsed = parseArticle(raw);
+  const title = parsed.title?.trim() || defaultSlugTitle(cleanSlug, entry.title ?? wiki);
+  const { html, toc } = await renderArticle(parsed.body, { wiki: entry.slug, slug: cleanSlug, isIndex: true });
+  const timestamps = await refFileTimestamps(entry.repoRoot, resolvedSha, indexRel, runner);
+  return {
+    kind: 'doc',
+    wiki: entry.slug,
+    slug: cleanSlug,
+    title,
+    tags: parsed.tags,
+    ...(parsed.audience === 'private' ? { audience: parsed.audience } : {}),
+    ...(parsed.status === 'draft' ? { status: parsed.status } : {}),
+    html,
+    toc,
+    path: `/${entry.slug}${cleanSlug ? `/${cleanSlug}` : ''}`,
+    created: timestamps.created,
+    updated: timestamps.updated,
+    graph: localGraph ?? { focus: `${entry.slug}/${cleanSlug}`, nodes: [], edges: [] },
+  };
+}
+
+async function readListingPageAtRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'slug' | 'subPath' | 'title'>,
+  cleanSlug: string,
+  resolvedSha: string,
+  runner: CommandRunner,
+): Promise<PageData | null> {
+  const dirRel = joinSubPath(entry.subPath, cleanSlug);
+  const visibleChildren = (await gitLsTree(entry.repoRoot, resolvedSha, { dirPath: dirRel, runner })).filter(
+    (name) => !name.startsWith('.'),
+  );
   if (visibleChildren.length === 0) return null;
 
   const entries: ListingEntry[] = [];
   for (const name of visibleChildren.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))) {
-    const childSlug = cleanSlug ? `${cleanSlug}/${name}` : name;
-    const childIndex = await resolveIndexPathAtRef(entry, childSlug, resolvedSha, runner);
-    const childDirRel = joinSubPath(entry.subPath, childSlug);
-    const grandChildren = (await gitLsTree(entry.repoRoot, resolvedSha, { dirPath: childDirRel, runner })).filter(
-      (n) => !n.startsWith('.') && !INDEX_RE.test(n),
-    );
-    if (!childIndex && grandChildren.length === 0) continue;
-    let title = name;
-    if (childIndex) {
-      const childRaw = await gitShow(entry.repoRoot, resolvedSha, childIndex, runner);
-      if (childRaw) {
-        const parsed = parseArticle(childRaw);
-        if (parsed.title?.trim()) title = parsed.title.trim();
-      }
-    }
-    entries.push({
-      name,
-      title,
-      path: `/${entry.slug}/${childSlug}`,
-      isDir: grandChildren.length > 0,
-    });
+    const child = await readListingChildAtRef(entry, cleanSlug, name, resolvedSha, runner);
+    if (child) entries.push(child);
   }
-
   if (entries.length === 0) return null;
   return {
     kind: 'listing',
     wiki: entry.slug,
     slug: cleanSlug,
-    title: cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : (entry.title ?? entry.slug),
+    title: defaultSlugTitle(cleanSlug, entry.title ?? entry.slug),
     entries,
   };
 }
 
-// helpers ---------------------------------------------------------------------
+async function readListingChildAtRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'slug' | 'subPath'>,
+  cleanSlug: string,
+  name: string,
+  resolvedSha: string,
+  runner: CommandRunner,
+): Promise<ListingEntry | undefined> {
+  const childSlug = cleanSlug ? `${cleanSlug}/${name}` : name;
+  const childIndex = await resolveIndexPathAtRef(entry, childSlug, resolvedSha, runner);
+  const childDirRel = joinSubPath(entry.subPath, childSlug);
+  const grandChildren = (await gitLsTree(entry.repoRoot, resolvedSha, { dirPath: childDirRel, runner })).filter(
+    (n) => !n.startsWith('.') && !INDEX_RE.test(n),
+  );
+  if (!childIndex && grandChildren.length === 0) return undefined;
+  let title = name;
+  if (childIndex) {
+    const childRaw = await gitShow(entry.repoRoot, resolvedSha, childIndex, runner);
+    const parsedTitle = childRaw ? parseArticle(childRaw).title?.trim() : undefined;
+    if (parsedTitle) title = parsedTitle;
+  }
+  return { name, title, path: `/${entry.slug}/${childSlug}`, isDir: grandChildren.length > 0 };
+}
 
 function normaliseSlug(slug: string): string {
   const cleaned = slug.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -531,6 +666,7 @@ async function readMetaRecordsAtCommit(
   historicalDir: string,
   metaChanged: PageMetaChange[],
   runner: CommandRunner,
+  artifactQuery?: string,
 ): Promise<MetaRecordSnapshot[]> {
   const recordsDir = historicalDir === '.' || historicalDir === '' ? '.meta/records' : `${historicalDir}/.meta/records`;
   const files = (await gitLsTree(repoRoot, sha, { dirPath: recordsDir, runner }))
@@ -553,6 +689,7 @@ async function readMetaRecordsAtCommit(
         articleSlug,
         metaRecordIds,
         changeByPath.get(repoRel),
+        artifactQuery,
       ),
     );
   }
@@ -564,6 +701,7 @@ async function readMetaRecordsAtCommit(
 async function readLegacyDiskMetaRecords(
   entry: Pick<WikiEntry, 'path' | 'slug' | 'subPath'>,
   articleSlug: string,
+  artifactQuery?: string,
 ): Promise<MetaRecordSnapshot[]> {
   const articleDir = articleSlug ? path.join(entry.path, articleSlug) : entry.path;
   const recordsDir = path.join(articleDir, '.meta', 'records');
@@ -585,7 +723,16 @@ async function readLegacyDiskMetaRecords(
       continue;
     }
     records.push(
-      await buildMetaRecordSnapshot(raw, fileName, `${repoPrefix}/${fileName}`, entry.slug, articleSlug, metaRecordIds),
+      await buildMetaRecordSnapshot(
+        raw,
+        fileName,
+        `${repoPrefix}/${fileName}`,
+        entry.slug,
+        articleSlug,
+        metaRecordIds,
+        undefined,
+        artifactQuery,
+      ),
     );
   }
   return sortMetaRecords(records);
@@ -611,6 +758,7 @@ async function buildMetaRecordSnapshot(
   articleSlug: string,
   metaRecordIds: ReadonlySet<string>,
   changeInCommit?: 'A' | 'M' | 'D',
+  artifactQuery?: string,
 ): Promise<MetaRecordSnapshot> {
   const parsed = parseMetaRecordRaw(raw, fileName.replace(/\.md$/, ''));
   const rendered = await renderArticle(parsed.body, {
@@ -618,6 +766,7 @@ async function buildMetaRecordSnapshot(
     slug: articleSlug,
     isIndex: true,
     metaRecordIds,
+    ...(artifactQuery ? { metaArtifactQuery: artifactQuery } : {}),
   });
   const prefix = `meta-${parsed.id}-`;
   let html = rendered.html;
@@ -649,17 +798,27 @@ function parseMetaRecordRaw(
     return { id, kind: 'unknown', title: extractHeadingTitle(raw) ?? 'Metadata', status: 'active', body: raw };
   }
   const body = raw.slice(fence[0].length);
-  try {
-    const data = parseDocument(fence[1]).toJS() as Record<string, unknown> | null;
-    const kind = typeof data?.kind === 'string' && data.kind.trim() ? data.kind.trim() : 'unknown';
-    const explicitTitle = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : undefined;
-    const title = explicitTitle ?? extractHeadingTitle(body) ?? formatRecordKindTitle(kind);
-    const status = data?.status === 'deprecated' ? 'deprecated' : 'active';
-    const capturedAt = typeof data?.captured_at === 'string' ? data.captured_at : undefined;
-    return { id, kind, title, status, capturedAt, body };
-  } catch {
+  const data = parseMetaYaml(fence[1]);
+  if (!data) {
     return { id, kind: 'unknown', title: extractHeadingTitle(body) ?? 'Metadata', status: 'active', body };
   }
+  const kind = nonEmptyString(data.kind) ?? 'unknown';
+  const title = nonEmptyString(data.title) ?? extractHeadingTitle(body) ?? formatRecordKindTitle(kind);
+  const status = data.status === 'deprecated' ? 'deprecated' : 'active';
+  const capturedAt = typeof data.captured_at === 'string' ? data.captured_at : undefined;
+  return { id, kind, title, status, capturedAt, body };
+}
+
+function parseMetaYaml(src: string): Record<string, unknown> | null {
+  try {
+    return parseDocument(src).toJS() as Record<string, unknown> | null;
+  } catch {
+    return null;
+  }
+}
+
+function nonEmptyString(val: unknown): string | undefined {
+  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
 
 function extractHeadingTitle(body: string): string | undefined {
@@ -714,4 +873,81 @@ function extractPrNumber(subject: string): number | undefined {
   const merge = /Merge pull request #(\d+)/i.exec(subject);
   if (merge?.[1]) return Number.parseInt(merge[1], 10);
   return undefined;
+}
+
+const execFileAsync = promisify(execFile);
+
+const ARTIFACT_MIMES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.pdf': 'application/pdf',
+  '.md': 'text/markdown; charset=utf-8',
+  '.mdx': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.yaml': 'text/yaml; charset=utf-8',
+  '.yml': 'text/yaml; charset=utf-8',
+};
+
+function normaliseArtifactPath(relPath: string): string {
+  if (!relPath || /[\\\0]/.test(relPath) || relPath.startsWith('/')) {
+    throw new InvalidTargetError(relPath, 'expected a relative path inside .meta/artifacts/');
+  }
+  const segs = relPath.split('/').filter(Boolean);
+  if (segs.length === 0 || segs.some((s) => s === '.' || s === '..' || s.startsWith('.'))) {
+    throw new InvalidTargetError(relPath, 'path traversal or dot-prefixed segment in artifact path');
+  }
+  return segs.join('/');
+}
+
+function mimeForArtifact(relPath: string): string {
+  const ext = path.posix.extname(relPath).toLowerCase();
+  return ARTIFACT_MIMES[ext] ?? 'application/octet-stream';
+}
+
+async function gitShowBuffer(repoRoot: string, sha: string, repoRel: string): Promise<Uint8Array | undefined> {
+  try {
+    const { stdout } = await execFileAsync('git', ['show', `${sha}:${repoRel}`], {
+      cwd: repoRoot,
+      encoding: 'buffer',
+      maxBuffer: 25 * 1024 * 1024,
+    });
+    return new Uint8Array(stdout.buffer, stdout.byteOffset, stdout.byteLength);
+  } catch {
+    return undefined;
+  }
+}
+
+async function readDiskMetaArtifact(
+  wikiPath: string,
+  articleSlug: string,
+  cleanArtifact: string,
+): Promise<Uint8Array | undefined> {
+  const articleDir = articleSlug ? path.join(wikiPath, articleSlug) : wikiPath;
+  const artifactsRoot = path.resolve(articleDir, '.meta', 'artifacts');
+  const fullPath = path.resolve(artifactsRoot, cleanArtifact);
+  if (fullPath !== artifactsRoot && !fullPath.startsWith(`${artifactsRoot}${path.sep}`)) {
+    throw new InvalidTargetError(cleanArtifact, 'artifact path escapes .meta/artifacts');
+  }
+  try {
+    const [realRoot, realFile] = await Promise.all([fs.realpath(artifactsRoot), fs.realpath(fullPath)]);
+    if (realFile !== realRoot && !realFile.startsWith(`${realRoot}${path.sep}`)) {
+      throw new InvalidTargetError(cleanArtifact, 'artifact symlink escapes .meta/artifacts');
+    }
+    const stat = await fs.stat(realFile);
+    if (!stat.isFile()) return undefined;
+    const buf = await fs.readFile(realFile);
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  } catch (err) {
+    if (err instanceof InvalidTargetError) throw err;
+    return undefined;
+  }
 }

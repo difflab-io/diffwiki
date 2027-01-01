@@ -136,72 +136,15 @@ export async function resolveDraftRef(
   const branchPrefix = protectedCfg?.learning?.branchPrefix ?? 'learning/';
 
   if (sel.scope === 'personal') {
-    const branch = await resolvePersonalBranchName(entry, opts?.forge, runner);
-    return { scope: 'personal', branch };
+    return { scope: 'personal', branch: await resolvePersonalBranchName(entry, opts?.forge, runner) };
   }
-
   if (sel.scope === 'learning') {
-    const topicSlug = slugify(sel.topic);
-    if (!topicSlug) throw new InvalidTargetError(sel.topic, 'expected a non-empty learning topic name');
-    const branch = `${branchPrefix}${topicSlug}`;
-    const forge = resolveOptionalForge(entry, opts?.forge, runner);
-    let prNumber: number | undefined;
-    let prUrl: string | undefined;
-    if (forge) {
-      const open = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch }).catch(() => null);
-      if (open) {
-        prNumber = open.number;
-        prUrl = open.url;
-      }
-    }
-    return { scope: 'learning', branch, topic: topicSlug, prNumber, prUrl };
+    return resolveLearningSelector(entry, sel.topic, branchPrefix, baseBranch, opts?.forge, runner);
   }
-
   if (sel.scope === 'pr') {
-    if (!Number.isInteger(sel.prNumber) || sel.prNumber <= 0) {
-      throw new InvalidTargetError(String(sel.prNumber), 'expected a positive pull request number');
-    }
-    const forge = resolveOptionalForge(entry, opts?.forge, runner);
-    if (!forge) {
-      throw new DiffwikiError(`wiki "${entry.slug}" has no remote forge to look up PR #${sel.prNumber}`);
-    }
-    const prs = await forge.listOpenChangeRequests({ baseBranch });
-    const found = prs.find((p) => p.number === sel.prNumber);
-    if (!found) {
-      throw new DiffwikiError(`open pull request #${sel.prNumber} not found for wiki "${entry.slug}"`);
-    }
-    const isLearning = found.headBranch.startsWith(branchPrefix);
-    const topic = isLearning ? found.headBranch.slice(branchPrefix.length) : undefined;
-    return {
-      scope: isLearning ? 'learning' : 'branch',
-      branch: found.headBranch,
-      ...(topic ? { topic } : {}),
-      prNumber: found.number,
-      prUrl: found.url,
-    };
+    return resolvePrSelector(entry, sel.prNumber, branchPrefix, baseBranch, opts?.forge, runner);
   }
-
-  const rawBranch = sel.branch.trim();
-  if (!rawBranch || /\s|\.\.|[\0~^:?*[\\]/.test(rawBranch)) {
-    throw new InvalidTargetError(sel.branch, 'expected a valid Git branch name');
-  }
-  const scope: ResolvedDraftRef['scope'] = rawBranch.startsWith('user/')
-    ? 'personal'
-    : rawBranch.startsWith(branchPrefix)
-      ? 'learning'
-      : 'branch';
-  const topic = scope === 'learning' ? rawBranch.slice(branchPrefix.length) : undefined;
-  const forge = resolveOptionalForge(entry, opts?.forge, runner);
-  let prNumber: number | undefined;
-  let prUrl: string | undefined;
-  if (forge) {
-    const open = await forge.findOpenChangeRequest({ headBranch: rawBranch, baseBranch }).catch(() => null);
-    if (open) {
-      prNumber = open.number;
-      prUrl = open.url;
-    }
-  }
-  return { scope, branch: rawBranch, ...(topic ? { topic } : {}), prNumber, prUrl };
+  return resolveBranchSelector(entry, sel.branch, branchPrefix, baseBranch, opts?.forge, runner);
 }
 
 /** List personal drafts, open rolling `learning/*` PRs, and any overlapping article slugs across drafts. */
@@ -219,68 +162,17 @@ export async function listDrafts(wiki: string, opts?: ListDraftsOptions): Promis
   const baseRef = await resolveBaseRef(entry, baseBranch, runner);
   const personalBranch = await resolvePersonalBranchName(entry, opts?.forge, runner);
   const personal = await inspectPersonalDraftBranch(entry, personalBranch, baseRef, runner);
+  const learning =
+    opts?.scope === 'personal'
+      ? []
+      : await collectLearningDrafts(entry, branchPrefix, baseBranch, baseRef, opts?.topic, opts?.forge, runner);
 
-  const learning: LearningPrInfo[] = [];
-  if (opts?.scope !== 'personal') {
-    const forge = resolveOptionalForge(entry, opts?.forge, runner);
-    let openPrs: ForgeChangeRequestSummary[] = [];
-    if (forge) {
-      openPrs = await forge.listOpenChangeRequests({ headPrefix: branchPrefix, baseBranch }).catch(() => []);
-    }
-
-    const seenBranches = new Set<string>();
-    for (const pr of openPrs) {
-      const topic = pr.headBranch.startsWith(branchPrefix) ? pr.headBranch.slice(branchPrefix.length) : pr.headBranch;
-      if (opts?.topic && topic !== slugify(opts.topic)) continue;
-      seenBranches.add(pr.headBranch);
-      const ref = (await gitRevParse(entry.repoRoot, `refs/remotes/origin/${pr.headBranch}`, runner))
-        ? `refs/remotes/origin/${pr.headBranch}`
-        : (await gitRevParse(entry.repoRoot, `refs/heads/${pr.headBranch}`, runner))
-          ? `refs/heads/${pr.headBranch}`
-          : undefined;
-      const baseSha = ref ? await gitRevParse(entry.repoRoot, ref, runner) : undefined;
-      const changedSlugs = ref && baseRef ? await listChangedSlugsBetween(entry, baseRef, ref, runner) : [];
-      learning.push({
-        topic,
-        branch: pr.headBranch,
-        prNumber: pr.number,
-        prUrl: pr.url,
-        title: pr.title,
-        conflictFree: pr.conflictFree,
-        ...(baseSha ? { baseSha } : {}),
-        changedSlugs,
-      });
-    }
-
-    // Also include local/remote learning/* branches when offline or without open PRs yet.
-    const refBranches = await listBranchesWithPrefix(entry.repoRoot, branchPrefix, runner);
-    for (const branch of refBranches) {
-      if (seenBranches.has(branch)) continue;
-      const topic = branch.slice(branchPrefix.length);
-      if (opts?.topic && topic !== slugify(opts.topic)) continue;
-      const ref = (await gitRevParse(entry.repoRoot, `refs/remotes/origin/${branch}`, runner))
-        ? `refs/remotes/origin/${branch}`
-        : `refs/heads/${branch}`;
-      const baseSha = await gitRevParse(entry.repoRoot, ref, runner);
-      const changedSlugs = baseRef ? await listChangedSlugsBetween(entry, baseRef, ref, runner) : [];
-      if (changedSlugs.length === 0) continue;
-      learning.push({
-        topic,
-        branch,
-        conflictFree: true,
-        ...(baseSha ? { baseSha } : {}),
-        changedSlugs,
-      });
-    }
-  }
-
-  const overlaps = computeDraftOverlaps(personal, learning);
   return {
     wiki: entry.slug,
     baseBranch,
     personal,
     learning,
-    overlaps,
+    overlaps: computeDraftOverlaps(personal, learning),
   };
 }
 
@@ -297,10 +189,7 @@ export async function writeDraftArticle(
   const entry = await requireWiki(wiki);
   assertWikiWritable(entry, 'edit draft');
   const runner = opts.runner ?? defaultCommandRunner;
-  const policy = await checkWikiWritePolicy(entry, { forge: opts.forge, runner, actor: opts.actor });
-  if (!policy.allowed) {
-    throw new DiffwikiError(policy.reason ?? `write denied by origin/main:diffwiki.yaml policy for "${entry.slug}"`);
-  }
+  await assertWritePolicyAllowed(entry, opts.forge, runner, opts.actor);
 
   const cleanSlug = normaliseArticleSlug(slug);
   const resolved = await resolveDraftRef(entry.slug, opts.selector, { forge: opts.forge, runner });
@@ -308,12 +197,7 @@ export async function writeDraftArticle(
   const hasGit = await pathExists(path.join(entry.repoRoot, '.git'));
   const workRepoRoot = await prepareDraftWorkRoot(entry, resolved, baseBranch, hasGit, runner);
 
-  if (opts.baseSha && hasGit) {
-    const currentHead = await gitRevParse(workRepoRoot, 'HEAD', runner);
-    if (currentHead && currentHead !== opts.baseSha) {
-      throw new DraftConflictError(resolved.branch, opts.baseSha, currentHead);
-    }
-  }
+  if (opts.baseSha && hasGit) await assertExpectedHeadSha(workRepoRoot, resolved.branch, opts.baseSha, runner);
 
   const contentRoot = entry.subPath === '.' ? workRepoRoot : path.join(workRepoRoot, entry.subPath);
   const articleFile = await resolveDraftFilePath(contentRoot, cleanSlug, opts.create === true);
@@ -332,20 +216,7 @@ export async function writeDraftArticle(
       : { pushed: false, prNumber: resolved.prNumber, prUrl: resolved.prUrl };
 
   const finalHead = hasGit ? await gitRevParse(workRepoRoot, 'HEAD', runner) : undefined;
-  return {
-    wiki: entry.slug,
-    slug: cleanSlug,
-    branch: resolved.branch,
-    scope: resolved.scope,
-    path: articleFile,
-    title: parsed.title || leafTitle(cleanSlug),
-    tags: parsed.tags,
-    ...(syncOutcome.commitSha ? { commitSha: syncOutcome.commitSha } : {}),
-    ...(finalHead ? { baseSha: finalHead } : {}),
-    pushed: syncOutcome.pushed,
-    ...(syncOutcome.prNumber !== undefined ? { prNumber: syncOutcome.prNumber } : {}),
-    ...(syncOutcome.prUrl ? { prUrl: syncOutcome.prUrl } : {}),
-  };
+  return buildWriteDraftResult(entry.slug, cleanSlug, resolved, articleFile, parsed, syncOutcome, finalHead);
 }
 
 /**
@@ -358,103 +229,51 @@ export async function pushLearningTopic(wiki: string, opts: PushLearningTopicOpt
   const entry = await requireWiki(wiki);
   assertWikiWritable(entry, 'push learning topic');
   const runner = opts.runner ?? defaultCommandRunner;
-  const policy = await checkWikiWritePolicy(entry, { forge: opts.forge, runner, actor: opts.actor });
-  if (!policy.allowed) {
-    throw new DiffwikiError(policy.reason ?? `write denied by origin/main:diffwiki.yaml policy for "${entry.slug}"`);
-  }
+  await assertWritePolicyAllowed(entry, opts.forge, runner, opts.actor);
 
   const topic = slugify(opts.topic);
   if (!topic) throw new InvalidTargetError(opts.topic, 'expected a non-empty learning topic name');
 
   const baseBranch = entry.source.defaultBranch ?? 'main';
   const protectedCfg = await readProtectedProjectConfig(entry.repoRoot, { baseBranch, runner }).catch(() => undefined);
-  const branchPrefix = protectedCfg?.learning?.branchPrefix ?? 'learning/';
-  const branch = `${branchPrefix}${topic}`;
-
+  const branch = `${protectedCfg?.learning?.branchPrefix ?? 'learning/'}${topic}`;
   const worktreePath = await ensureManagedWorktree(entry, branch, { runner });
   await ensureGitIdentity(worktreePath, runner);
 
-  let mergedRemoteCommits = false;
-  if (entry.source.remoteUrl) {
-    await runGitChecked(worktreePath, ['fetch', '--prune', 'origin'], runner);
-    const remoteRef = `refs/remotes/origin/${branch}`;
-    if (await gitRevParse(worktreePath, remoteRef, runner)) {
-      const mergeOut = await runGit(worktreePath, ['merge', '--no-edit', remoteRef], runner);
-      if (mergeOut.exitCode !== 0) {
-        await runGit(worktreePath, ['merge', '--abort'], runner);
-        throw new DiffwikiError(
-          `cannot cleanly merge remote human/agent commits on "${branch}": ${(mergeOut.stderr || mergeOut.stdout).trim()}`,
-        );
-      }
-      mergedRemoteCommits = !/Already up to date/i.test(mergeOut.stdout);
-    }
-  }
+  let mergedRemoteCommits = entry.source.remoteUrl
+    ? await mergeRemoteBranchIntoWorktree(worktreePath, branch, runner)
+    : false;
+  await stageLearningTopicPaths(entry, worktreePath, opts.paths, runner);
+  await commitStagedIfAny(
+    worktreePath,
+    appendCommitTrailers(opts.message.trim(), opts.source ?? 'local', opts.sessionId),
+    runner,
+  );
 
-  // Copy explicitly requested paths from primary checkout into the topic worktree when they differ.
-  if (opts.paths && opts.paths.length > 0) {
-    for (const rawRel of opts.paths) {
-      const rel = normaliseRepoRelPath(entry, rawRel);
-      const src = path.join(entry.repoRoot, rel);
-      const dst = path.join(worktreePath, rel);
-      if (worktreePath !== entry.repoRoot && (await pathExists(src))) {
-        await fs.mkdir(path.dirname(dst), { recursive: true });
-        await fs.cp(src, dst, { recursive: true, force: true });
-      }
-      await runGitChecked(worktreePath, ['add', '--', rel], runner);
-    }
-  } else {
-    await runGitChecked(worktreePath, ['add', '-A'], runner);
-  }
-
-  const hasStaged = (await runGit(worktreePath, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
-  if (hasStaged) {
-    const fullMessage = appendCommitTrailers(opts.message.trim(), opts.source ?? 'local', opts.sessionId);
-    await runGitChecked(worktreePath, ['commit', '-m', fullMessage], runner);
-  }
-
-  let commitSha = await gitRevParse(worktreePath, 'HEAD', runner);
-  let pushed = false;
-  let prNumber: number | undefined;
-  let prUrl: string | undefined;
-  let prCreated = false;
-
-  if (entry.source.remoteUrl) {
-    const baseRef = (await resolveBaseRef(entry, baseBranch, runner)) ?? `refs/remotes/origin/${baseBranch}`;
-    const ahead = await countCommits(worktreePath, baseRef, 'HEAD', runner);
-    if (ahead > 0) {
-      const pushRes = await pushFastForwardWithRetry(worktreePath, branch, runner);
-      pushed = true;
-      commitSha = pushRes.headSha;
-      mergedRemoteCommits = mergedRemoteCommits || pushRes.mergedRemote;
-
-      const forge = opts.forge ?? resolveForge(entry.source.remoteUrl, runner);
-      await forge.ensureAvailable();
-      const ensured = await ensureLearningChangeRequest({
-        forge,
-        branch,
-        baseBranch,
-        topic,
-        wikiSlug: entry.slug,
-        title: opts.title,
-        body: opts.body,
-      });
-      prNumber = ensured.number;
-      prUrl = ensured.url;
-      prCreated = ensured.created;
-    }
-  }
+  const remoteRes = entry.source.remoteUrl
+    ? await pushAndEnsureLearningPr(entry, worktreePath, branch, baseBranch, topic, opts, runner)
+    : { pushed: false, prCreated: false, mergedRemote: false };
+  mergedRemoteCommits = mergedRemoteCommits || remoteRes.mergedRemote;
+  const commitSha = remoteRes.commitSha ?? (await gitRevParse(worktreePath, 'HEAD', runner));
 
   invalidateTimestampCache(entry.repoRoot);
-  log.debug('pushed learning topic', { wiki: entry.slug, topic, branch, pushed, prNumber, prCreated });
+  log.debug('pushed learning topic', {
+    wiki: entry.slug,
+    topic,
+    branch,
+    pushed: remoteRes.pushed,
+    prNumber: remoteRes.prNumber,
+    prCreated: remoteRes.prCreated,
+  });
   return {
     wiki: entry.slug,
     topic,
     branch,
     ...(commitSha ? { commitSha } : {}),
-    pushed,
-    ...(prNumber !== undefined ? { prNumber } : {}),
-    ...(prUrl ? { prUrl } : {}),
-    prCreated,
+    pushed: remoteRes.pushed,
+    ...(remoteRes.prNumber !== undefined ? { prNumber: remoteRes.prNumber } : {}),
+    ...(remoteRes.prUrl ? { prUrl: remoteRes.prUrl } : {}),
+    prCreated: remoteRes.prCreated,
     mergedRemoteCommits,
   };
 }
@@ -472,10 +291,7 @@ export async function discardDraftArticle(
   const entry = await requireWiki(wiki);
   assertWikiWritable(entry, 'discard draft');
   const runner = opts?.runner ?? defaultCommandRunner;
-  const policy = await checkWikiWritePolicy(entry, { forge: opts?.forge, runner, actor: opts?.actor });
-  if (!policy.allowed) {
-    throw new DiffwikiError(policy.reason ?? `write denied by origin/main:diffwiki.yaml policy for "${entry.slug}"`);
-  }
+  await assertWritePolicyAllowed(entry, opts?.forge, runner, opts?.actor);
 
   const cleanSlug = normaliseArticleSlug(slug);
   const resolved = await resolveDraftRef(entry.slug, opts?.selector, { forge: opts?.forge, runner });
@@ -485,86 +301,21 @@ export async function discardDraftArticle(
   const workRepoRoot =
     resolved.scope === 'personal' ? entry.repoRoot : await ensureManagedWorktree(entry, resolved.branch, { runner });
   const repoRelDir = joinPosix(entry.subPath === '.' ? '' : entry.subPath, cleanSlug);
-  const absArticleDir = path.join(workRepoRoot, repoRelDir);
+  const action = await applyArticleDiscard(workRepoRoot, repoRelDir, baseRef, Boolean(opts?.deleteArticle), runner);
 
-  const existsOnBase =
-    Boolean(baseRef) &&
-    (await runGit(workRepoRoot, ['ls-tree', '-r', '--name-only', baseRef!, '--', repoRelDir], runner)).stdout.trim()
-      .length > 0;
-
-  let action: 'reverted' | 'deleted';
-  if (opts?.deleteArticle || !existsOnBase) {
-    await runGit(workRepoRoot, ['rm', '-rf', '--ignore-unmatch', '--', repoRelDir], runner);
-    await fs.rm(absArticleDir, { recursive: true, force: true });
-    action = 'deleted';
-  } else {
-    // Remove extra untracked/added files in `<slug>/` first, then restore exact baseRef tree.
-    await runGit(workRepoRoot, ['rm', '-rf', '--ignore-unmatch', '--', repoRelDir], runner);
-    await fs.rm(absArticleDir, { recursive: true, force: true });
-    await runGitChecked(workRepoRoot, ['checkout', baseRef!, '--', repoRelDir], runner);
-    action = 'reverted';
-  }
-
-  let commitSha: string | undefined;
-  let pushed = false;
-  let prClosed = false;
-  const prNumber = resolved.prNumber;
-
-  const hasGit = await pathExists(path.join(workRepoRoot, '.git'));
-  if (hasGit) {
-    await ensureGitIdentity(workRepoRoot, runner);
-    await runGit(workRepoRoot, ['add', '-A', '--', repoRelDir], runner);
-    const rootMetaRel = joinPosix(entry.subPath === '.' ? '' : entry.subPath, '.meta', 'META.md');
-    if (baseRef) {
-      // If only wiki-root .meta/META.md remains changed vs baseRef, restore it so empty PRs close cleanly.
-      const stagedAndHeadDiff = await listChangedFilesBetween(workRepoRoot, baseRef, 'HEAD', runner);
-      const cachedDiffRes = await runGit(workRepoRoot, ['diff', '--cached', '--name-only'], runner);
-      const cachedFiles = cachedDiffRes.stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      const nonRootMetaRemaining = [...new Set([...stagedAndHeadDiff, ...cachedFiles])].filter(
-        (f) => f !== rootMetaRel && !f.startsWith(`${repoRelDir}/`),
-      );
-      if (nonRootMetaRemaining.length === 0) {
-        const hasBaseRootMeta =
-          (await runGit(workRepoRoot, ['cat-file', '-e', `${baseRef}:${rootMetaRel}`], runner)).exitCode === 0;
-        if (hasBaseRootMeta) {
-          await runGit(workRepoRoot, ['checkout', baseRef, '--', rootMetaRel], runner);
-        } else {
-          await runGit(workRepoRoot, ['rm', '-f', '--ignore-unmatch', '--', rootMetaRel], runner);
-          await fs.rm(path.join(workRepoRoot, rootMetaRel), { force: true }).catch(() => undefined);
-        }
-        await runGit(workRepoRoot, ['add', '-A', '--', rootMetaRel], runner);
-      }
-    }
-    const hasStaged = (await runGit(workRepoRoot, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
-    if (hasStaged) {
-      const msg =
-        opts?.message?.trim() ||
-        `${action === 'deleted' ? 'chore(draft): remove' : 'chore(draft): discard'} ${cleanSlug}`;
-      await runGitChecked(workRepoRoot, ['commit', '-m', msg], runner);
-      commitSha = await gitRevParse(workRepoRoot, 'HEAD', runner);
-    }
-
-    if (resolved.scope !== 'personal' && entry.source.remoteUrl) {
-      const remaining = baseRef ? await listChangedFilesBetween(workRepoRoot, baseRef, 'HEAD', runner) : [];
-      const forge = resolveOptionalForge(entry, opts?.forge, runner);
-      if (remaining.length === 0) {
-        if (forge && prNumber !== undefined) {
-          await forge.closeChangeRequest({ number: prNumber, deleteBranch: true });
-          prClosed = true;
-        } else {
-          await runGit(workRepoRoot, ['push', 'origin', '--delete', resolved.branch], runner);
-        }
-        await pruneManagedWorktree(entry, resolved.branch, { runner });
-      } else {
-        const pushRes = await pushFastForwardWithRetry(workRepoRoot, resolved.branch, runner);
-        pushed = true;
-        commitSha = pushRes.headSha;
-      }
-    }
-  }
+  const syncRes = (await pathExists(path.join(workRepoRoot, '.git')))
+    ? await finalizeDiscardCommitAndRemote({
+        entry,
+        resolved,
+        workRepoRoot,
+        repoRelDir,
+        cleanSlug,
+        baseRef,
+        action,
+        opts,
+        runner,
+      })
+    : { pushed: false, prClosed: false };
 
   invalidateTimestampCache(entry.repoRoot);
   return {
@@ -572,14 +323,409 @@ export async function discardDraftArticle(
     slug: cleanSlug,
     branch: resolved.branch,
     action,
-    ...(commitSha ? { commitSha } : {}),
-    pushed,
-    prClosed,
-    ...(prNumber !== undefined ? { prNumber } : {}),
+    ...(syncRes.commitSha ? { commitSha: syncRes.commitSha } : {}),
+    pushed: syncRes.pushed,
+    prClosed: syncRes.prClosed,
+    ...(resolved.prNumber !== undefined ? { prNumber: resolved.prNumber } : {}),
   };
 }
 
 // helpers ---------------------------------------------------------------------
+
+function buildWriteDraftResult(
+  wiki: string,
+  slug: string,
+  resolved: ResolvedDraftRef,
+  articleFile: string,
+  parsed: ReturnType<typeof parseArticle>,
+  syncOutcome: { commitSha?: string; pushed: boolean; prNumber?: number; prUrl?: string },
+  finalHead: string | undefined,
+): WriteDraftArticleResult {
+  return {
+    wiki,
+    slug,
+    branch: resolved.branch,
+    scope: resolved.scope,
+    path: articleFile,
+    title: parsed.title || leafTitle(slug),
+    tags: parsed.tags,
+    ...(syncOutcome.commitSha ? { commitSha: syncOutcome.commitSha } : {}),
+    ...(finalHead ? { baseSha: finalHead } : {}),
+    pushed: syncOutcome.pushed,
+    ...(syncOutcome.prNumber !== undefined ? { prNumber: syncOutcome.prNumber } : {}),
+    ...(syncOutcome.prUrl ? { prUrl: syncOutcome.prUrl } : {}),
+  };
+}
+
+async function assertWritePolicyAllowed(
+  entry: WikiEntry,
+  forge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+  actor: string | undefined,
+): Promise<void> {
+  const policy = await checkWikiWritePolicy(entry, { forge, runner, actor });
+  if (!policy.allowed) {
+    throw new DiffwikiError(policy.reason ?? `write denied by origin/main:diffwiki.yaml policy for "${entry.slug}"`);
+  }
+}
+
+async function assertExpectedHeadSha(
+  workRepoRoot: string,
+  branch: string,
+  baseSha: string,
+  runner: CommandRunner,
+): Promise<void> {
+  const currentHead = await gitRevParse(workRepoRoot, 'HEAD', runner);
+  if (currentHead && currentHead !== baseSha) {
+    throw new DraftConflictError(branch, baseSha, currentHead);
+  }
+}
+
+async function lookupOpenPrForBranch(
+  entry: WikiEntry,
+  branch: string,
+  baseBranch: string,
+  explicitForge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<{ prNumber?: number; prUrl?: string }> {
+  const forge = resolveOptionalForge(entry, explicitForge, runner);
+  if (!forge) return {};
+  const open = await forge.findOpenChangeRequest({ headBranch: branch, baseBranch }).catch(() => null);
+  return open ? { prNumber: open.number, prUrl: open.url } : {};
+}
+
+async function resolveLearningSelector(
+  entry: WikiEntry,
+  rawTopic: string,
+  branchPrefix: string,
+  baseBranch: string,
+  explicitForge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<ResolvedDraftRef> {
+  const topicSlug = slugify(rawTopic);
+  if (!topicSlug) throw new InvalidTargetError(rawTopic, 'expected a non-empty learning topic name');
+  const branch = `${branchPrefix}${topicSlug}`;
+  const pr = await lookupOpenPrForBranch(entry, branch, baseBranch, explicitForge, runner);
+  return { scope: 'learning', branch, topic: topicSlug, ...pr };
+}
+
+async function resolvePrSelector(
+  entry: WikiEntry,
+  prNumber: number,
+  branchPrefix: string,
+  baseBranch: string,
+  explicitForge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<ResolvedDraftRef> {
+  if (!Number.isInteger(prNumber) || prNumber <= 0) {
+    throw new InvalidTargetError(String(prNumber), 'expected a positive pull request number');
+  }
+  const forge = resolveOptionalForge(entry, explicitForge, runner);
+  if (!forge) throw new DiffwikiError(`wiki "${entry.slug}" has no remote forge to look up PR #${prNumber}`);
+  const prs = await forge.listOpenChangeRequests({ baseBranch });
+  const found = prs.find((p) => p.number === prNumber);
+  if (!found) throw new DiffwikiError(`open pull request #${prNumber} not found for wiki "${entry.slug}"`);
+  const isLearning = found.headBranch.startsWith(branchPrefix);
+  const topic = isLearning ? found.headBranch.slice(branchPrefix.length) : undefined;
+  return {
+    scope: isLearning ? 'learning' : 'branch',
+    branch: found.headBranch,
+    ...(topic ? { topic } : {}),
+    prNumber: found.number,
+    prUrl: found.url,
+  };
+}
+
+async function resolveBranchSelector(
+  entry: WikiEntry,
+  branchInput: string,
+  branchPrefix: string,
+  baseBranch: string,
+  explicitForge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<ResolvedDraftRef> {
+  const rawBranch = branchInput.trim();
+  if (!rawBranch || /\s|\.\.|[\0~^:?*[\\]/.test(rawBranch)) {
+    throw new InvalidTargetError(branchInput, 'expected a valid Git branch name');
+  }
+  const scope: ResolvedDraftRef['scope'] = rawBranch.startsWith('user/')
+    ? 'personal'
+    : rawBranch.startsWith(branchPrefix)
+      ? 'learning'
+      : 'branch';
+  const topic = scope === 'learning' ? rawBranch.slice(branchPrefix.length) : undefined;
+  const pr = await lookupOpenPrForBranch(entry, rawBranch, baseBranch, explicitForge, runner);
+  return { scope, branch: rawBranch, ...(topic ? { topic } : {}), ...pr };
+}
+
+async function resolvePreferredBranchRef(
+  repoRoot: string,
+  branch: string,
+  runner: CommandRunner,
+): Promise<string | undefined> {
+  const remoteRef = `refs/remotes/origin/${branch}`;
+  if (await gitRevParse(repoRoot, remoteRef, runner)) return remoteRef;
+  const localRef = `refs/heads/${branch}`;
+  return (await gitRevParse(repoRoot, localRef, runner)) ? localRef : undefined;
+}
+
+async function collectLearningDrafts(
+  entry: WikiEntry,
+  branchPrefix: string,
+  baseBranch: string,
+  baseRef: string | undefined,
+  topicFilter: string | undefined,
+  explicitForge: ForgeAdapter | undefined,
+  runner: CommandRunner,
+): Promise<LearningPrInfo[]> {
+  const targetTopic = topicFilter ? slugify(topicFilter) : undefined;
+  const forge = resolveOptionalForge(entry, explicitForge, runner);
+  const openPrs: ForgeChangeRequestSummary[] = forge
+    ? await forge.listOpenChangeRequests({ headPrefix: branchPrefix, baseBranch }).catch(() => [])
+    : [];
+
+  const learning: LearningPrInfo[] = [];
+  const seenBranches = new Set<string>();
+  for (const pr of openPrs) {
+    const item = await buildPrLearningInfo(entry, pr, branchPrefix, baseRef, targetTopic, runner);
+    if (!item) continue;
+    seenBranches.add(pr.headBranch);
+    learning.push(item);
+  }
+
+  for (const branch of await listBranchesWithPrefix(entry.repoRoot, branchPrefix, runner)) {
+    if (seenBranches.has(branch)) continue;
+    const item = await buildBranchLearningInfo(entry, branch, branchPrefix, baseRef, targetTopic, runner);
+    if (item) learning.push(item);
+  }
+  return learning;
+}
+
+async function buildPrLearningInfo(
+  entry: WikiEntry,
+  pr: ForgeChangeRequestSummary,
+  branchPrefix: string,
+  baseRef: string | undefined,
+  targetTopic: string | undefined,
+  runner: CommandRunner,
+): Promise<LearningPrInfo | undefined> {
+  const topic = pr.headBranch.startsWith(branchPrefix) ? pr.headBranch.slice(branchPrefix.length) : pr.headBranch;
+  if (targetTopic && topic !== targetTopic) return undefined;
+  const ref = await resolvePreferredBranchRef(entry.repoRoot, pr.headBranch, runner);
+  const baseSha = ref ? await gitRevParse(entry.repoRoot, ref, runner) : undefined;
+  const changedSlugs = ref && baseRef ? await listChangedSlugsBetween(entry, baseRef, ref, runner) : [];
+  return {
+    topic,
+    branch: pr.headBranch,
+    prNumber: pr.number,
+    prUrl: pr.url,
+    title: pr.title,
+    conflictFree: pr.conflictFree,
+    ...(baseSha ? { baseSha } : {}),
+    changedSlugs,
+  };
+}
+
+async function buildBranchLearningInfo(
+  entry: WikiEntry,
+  branch: string,
+  branchPrefix: string,
+  baseRef: string | undefined,
+  targetTopic: string | undefined,
+  runner: CommandRunner,
+): Promise<LearningPrInfo | undefined> {
+  const topic = branch.slice(branchPrefix.length);
+  if (targetTopic && topic !== targetTopic) return undefined;
+  const ref = (await resolvePreferredBranchRef(entry.repoRoot, branch, runner)) ?? `refs/heads/${branch}`;
+  const changedSlugs = baseRef ? await listChangedSlugsBetween(entry, baseRef, ref, runner) : [];
+  if (changedSlugs.length === 0) return undefined;
+  const baseSha = await gitRevParse(entry.repoRoot, ref, runner);
+  return { topic, branch, conflictFree: true, ...(baseSha ? { baseSha } : {}), changedSlugs };
+}
+
+async function mergeRemoteBranchIntoWorktree(
+  worktreePath: string,
+  branch: string,
+  runner: CommandRunner,
+): Promise<boolean> {
+  await runGitChecked(worktreePath, ['fetch', '--prune', 'origin'], runner);
+  const remoteRef = `refs/remotes/origin/${branch}`;
+  if (!(await gitRevParse(worktreePath, remoteRef, runner))) return false;
+  const mergeOut = await runGit(worktreePath, ['merge', '--no-edit', remoteRef], runner);
+  if (mergeOut.exitCode !== 0) {
+    await runGit(worktreePath, ['merge', '--abort'], runner);
+    throw new DiffwikiError(
+      `cannot cleanly merge remote human/agent commits on "${branch}": ${(mergeOut.stderr || mergeOut.stdout).trim()}`,
+    );
+  }
+  return !/Already up to date/i.test(mergeOut.stdout);
+}
+
+async function stageLearningTopicPaths(
+  entry: WikiEntry,
+  worktreePath: string,
+  paths: string[] | undefined,
+  runner: CommandRunner,
+): Promise<void> {
+  if (!paths || paths.length === 0) {
+    await runGitChecked(worktreePath, ['add', '-A'], runner);
+    return;
+  }
+  for (const rawRel of paths) {
+    const rel = normaliseRepoRelPath(entry, rawRel);
+    const src = path.join(entry.repoRoot, rel);
+    const dst = path.join(worktreePath, rel);
+    if (worktreePath !== entry.repoRoot && (await pathExists(src))) {
+      await fs.mkdir(path.dirname(dst), { recursive: true });
+      await fs.cp(src, dst, { recursive: true, force: true });
+    }
+    await runGitChecked(worktreePath, ['add', '--', rel], runner);
+  }
+}
+
+async function commitStagedIfAny(
+  worktreePath: string,
+  message: string,
+  runner: CommandRunner,
+): Promise<string | undefined> {
+  const hasStaged = (await runGit(worktreePath, ['diff', '--cached', '--quiet'], runner)).exitCode !== 0;
+  if (!hasStaged) return undefined;
+  await runGitChecked(worktreePath, ['commit', '-m', message], runner);
+  return gitRevParse(worktreePath, 'HEAD', runner);
+}
+
+async function pushAndEnsureLearningPr(
+  entry: WikiEntry,
+  worktreePath: string,
+  branch: string,
+  baseBranch: string,
+  topic: string,
+  opts: PushLearningTopicOptions,
+  runner: CommandRunner,
+): Promise<{
+  commitSha?: string;
+  pushed: boolean;
+  prNumber?: number;
+  prUrl?: string;
+  prCreated: boolean;
+  mergedRemote: boolean;
+}> {
+  const baseRef = (await resolveBaseRef(entry, baseBranch, runner)) ?? `refs/remotes/origin/${baseBranch}`;
+  if ((await countCommits(worktreePath, baseRef, 'HEAD', runner)) === 0) {
+    return { pushed: false, prCreated: false, mergedRemote: false };
+  }
+  const pushRes = await pushFastForwardWithRetry(worktreePath, branch, runner);
+  const forge = opts.forge ?? resolveForge(entry.source.remoteUrl!, runner);
+  await forge.ensureAvailable();
+  const ensured = await ensureLearningChangeRequest({
+    forge,
+    branch,
+    baseBranch,
+    topic,
+    wikiSlug: entry.slug,
+    title: opts.title,
+    body: opts.body,
+  });
+  return {
+    commitSha: pushRes.headSha,
+    pushed: true,
+    prNumber: ensured.number,
+    prUrl: ensured.url,
+    prCreated: ensured.created,
+    mergedRemote: pushRes.mergedRemote,
+  };
+}
+
+async function applyArticleDiscard(
+  workRepoRoot: string,
+  repoRelDir: string,
+  baseRef: string | undefined,
+  deleteArticle: boolean,
+  runner: CommandRunner,
+): Promise<'reverted' | 'deleted'> {
+  const absArticleDir = path.join(workRepoRoot, repoRelDir);
+  const existsOnBase =
+    Boolean(baseRef) &&
+    (await runGit(workRepoRoot, ['ls-tree', '-r', '--name-only', baseRef!, '--', repoRelDir], runner)).stdout.trim()
+      .length > 0;
+  await runGit(workRepoRoot, ['rm', '-rf', '--ignore-unmatch', '--', repoRelDir], runner);
+  await fs.rm(absArticleDir, { recursive: true, force: true });
+  if (deleteArticle || !existsOnBase) return 'deleted';
+  await runGitChecked(workRepoRoot, ['checkout', baseRef!, '--', repoRelDir], runner);
+  return 'reverted';
+}
+
+async function restoreRootMetaIfOnlyRemaining(
+  workRepoRoot: string,
+  rootMetaRel: string,
+  repoRelDir: string,
+  baseRef: string,
+  runner: CommandRunner,
+): Promise<void> {
+  const stagedAndHeadDiff = await listChangedFilesBetween(workRepoRoot, baseRef, 'HEAD', runner);
+  const cachedDiffRes = await runGit(workRepoRoot, ['diff', '--cached', '--name-only'], runner);
+  const cachedFiles = cachedDiffRes.stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const nonRootMetaRemaining = [...new Set([...stagedAndHeadDiff, ...cachedFiles])].filter(
+    (f) => f !== rootMetaRel && !f.startsWith(`${repoRelDir}/`),
+  );
+  if (nonRootMetaRemaining.length > 0) return;
+  const hasBaseRootMeta =
+    (await runGit(workRepoRoot, ['cat-file', '-e', `${baseRef}:${rootMetaRel}`], runner)).exitCode === 0;
+  if (hasBaseRootMeta) {
+    await runGit(workRepoRoot, ['checkout', baseRef, '--', rootMetaRel], runner);
+  } else {
+    await runGit(workRepoRoot, ['rm', '-f', '--ignore-unmatch', '--', rootMetaRel], runner);
+    await fs.rm(path.join(workRepoRoot, rootMetaRel), { force: true }).catch(() => undefined);
+  }
+  await runGit(workRepoRoot, ['add', '-A', '--', rootMetaRel], runner);
+}
+
+async function finalizeDiscardCommitAndRemote(ctx: {
+  entry: WikiEntry;
+  resolved: ResolvedDraftRef;
+  workRepoRoot: string;
+  repoRelDir: string;
+  cleanSlug: string;
+  baseRef: string | undefined;
+  action: 'reverted' | 'deleted';
+  opts: DiscardDraftArticleOptions | undefined;
+  runner: CommandRunner;
+}): Promise<{ commitSha?: string; pushed: boolean; prClosed: boolean }> {
+  const { entry, resolved, workRepoRoot, repoRelDir, cleanSlug, baseRef, action, opts, runner } = ctx;
+  await ensureGitIdentity(workRepoRoot, runner);
+  await runGit(workRepoRoot, ['add', '-A', '--', repoRelDir], runner);
+  if (baseRef) {
+    const rootMetaRel = joinPosix(entry.subPath === '.' ? '' : entry.subPath, '.meta', 'META.md');
+    await restoreRootMetaIfOnlyRemaining(workRepoRoot, rootMetaRel, repoRelDir, baseRef, runner);
+  }
+  const msg =
+    opts?.message?.trim() || `${action === 'deleted' ? 'chore(draft): remove' : 'chore(draft): discard'} ${cleanSlug}`;
+  let commitSha = await commitStagedIfAny(workRepoRoot, msg, runner);
+  let pushed = false;
+  let prClosed = false;
+
+  if (resolved.scope !== 'personal' && entry.source.remoteUrl) {
+    const remaining = baseRef ? await listChangedFilesBetween(workRepoRoot, baseRef, 'HEAD', runner) : [];
+    const forge = resolveOptionalForge(entry, opts?.forge, runner);
+    if (remaining.length === 0) {
+      if (forge && resolved.prNumber !== undefined) {
+        await forge.closeChangeRequest({ number: resolved.prNumber, deleteBranch: true });
+        prClosed = true;
+      } else {
+        await runGit(workRepoRoot, ['push', 'origin', '--delete', resolved.branch], runner);
+      }
+      await pruneManagedWorktree(entry, resolved.branch, { runner });
+    } else {
+      const pushRes = await pushFastForwardWithRetry(workRepoRoot, resolved.branch, runner);
+      pushed = true;
+      commitSha = pushRes.headSha;
+    }
+  }
+  return { commitSha, pushed, prClosed };
+}
 
 async function prepareDraftWorkRoot(
   entry: WikiEntry,
@@ -603,6 +749,18 @@ async function prepareDraftWorkRoot(
   return ensureManagedWorktree(entry, resolved.branch, { runner });
 }
 
+function buildPatchFields(opts: WriteDraftArticleOptions): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  if (opts.title !== undefined) {
+    if (!opts.title.trim()) throw new InvalidTargetError(opts.title, 'title cannot be empty');
+    fields.title = opts.title.trim();
+  }
+  if (opts.tags !== undefined) fields.tags = Array.from(new Set(opts.tags));
+  if (opts.audience !== undefined) fields.audience = opts.audience === 'public' ? undefined : opts.audience;
+  if (opts.status !== undefined) fields.status = opts.status === 'published' ? undefined : opts.status;
+  return fields;
+}
+
 async function buildNextDraftMarkdown(
   articleFile: string,
   cleanSlug: string,
@@ -610,17 +768,7 @@ async function buildNextDraftMarkdown(
 ): Promise<string> {
   if (!opts.create) {
     const existing = await fs.readFile(articleFile, 'utf8').catch(() => undefined);
-    if (existing !== undefined) {
-      const fields: Record<string, unknown> = {};
-      if (opts.title !== undefined) {
-        if (!opts.title.trim()) throw new InvalidTargetError(opts.title, 'title cannot be empty');
-        fields.title = opts.title.trim();
-      }
-      if (opts.tags !== undefined) fields.tags = Array.from(new Set(opts.tags));
-      if (opts.audience !== undefined) fields.audience = opts.audience === 'public' ? undefined : opts.audience;
-      if (opts.status !== undefined) fields.status = opts.status === 'published' ? undefined : opts.status;
-      return patchArticle(existing, fields, opts.body);
-    }
+    if (existing !== undefined) return patchArticle(existing, buildPatchFields(opts), opts.body);
   }
   const title = opts.title?.trim() || leafTitle(cleanSlug);
   const body = opts.body ?? `# ${title}\n`;

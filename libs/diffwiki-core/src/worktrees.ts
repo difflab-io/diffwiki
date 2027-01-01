@@ -47,62 +47,32 @@ export async function ensureManagedWorktree(
   const worktreePath = wikiWorktreeDir(entry.slug, branch);
   await fs.mkdir(wikiWorktreesDir(entry.slug), { recursive: true });
 
-  const hasRemote = Boolean(entry.source.remoteUrl);
-  if (hasRemote) {
+  if (entry.source.remoteUrl) {
     await runner('git', ['fetch', '--prune', 'origin'], { cwd: entry.repoRoot });
   }
 
-  const baseBranch = entry.source.defaultBranch ?? 'main';
-  const defaultBaseRef =
-    opts?.baseRef ??
-    ((await gitRevParse(entry.repoRoot, `refs/remotes/origin/${baseBranch}`, runner))
-      ? `refs/remotes/origin/${baseBranch}`
-      : (await gitRevParse(entry.repoRoot, `refs/heads/${baseBranch}`, runner))
-        ? `refs/heads/${baseBranch}`
-        : 'HEAD');
-
-  const remoteBranchRef = `refs/remotes/origin/${branch}`;
-  const localBranchRef = `refs/heads/${branch}`;
-  const hasRemoteBranch = Boolean(await gitRevParse(entry.repoRoot, remoteBranchRef, runner));
-  const hasLocalBranch = Boolean(await gitRevParse(entry.repoRoot, localBranchRef, runner));
-
-  // If the primary repo itself is already on `branch`, avoid Git's duplicate-branch worktree error.
-  const currentPrimary = await runner('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: entry.repoRoot });
-  if (currentPrimary.exitCode === 0 && currentPrimary.stdout.trim() === branch) {
+  if (await isBranchCheckedOutAt(entry.repoRoot, branch, runner)) {
     return entry.repoRoot;
   }
 
-  const exists = await pathExists(path.join(worktreePath, '.git'));
-  if (exists) {
-    const wtBranch = await runner('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: worktreePath });
-    if (wtBranch.exitCode === 0 && wtBranch.stdout.trim() === branch) {
-      if (hasRemoteBranch) {
-        const mergeRes = await runner('git', ['merge', '--ff-only', remoteBranchRef], { cwd: worktreePath });
-        if (mergeRes.exitCode !== 0) {
-          log.debug('managed worktree not fast-forwardable; keeping local commits for caller merge', {
-            wiki: entry.slug,
-            branch,
-          });
-        }
-      }
-      return worktreePath;
-    }
-    await pruneManagedWorktree(entry, branch, { runner });
-  } else {
-    // Clean any stale directory leftover before `git worktree add`.
-    await fs.rm(worktreePath, { recursive: true, force: true });
-    await runner('git', ['worktree', 'prune'], { cwd: entry.repoRoot });
+  const remoteBranchRef = `refs/remotes/origin/${branch}`;
+  const hasRemoteBranch = Boolean(await gitRevParse(entry.repoRoot, remoteBranchRef, runner));
+  const hasLocalBranch = Boolean(await gitRevParse(entry.repoRoot, `refs/heads/${branch}`, runner));
+
+  if (
+    await tryReuseExistingWorktree(entry, worktreePath, branch, hasRemoteBranch ? remoteBranchRef : undefined, runner)
+  ) {
+    return worktreePath;
   }
 
-  let addArgs: string[];
-  if (hasLocalBranch) {
-    addArgs = ['worktree', 'add', worktreePath, branch];
-  } else if (hasRemoteBranch) {
-    addArgs = ['worktree', 'add', '-b', branch, worktreePath, remoteBranchRef];
-  } else {
-    addArgs = ['worktree', 'add', '-b', branch, worktreePath, defaultBaseRef];
-  }
-
+  const baseRef = opts?.baseRef ?? (await resolveWorktreeBaseRef(entry, runner));
+  const addArgs = buildWorktreeAddArgs(
+    worktreePath,
+    branch,
+    hasLocalBranch,
+    hasRemoteBranch ? remoteBranchRef : undefined,
+    baseRef,
+  );
   const res = await runner('git', addArgs, { cwd: entry.repoRoot });
   if (res.exitCode !== 0) {
     throw new DiffwikiError(`git worktree add failed for "${branch}": ${(res.stderr || res.stdout).trim()}`);
@@ -131,6 +101,62 @@ export async function pruneManagedWorktree(
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function isBranchCheckedOutAt(repoDir: string, branch: string, runner: CommandRunner): Promise<boolean> {
+  const res = await runner('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: repoDir });
+  return res.exitCode === 0 && res.stdout.trim() === branch;
+}
+
+async function resolveWorktreeBaseRef(
+  entry: Pick<WikiEntry, 'repoRoot' | 'source'>,
+  runner: CommandRunner,
+): Promise<string> {
+  const baseBranch = entry.source.defaultBranch ?? 'main';
+  const originRef = `refs/remotes/origin/${baseBranch}`;
+  if (await gitRevParse(entry.repoRoot, originRef, runner)) return originRef;
+  const localRef = `refs/heads/${baseBranch}`;
+  if (await gitRevParse(entry.repoRoot, localRef, runner)) return localRef;
+  return 'HEAD';
+}
+
+async function tryReuseExistingWorktree(
+  entry: Pick<WikiEntry, 'slug' | 'repoRoot'>,
+  worktreePath: string,
+  branch: string,
+  remoteBranchRef: string | undefined,
+  runner: CommandRunner,
+): Promise<boolean> {
+  if (!(await pathExists(path.join(worktreePath, '.git')))) {
+    await fs.rm(worktreePath, { recursive: true, force: true });
+    await runner('git', ['worktree', 'prune'], { cwd: entry.repoRoot });
+    return false;
+  }
+  if (!(await isBranchCheckedOutAt(worktreePath, branch, runner))) {
+    await pruneManagedWorktree(entry, branch, { runner });
+    return false;
+  }
+  if (remoteBranchRef) {
+    const mergeRes = await runner('git', ['merge', '--ff-only', remoteBranchRef], { cwd: worktreePath });
+    if (mergeRes.exitCode !== 0) {
+      log.debug('managed worktree not fast-forwardable; keeping local commits for caller merge', {
+        wiki: entry.slug,
+        branch,
+      });
+    }
+  }
+  return true;
+}
+
+function buildWorktreeAddArgs(
+  worktreePath: string,
+  branch: string,
+  hasLocalBranch: boolean,
+  remoteBranchRef: string | undefined,
+  baseRef: string,
+): string[] {
+  if (hasLocalBranch) return ['worktree', 'add', worktreePath, branch];
+  return ['worktree', 'add', '-b', branch, worktreePath, remoteBranchRef ?? baseRef];
+}
 
 async function pathExists(target: string): Promise<boolean> {
   try {

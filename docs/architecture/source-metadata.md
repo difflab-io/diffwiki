@@ -80,9 +80,9 @@ flowchart LR
 Every bundled `category: meta` template follows a terse, scannable Simple English four-section structure:
 
 1. `## Summary` — 1 to 2 sentences explaining what triggered the learning and what rule/pattern it establishes, paired with a compact 2–5 row GFM source metadata table.
-2. `## Context` — `###` subsections with speaker-labeled verbatim blockquotes (≤4 turns), `**Source:**` doc excerpts (≤15 lines), and `file:lines` + focused `diff` or real-language fences (≤20 lines). Every Git-tracked record is 100% self-contained (never pointer stubs).
+2. `## Context` — `###` subsections in causal **`Before → Feedback → After`** order: exact prior code/report/screenshot (`../artifacts/<file>`), speaker-labeled verbatim blockquotes (≤4 turns), `**Source:**` doc excerpts (≤15 lines), and `file:lines` + focused `diff` or real-language fences (≤20 lines). Every Git-tracked record is 100% self-contained (never pointer stubs).
 3. `## Implication` — conceptual summary or reusable recipe (optional `###` headings, tables, Mermaid diagrams, generalized code); never lists updated articles.
-4. `## References` — bottom section with real verifiable external URLs (PRs, commits, issues, docs) or published wiki article paths. Tracked records never link gitignored `.meta/local/`, `.meta/attachments/`, or other wikis.
+4. `## References` — bottom section with real verifiable external URLs (PRs, commits, issues, docs), Git-tracked `../artifacts/<file>` files, or published wiki article paths (relative from `.meta/records/`). Tracked records never link gitignored `.meta/local/`, `.meta/attachments/`, or other wikis.
 
 ```mermaid
 stateDiagram-v2
@@ -115,6 +115,7 @@ stateDiagram-v2
 | `ensureArticleMeta` | `(entry: WikiTarget, articlePath: string) => Promise<string>` | Node | Seed `<article-dir>/.meta/META.md` |
 | `createMetaRecord` | `(entry: WikiTarget, target: string, kind: string, opts?: CreateMetaRecordOptions) => Promise<MetaRecordResult>` | Node | Allocate `YYYYMMDD-<slug>.md` with exclusive creation in tracked or local dir |
 | `deprecateMetaRecord` | `(entry: WikiTarget, recordRelPath: string, opts?: DeprecateMetaOptions) => Promise<MetaRecordResult>` | Node | Patch deprecation frontmatter and reindex |
+| `readPageMetaArtifact` | `(wiki: string, slug: string, artifactPath: string, opts?: ReadPageMetaArtifactOptions) => Promise<MetaArtifactData \| null>` | Node | Read Git-tracked binary/text artifact from `<slug>/.meta/artifacts/` at a ref or on disk |
 | `reindexMeta` | `(wikiOrEntries?: string \| WikiTarget[]) => Promise<MetaResult>` | Node | Scan tracked `.meta/records/*.md` and refresh `META.md` |
 
 ## Implementation
