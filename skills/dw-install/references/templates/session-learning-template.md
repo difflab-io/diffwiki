@@ -50,4 +50,4 @@ Generalized rule, trade-off, or reusable recipe in Simple English. Use `###` sub
 ## References
 
 - [PR, commit, or documentation title](https://example.com)
-- [Related wiki article](../../<topic>/<slug>/index.md)
+- [Related wiki article](../../../../<topic>/<slug>/index.md)

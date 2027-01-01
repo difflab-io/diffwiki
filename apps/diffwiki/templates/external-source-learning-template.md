@@ -43,4 +43,4 @@ Conceptual summary, reusable recipe, and caveats in Simple English. Use `###` su
 ## References
 
 - [Source title and section](https://example.com/docs)
-- [Related wiki article](../../<topic>/<slug>/index.md)
+- [Related wiki article](../../../../<topic>/<slug>/index.md)

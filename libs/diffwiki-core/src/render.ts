@@ -139,7 +139,7 @@ function convertAnchorToCode(node: Element): void {
   node.properties = { className: ['meta-unlinked-ref'] };
 }
 
-function rewriteMetaRelativeLink(node: Element, pathPart: string, ctx: RenderContext): boolean {
+function rewriteMetaRelativeLink(node: Element, pathPart: string, suffix: string, ctx: RenderContext): boolean {
   if (!ctx.metaRecordIds) return false;
   const siblingMatch = /^(?:\.\/)?([^/]+)\.md$/i.exec(pathPart);
   if (siblingMatch) {
@@ -154,12 +154,22 @@ function rewriteMetaRelativeLink(node: Element, pathPart: string, ctx: RenderCon
     }
   }
   const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
-  const normalized = path.posix.normalize(path.posix.join(slugDir === '.' ? '' : slugDir, pathPart));
-  if (isUnroutableMetaPath(pathPart, normalized)) {
+  const recordDir = slugDir === '.' ? '.meta/records' : `${slugDir}/.meta/records`;
+  const normalized = path.posix.normalize(path.posix.join(recordDir, pathPart));
+  if (isUnroutableMetaPath(pathPart, normalized) || normalized.includes('/.meta/') || normalized.startsWith('.meta/')) {
     convertAnchorToCode(node);
     return true;
   }
-  return false;
+  const resolved = normalized
+    .replace(/\.(mdx?)$/i, '')
+    .replace(/(^|\/)(index|readme)$/i, '$1')
+    .replace(/\/+$/, '')
+    .replace(/^\/+/, '');
+  node.properties = {
+    ...node.properties,
+    href: `/${ctx.wiki}${resolved ? `/${resolved}` : ''}${suffix}`,
+  };
+  return true;
 }
 
 function rehypeRewriteLinks(ctx: RenderContext) {
@@ -175,7 +185,7 @@ function rehypeRewriteLinks(ctx: RenderContext) {
       const pathPart = suffix ? raw.slice(0, raw.length - suffix.length) : raw;
       if (pathPart === '') return;
 
-      if (rewriteMetaRelativeLink(node, pathPart, ctx)) return;
+      if (rewriteMetaRelativeLink(node, pathPart, suffix, ctx)) return;
 
       const joined = path.posix.join(slugDir === '.' ? '' : slugDir, pathPart);
       const normalized = path.posix.normalize(joined);

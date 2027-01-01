@@ -46,4 +46,4 @@ Conceptual maintenance rule or generalized pattern extracted from this change. N
 ## References
 
 - [Related PR, commit, or upstream doc](https://example.com)
-- [Related wiki article](../../<topic>/<slug>/index.md)
+- [Related wiki article](../../../../<topic>/<slug>/index.md)

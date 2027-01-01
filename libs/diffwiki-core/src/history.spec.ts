@@ -315,7 +315,7 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
         '- [Broken Pointer](./20261001-missing.md)',
         '- [Raw Attachment](../attachments/20261101/log.txt)',
         '- [Other Wiki](../../../../transcripts/foo/.meta/records/bar.md)',
-        '- [Related Article](../../guides/setup/index.md)',
+        '- [Related Article](../../../setup/index.md)',
       ].join('\n'),
       'utf8',
     );
