@@ -69,6 +69,53 @@ flowchart LR
 
 ### Interfaces and Contracts
 
+#### Usage & Core Types
+
+```ts
+import {
+  buildNavTree,
+  extractArticleLinks,
+  renderArticle,
+  resolvePage,
+  resolveWikiSelection,
+  type PageData,
+} from 'diffwiki-core';
+
+const rendered = await renderArticle(markdown, {
+  wiki: 'eng',
+  slug: 'recipes/setup',
+  metaRecordBaseDir: 'recipes/setup/.meta/records',
+  metaArtifactUrlPrefix: '/api/doc/eng/recipes/setup/meta/artifacts',
+});
+
+const links = extractArticleLinks(markdown, { wiki: 'eng', slug: 'recipes/setup' });
+const nav = await buildNavTree({ showSystem: false });
+const page: PageData | null = await resolvePage('eng', 'recipes/setup');
+const selection = resolveWikiSelection({ wikis: ['eng'], filter: ['recipes/**'] });
+```
+
+```ts
+interface RenderContext {
+  wiki: string;
+  slug: string;
+  headingIdPrefix?: string;
+  metaRecordBaseDir?: string;
+  metaArtifactUrlPrefix?: string;
+  metaArtifactQuery?: string;
+  knownMetaRecordIds?: ReadonlySet<string>;
+}
+
+interface RenderedArticle {
+  html: string;
+  toc: Array<{ slug: string; text: string; depth: number }>;
+  title?: string;
+}
+
+type PageData =
+  | { kind: 'doc'; wiki: string; slug: string; title: string; tags: string[]; html: string; toc: TocItem[]; path: string; graph?: LocalGraph }
+  | { kind: 'listing'; wiki: string; slug: string; title: string; entries: ListingEntry[]; path: string };
+```
+
 #### `render.ts` & `frontmatter.ts`
 
 | Export | Signature | Runtime | Usage |
@@ -100,5 +147,5 @@ flowchart LR
 
 - [Core Overview](README.md)
 - [History & Metadata Architecture](history-and-metadata.md)
-- [Static Site Generation Architecture](../static-site-generation.md)
+- [Static Site Generation Architecture](../app/static-site-generation.md)
 - Source: `libs/diffwiki-core/src/{render,browse,site,select,lint,frontmatter,edit}.ts`

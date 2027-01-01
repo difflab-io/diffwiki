@@ -50,7 +50,7 @@ mise run e2e
 ## Documentation
 
 - [User Guide](docs/user-guide/README.md) — wikis, drafts & publishing, source metadata, CLI commands, and local web UI
-- [Architecture](docs/architecture.md) — monorepo packages, `diffwiki-core` submodule docs, `apps/wiki` API, search, graph, and static export
+- [Architecture](docs/architecture.md) — monorepo packages (`cli`, `app`, `diffwiki-core`, `diffwiki-graph`, `diffwiki-search`, `ui`, `tsutils`, `tsinstall`)
 - [Agent Skills](docs/agent-skills.md) — `dw-*` skill workflow and authoring templates
 - [Infrastructure](docs/infrastructure.md) — CI/CD and publishing details
 

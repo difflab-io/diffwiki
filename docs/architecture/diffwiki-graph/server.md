@@ -8,18 +8,18 @@
 
 ### Functional
 
-- FR1: Build a whole-wiki `LinkGraph` with one node per article (including folder and wiki index pages), one directed edge per resolved internal link, and one hub node per distinct tag.
-- FR2: Build a precomputed, publishable `LinkGraph` for static exports that filters by included wikis and excludes `system`, `private`, and `draft` wikis, articles, private folder subtrees, dangling edges, and orphan tag hubs.
-- FR3: Precompute deterministic settled `(x, y)` coordinates for both `proximity` and `hubs` modes using O(E) bipartite tag anchors, cache layouts in memory keyed by content `revision`, and serialize `revision` and `layouts` into `/api/graph` and static `_data/graph.json`.
-- FR4: Slice a per-page `LocalGraph` neighbourhood (focus, direct link neighbours, tag hubs, and capped 2-hop co-tagged siblings) with subset-export parity.
-- FR5: Support explicit cache invalidation (`invalidateLinkGraph`, `clearServerLayoutCache`, `clearGraphLayoutCache`) when wikis are added or refreshed in a live server.
+- Build a whole-wiki `LinkGraph` with one node per article (including folder and wiki index pages), one directed edge per resolved internal link, and one hub node per distinct tag.
+- Build a precomputed, publishable `LinkGraph` for static exports that filters by included wikis and excludes `system`, `private`, and `draft` wikis, articles, private folder subtrees, dangling edges, and orphan tag hubs.
+- Precompute deterministic settled `(x, y)` coordinates for both `proximity` and `hubs` modes using O(E) bipartite tag anchors, cache layouts in memory keyed by content `revision`, and serialize `revision` and `layouts` into `/api/graph` and static `_data/graph.json`.
+- Slice a per-page `LocalGraph` neighbourhood (focus, direct link neighbours, tag hubs, and capped 2-hop co-tagged siblings) with subset-export parity.
+- Support explicit cache invalidation (`invalidateLinkGraph`, `clearServerLayoutCache`, `clearGraphLayoutCache`) when wikis are added or refreshed in a live server.
 
 ### Non-Functional
 
-- NFR1: Zero circular dependencies: `diffwiki-graph/server` depends on `diffwiki-core` and `d3-force`, while `diffwiki-core` never imports `diffwiki-graph`.
-- NFR2: `diffwiki-graph/client` contains zero `node:*`, `d3-force`, or `diffwiki-core` runtime imports so browser bundles stay small and CSP-safe.
-- NFR3: Proximity-mode tag attraction scales strictly as O(E) bipartite anchor edges with bounded weights (`1 / sqrt(k)`), eliminating O(k²) pairwise tag cliques.
-- NFR4: Publishable npm package (ESM + CJS + `.d.ts` via `tsup`) with explicit `.`, `./server`, and `./client` export subpaths.
+- Zero circular dependencies: `diffwiki-graph/server` depends on `diffwiki-core` and `d3-force`, while `diffwiki-core` never imports `diffwiki-graph`.
+- `diffwiki-graph/client` contains zero `node:*`, `d3-force`, or `diffwiki-core` runtime imports so browser bundles stay small and CSP-safe.
+- Proximity-mode tag attraction scales strictly as O(E) bipartite anchor edges with bounded weights (`1 / sqrt(k)`), eliminating O(k²) pairwise tag cliques.
+- Publishable npm package (ESM + CJS + `.d.ts` via `tsup`) with explicit `.`, `./server`, and `./client` export subpaths.
 
 ## Design
 
@@ -70,6 +70,15 @@ In live mode, `apps/wiki/src/lib/server/graph.ts` serves `buildLinkGraph()` (inc
 In static export mode, `apps/wiki/bin/export.mjs` calls `buildPublishableGraph({ include, staticMode: true })` once, writes `<out>/_data/graph.json` with precomputed `revision` and `layouts`, and passes `localGraph(publishableGraph, focusId, include)` into every `resolvePage()` call so sidebar previews never reference excluded or private pages.
 
 ### Interfaces and Contracts
+
+```ts
+import { buildPublishableGraph, localGraph } from 'diffwiki-graph/server';
+import { deriveGraphView } from 'diffwiki-graph/client';
+
+const full = await buildPublishableGraph({ include: new Set(['eng']), staticMode: true });
+const local = localGraph(full, 'eng/recipes/setup', new Set(['eng']));
+const view = deriveGraphView(local, 'proximity'); // { nodes, anchors, edges, settled }
+```
 
 #### `diffwiki-graph/server`
 
@@ -123,6 +132,6 @@ Live-server process memoisation clears on `openRemoteWiki` and `refreshSingleWik
 ## References
 
 - Source: [libs/diffwiki-graph/src/](../../../libs/diffwiki-graph/src/)
-- Client and UI architecture: [docs/architecture/graph/ui.md](ui.md)
-- Static export pipeline: [docs/architecture/static-site-generation.md](../static-site-generation.md)
+- Client and UI architecture: [docs/architecture/diffwiki-graph/ui.md](ui.md)
+- Static export pipeline: [docs/architecture/app/static-site-generation.md](../app/static-site-generation.md)
 - Link extraction: [libs/diffwiki-core/src/render.ts](../../../libs/diffwiki-core/src/render.ts)

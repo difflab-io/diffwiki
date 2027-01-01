@@ -53,6 +53,15 @@ flowchart LR
 
 ### Interfaces and Contracts
 
+```ts
+import { buildPublishableSearchIndex, search } from 'diffwiki-search';
+import { rankDocs } from 'diffwiki-search/bm25';
+
+const { hits, engine } = await search('mise', { wiki: 'personal', prefix: 'tooling', engine: 'ripgrep' });
+const docs = await buildPublishableSearchIndex({ include: new Set(['personal']), staticMode: true });
+const clientHits = rankDocs('mise', docs);
+```
+
 #### `SearchProvider<N extends string = string>` (`diffwiki-search`)
 
 | Member | Type | Description |
@@ -100,4 +109,4 @@ Built with `tsup` (`src/index.ts` and `src/bm25.ts`, ESM + CJS + DTS). Private `
 
 - Source: `libs/diffwiki-search/src/`
 - Consumers: `apps/diffwiki/src/`, `apps/wiki/src/lib/server/search.ts`, `apps/wiki/src/lib/data-source.ts`, `apps/wiki/bin/export.mjs`
-- Static export pipeline: [`docs/architecture/static-site-generation.md`](static-site-generation.md)
+- Static export pipeline: [`docs/architecture/app/static-site-generation.md`](app/static-site-generation.md)

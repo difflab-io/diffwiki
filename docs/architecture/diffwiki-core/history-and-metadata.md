@@ -74,6 +74,61 @@ stateDiagram-v2
 
 ### Interfaces and Contracts
 
+#### Usage & Core Types
+
+```ts
+import {
+  createMetaRecord,
+  deprecateMetaRecord,
+  listPageHistory,
+  readPageMetaArtifact,
+  readPageRevision,
+  type PageRevisionSnapshot,
+} from 'diffwiki-core';
+
+const revisions = await listPageHistory('eng', 'recipes/setup', { limit: 20 });
+const snap: PageRevisionSnapshot | null = await readPageRevision('eng', 'recipes/setup', revisions[0].sha);
+const png = await readPageMetaArtifact('eng', 'recipes/setup', 'before-after.png', { ref: revisions[0].sha });
+
+const rec = await createMetaRecord(entry, 'recipes/setup', 'pr-learning', '## Summary\n...', {
+  title: 'Clarify mise install order',
+});
+await deprecateMetaRecord(entry, rec.relPath, { reason: 'Superseded by lockfile workflow' });
+```
+
+```ts
+interface PageRevisionSummary {
+  sha: string;
+  shortSha: string;
+  authorName: string;
+  authorEmail: string;
+  date: string;
+  subject: string;
+  prNumber?: number;
+  historicalDir: string;
+  historicalFile?: string;
+  metaChanged: Array<{ path: string; status: 'A' | 'M' | 'D' }>;
+}
+
+interface MetaRecordSnapshot {
+  id: string;
+  path: string;
+  kind: string;
+  title?: string;
+  status: 'active' | 'deprecated';
+  capturedAt?: string;
+  changeInCommit?: 'A' | 'M' | 'D';
+  html: string;
+  toc: Array<{ slug: string; text: string; depth: number }>;
+}
+
+interface MetaArtifactData {
+  bytes: Uint8Array;
+  contentType: string;
+  filename: string;
+}
+```
+
 #### `history.ts` & `git.ts`
 
 | Export | Signature | Runtime | Usage |

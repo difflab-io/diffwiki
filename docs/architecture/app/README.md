@@ -1,4 +1,4 @@
-# `apps/wiki` (SvelteKit Web App & Hono API): software architecture
+# `app` (`apps/wiki` — SvelteKit Web App & Hono API): software architecture
 
 ## Overview
 
@@ -80,6 +80,41 @@ sequenceDiagram
 
 ### Interfaces and Contracts
 
+#### Hosted DI Usage & Core Types (`src/lib/server/api/app.ts`)
+
+```ts
+import { createApiApp, type ApiAppOptions } from '$lib/server/api/app';
+
+const app = createApiApp({
+  authMiddleware: async (c, next) => {
+    // Verify session or bearer token before accessing /api/*
+    await next();
+  },
+  resolveActor: (c) => ({ username: c.get('user').login, teams: c.get('user').teams }),
+  forgeFactory: (remoteUrl) => createGitHubAppForge(remoteUrl),
+});
+
+const res = await app.request('/api/drafts/eng/recipes/setup?scope=learning&topic=recipes');
+```
+
+```ts
+interface ActorContext {
+  readonly username: string;
+  readonly teams?: readonly string[];
+}
+
+interface ApiAppOptions {
+  readonly healthService?: HealthService;
+  readonly wikiService?: WikiService;
+  readonly searchService?: SearchService;
+  readonly draftService?: DraftService;
+  readonly authMiddleware?: MiddlewareHandler<ApiEnv>;
+  readonly resolveActor?: (c: Context<ApiEnv>) => Promise<ActorContext | undefined> | ActorContext | undefined;
+  readonly forgeFactory?: (remoteUrl: string) => ForgeAdapter;
+  readonly watchHeartbeatMs?: number;
+}
+```
+
 #### Hono HTTP API (`/api/*`)
 
 | Endpoint | Contract | Runtime | Usage |
@@ -119,12 +154,14 @@ Domain errors thrown by `diffwiki-core` map centrally to HTTP status codes: `Inv
 
 ### Related UI & Export Docs
 
-- [App Shell & Layout](../app-shell.md) — three-column responsive layout, right sidebar drawer overlay, and tokens.
-- [Static Site Generation](../static-site-generation.md) — `IS_STATIC` seam, `_data/*.json` emission, and prerendering.
-- [Knowledge Graph UI](../graph/ui.md) — `ForceGraph`, `KnowledgeGraph`, and static hydration parity.
+- [App Shell & Layout](app-shell.md) — three-column responsive layout, right sidebar drawer overlay, and tokens.
+- [Static Site Generation](static-site-generation.md) — `IS_STATIC` seam, `_data/*.json` emission, and prerendering.
+- [UI Primitives (`@diffwiki/ui`)](../ui.md) — domain-free Svelte 5 primitives consumed by `apps/wiki`.
+- [Knowledge Graph UI](../diffwiki-graph/ui.md) — `ForceGraph`, `KnowledgeGraph`, and static hydration parity.
 
 ## References
 
-- [Core Architecture (`diffwiki-core`)](../diffwiki-core/README.md)
+- [`diffwiki-core` Architecture](../diffwiki-core/README.md)
+- [`cli` Architecture](../cli.md)
 - [User Guide: CLI & Web UI Reference](../../user-guide/cli-and-ui.md)
 - Source: `apps/wiki/src/lib/server/api/` and `apps/wiki/src/routes/`

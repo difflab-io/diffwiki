@@ -12,7 +12,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Put generic, non-domain TypeScript utilities in private `libs/tsutils` (`@diffwiki/tsutils`), organized as one submodule per extension family (`fsx`, `processx`, `semver`, `migrations`, etc.).
 - Place Node/server-only utilities under `src/server/<module>` (exported as `./server/<module>`) and browser/client-only utilities under `src/client/<module>` (exported as `./client/<module>`) inside `@diffwiki/tsutils`; keep isomorphic utilities at `src/<module>`.
 - Isolate TypeScript/JS CLI installation, shim detection, and package-manager update helpers in private `libs/tsinstall` (`@diffwiki/tsinstall`).
-- Define every search backend in `libs/diffwiki-search` via `defineSearchProvider()` and register it in `SEARCH_PROVIDERS`; keep `libs/diffwiki-search/src/bm25.ts` free of Node, `@vscode/ripgrep`, and `diffwiki-core` runtime imports, and document server-only vs static-export availability in `docs/architecture/search.md`.
+- Define every search backend in `libs/diffwiki-search` via `defineSearchProvider()` and register it in `SEARCH_PROVIDERS`; keep `libs/diffwiki-search/src/bm25.ts` free of Node, `@vscode/ripgrep`, and `diffwiki-core` runtime imports, and document server-only vs static-export availability in `docs/architecture/diffwiki-search.md`.
 - Place end-to-end test suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`) rather than inside `apps/*` package test directories.
 - Root `mise.toml` sets `DIFFWIKI_HOME` to `.tmp/diffwiki-home` so local
   development and migration testing never touch `~/.diffwiki`. Use
@@ -23,11 +23,11 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Keep custom UI primitives in private `libs/ui` (`@diffwiki/ui`) free of
   domain, router, and transport imports; reuse `@cloudvoyant/helical-react` and
   `@cloudvoyant/helical-ui` first.
-- [Proposed] Isolate graph algorithms and client/server graph projections in `libs/diffwiki-graph` (`diffwiki-graph/server`, `diffwiki-graph/client`) rather than `libs/diffwiki-core`, and place graph architecture docs under `docs/architecture/graph/`.
-- Maintain a `docs/architecture/<lib>.md` architecture doc for every top-level library (and a `docs/architecture/<lib-or-app>/` subdirectory with focused submodule docs for complex libs and apps), scaffolded with Difflab `software-architecture-design` / `ui-component-architecture` templates showing public APIs, Mermaid calling/callee graphs, and core logic visualized.
+- [Proposed] Isolate graph algorithms and client/server graph projections in `libs/diffwiki-graph` (`diffwiki-graph/server`, `diffwiki-graph/client`) rather than `libs/diffwiki-core`, and place graph architecture docs under `docs/architecture/diffwiki-graph/`.
+- Maintain a `docs/architecture/<app-or-lib>.md` architecture doc for every top-level app and library (or `docs/architecture/<app-or-lib>/` with focused submodule docs for complex ones — named `cli`, `app`, `diffwiki-core`, `diffwiki-graph`, `diffwiki-search`, `ui`, `tsutils`, `tsinstall`), scaffolded with Difflab `software-architecture-design` / `ui-component-architecture` templates showing public APIs, Mermaid calling/callee graphs, and core logic visualized.
 - Keep user-facing concept guides, CLI usage, and workflow docs under `docs/user-guide/` rather than mixing conceptual guides into `docs/architecture/`.
 - Keep `diffwiki doctor` scoped to local Diffwiki installation and home health (home dir, migrations, registry, local paths, templates, UI server, CLI shims); keep remote repository governance and policy checks out of `doctor`.
-- Document library APIs under `### Interfaces and Contracts` in `docs/architecture/<lib>.md` (or its submodule docs) with structured Markdown reference tables (grouped by subpath with export, signature, runtime, and concise usage examples).
+- Document library and app APIs under `### Interfaces and Contracts` in `docs/architecture/<app-or-lib>.md` (or its submodule docs) with core TypeScript type definitions, runnable usage examples, and structured Markdown reference tables; omit `FR`/`NFR` prefixes in `## Requirement`.
 
 ## Tests
 

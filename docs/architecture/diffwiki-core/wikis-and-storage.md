@@ -92,6 +92,51 @@ flowchart LR
 
 ### Interfaces and Contracts
 
+#### Usage & Core Types
+
+```ts
+import {
+  addWiki,
+  assertHomeCurrent,
+  checkWikiWritePolicy,
+  inspectRepoGovernance,
+  runMigrations,
+  type WikiEntry,
+} from 'diffwiki-core';
+
+const status = await assertHomeCurrent();
+if (status.state === 'migration-required') {
+  await runMigrations();
+}
+
+const entry: WikiEntry = await addWiki({ target: 'https://github.com/acme/eng-wiki', slug: 'eng' });
+const access = await checkWikiWritePolicy(entry, { actor: 'alice', actorTeams: ['@acme/core'] });
+const governance = await inspectRepoGovernance(entry);
+```
+
+```ts
+interface WikiEntry {
+  id: string; // "<repoId>:<subPath>"
+  slug: string; // URL-safe wiki slug
+  title?: string;
+  source: { kind: 'local' | 'remote'; remoteUrl?: string; forge?: 'github' | 'gitlab' | 'unknown'; defaultBranch?: string };
+  path: string; // content root on disk
+  repoRoot: string; // Git repository toplevel
+  subPath: string; // '.' or relative monorepo subdir
+  managed: boolean; // true for ~/.diffwiki/wikis/<slug>/repo clones
+  writable: boolean;
+  audience?: 'public' | 'private' | 'system';
+  createdAt: string;
+}
+
+interface ContributionAccessResult {
+  allowed: boolean;
+  mode: 'contributors-only' | 'fork-pr' | 'read-only';
+  requiresFork: boolean;
+  reason?: string;
+}
+```
+
 #### `wikis.ts`, `repo.ts`, `registry.ts`
 
 | Export | Signature | Runtime | Usage |

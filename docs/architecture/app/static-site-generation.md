@@ -96,7 +96,7 @@ The layout itself (three responsive layouts, gutters, TOC placement) is identica
 - `apps/wiki/src/lib/data-source.ts` — build-time data seam.
 - `packages/diffwiki-core/src/site.ts` — shared navigation and page builders.
 - `mise-tasks/export` — one-step task: static Vite build then harness run.
-- [`docs/architecture/search.md`](search.md) — the static search index consumed by the exported site.
-- [`docs/architecture/diffwiki-core/wikis-and-storage.md`](diffwiki-core/wikis-and-storage.md) — the wiki model the exporter enumerates.
-- [`docs/architecture/wiki/README.md`](wiki/README.md) — the `apps/wiki` SvelteKit and Hono API architecture.
+- [`docs/architecture/diffwiki-search.md`](../diffwiki-search.md) — the static search index consumed by the exported site.
+- [`docs/architecture/diffwiki-core/wikis-and-storage.md`](../diffwiki-core/wikis-and-storage.md) — the wiki model the exporter enumerates.
+- [`docs/architecture/app/README.md`](README.md) — the `apps/wiki` SvelteKit and Hono API architecture.
 - [SvelteKit](https://svelte.dev/docs/kit) — the SSR framework whose adapter-node handler the harness prerenders through.

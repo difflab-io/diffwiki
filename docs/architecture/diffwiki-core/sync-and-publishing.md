@@ -106,6 +106,61 @@ flowchart LR
 
 ### Interfaces and Contracts
 
+#### Usage & Core Types
+
+```ts
+import {
+  listDrafts,
+  publishPage,
+  pushLearningTopic,
+  writeDraftArticle,
+  type DraftSelector,
+  type PublishPageResult,
+} from 'diffwiki-core';
+
+const selector: DraftSelector = { scope: 'learning', topic: 'recipes' };
+const saved = await writeDraftArticle('eng', 'recipes/setup', {
+  selector,
+  body: '# Setup\n\nPin Node 24 in mise.toml.\n',
+  baseSha: '1111111111111111111111111111111111111111',
+  sessionId: 'ses-123',
+  source: 'local',
+});
+
+const drafts = await listDrafts('eng', { fetch: true });
+const published: PublishPageResult = await publishPage('eng', 'recipes/setup', {
+  selector: { scope: 'pr', prNumber: saved.prNumber! },
+});
+```
+
+```ts
+type DraftSelector =
+  | { scope: 'personal' }
+  | { scope: 'learning'; topic: string }
+  | { scope: 'pr'; prNumber: number }
+  | { scope: 'branch'; branch: string };
+
+interface PublishPageResult {
+  wiki: string;
+  slug: string;
+  sourceBranch: string;
+  prNumber?: number;
+  prUrl?: string;
+  status: 'published' | 'pending-review';
+  reconciledLearningBranches: string[];
+  rebasedPersonalBranch: boolean;
+  brokenLinkWarnings: string[];
+}
+
+interface DraftListResult {
+  wiki: string;
+  baseBranch: string;
+  personal: { branch: string; ahead: number; behind: number; changedSlugs: string[]; outOfDate: boolean };
+  learning: Array<{ topic: string; branch: string; prNumber?: number; prUrl?: string; conflictFree?: boolean; changedSlugs: string[] }>;
+  overlaps: Array<{ slug: string; branches: string[] }>;
+}
+```
+
 #### `learning-pr.ts` & `worktrees.ts`
 
 | Export | Signature | Runtime | Usage |

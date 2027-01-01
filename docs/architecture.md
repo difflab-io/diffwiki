@@ -38,18 +38,25 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
 
 ## Component Architecture Docs
 
+### Apps
+
+- [`cli`](architecture/cli.md) (`apps/diffwiki`) — Commander command families, `withErrors()` home guard, `diffwiki-app` launcher, UI daemon lifecycle, static export runner, and self-update orchestration.
+- [`app`](architecture/app/README.md) (`apps/wiki`) — SvelteKit 2 + Svelte 5 routes, Hono `/api/*` contracts, hosted DI hooks, `/meta` provenance, and version history:
+  - [App Shell & Layout](architecture/app/app-shell.md) — three-column responsive layout and tokens.
+  - [Static Site Generation](architecture/app/static-site-generation.md) — compile-time `IS_STATIC` seam, precomputed `_data/*.json`, and prerendering.
+
+### Libraries
+
 - [`diffwiki-core`](architecture/diffwiki-core/README.md) — core library overview and submodule docs:
   - [Wikis, Storage, Policy & Migrations](architecture/diffwiki-core/wikis-and-storage.md)
   - [Sync, Worktrees, Learning PRs & Publishing](architecture/diffwiki-core/sync-and-publishing.md)
   - [History, Checkout-Free Git & Provenance Metadata](architecture/diffwiki-core/history-and-metadata.md)
   - [Rendering, Browsing, Site Builders & Linting](architecture/diffwiki-core/rendering-and-site.md)
-- [`apps/wiki` (Web App & Hono API)](architecture/wiki/README.md) — SvelteKit routes, Hono `/api/*` contracts, hosted DI hooks, `/meta` provenance, and version history.
-- [App Shell & Layout](architecture/app-shell.md) — three-column responsive layout and tokens.
-- [Static Site Generation](architecture/static-site-generation.md) — compile-time `IS_STATIC` seam, precomputed `_data/*.json`, and prerendering.
-- [`diffwiki-search`](architecture/search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
-- [`diffwiki-graph`](architecture/graph/index.md) — server graph construction & precomputed layouts, plus client projection and UI.
-- [`@diffwiki/tsutils`](architecture/tsutils.md) — generic isomorphic, server, and client TypeScript utilities.
-- [`@diffwiki/tsinstall`](architecture/tsinstall.md) — CLI installer and shim management.
+- [`diffwiki-search`](architecture/diffwiki-search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
+- [`diffwiki-graph`](architecture/diffwiki-graph/README.md) — server graph construction & precomputed layouts, plus client projection and UI.
+- [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `DiffwikiMark`, `CyclingText`).
+- [`tsutils`](architecture/tsutils.md) (`@diffwiki/tsutils`) — generic isomorphic, server, and client TypeScript utilities.
+- [`tsinstall`](architecture/tsinstall.md) (`@diffwiki/tsinstall`) — CLI installer and shim management.
 
 ## Concept & Usage Guides
 

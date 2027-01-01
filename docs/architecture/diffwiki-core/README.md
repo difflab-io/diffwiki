@@ -107,8 +107,10 @@ All operational errors extend `DiffwikiError` so CLI `withErrors()` and `apps/wi
 ## References
 
 - [ADR-0001: Git-native sync & publishing](../../../adr/0001-git-sync-and-publishing/ADR.md)
-- [Web App (`apps/wiki`) Architecture](../wiki/README.md)
-- [Knowledge Graph (`diffwiki-graph`) Architecture](../graph/index.md)
-- [Search (`diffwiki-search`) Architecture](../search.md)
-- [Generic Utilities (`@diffwiki/tsutils`) Architecture](../tsutils.md)
+- [`cli` (`apps/diffwiki`) Architecture](../cli.md)
+- [`app` (`apps/wiki`) Architecture](../app/README.md)
+- [`diffwiki-graph` Architecture](../diffwiki-graph/README.md)
+- [`diffwiki-search` Architecture](../diffwiki-search.md)
+- [`ui` (`@diffwiki/ui`) Architecture](../ui.md)
+- [`tsutils` (`@diffwiki/tsutils`) Architecture](../tsutils.md)
 - [User Guide](../../user-guide/README.md)
