@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseDocument } from 'yaml';
 import { InvalidTargetError, WikiNotFoundError } from './errors';
@@ -196,7 +197,7 @@ export async function readPageRevision(
     isIndex: true,
   });
 
-  const metaRecords = await readMetaRecordsAtCommit(
+  let metaRecords = await readMetaRecordsAtCommit(
     entry.repoRoot,
     entry.slug,
     cleanSlug,
@@ -205,6 +206,17 @@ export async function readPageRevision(
     revision.metaChanged,
     runner,
   );
+  // TODO(DIFF-402): Remove legacy on-disk `.meta/records/` fallback once existing
+  // pre-DIFF-402 wikis (whose `.gitignore` ignored `.meta/`) are migrated and tracked
+  // provenance records are committed to Git.
+  let usedLegacyDiskMeta = false;
+  if (metaRecords.length === 0) {
+    const headSha = await gitRevParse(entry.repoRoot, 'HEAD', runner);
+    if (headSha === fullSha) {
+      metaRecords = await readLegacyDiskMetaRecords(entry, cleanSlug);
+      usedLegacyDiskMeta = metaRecords.length > 0;
+    }
+  }
 
   const snapshot: PageRevisionSnapshot = {
     revision,
@@ -225,7 +237,9 @@ export async function readPageRevision(
     metaRecords,
   };
 
-  revisionSnapshotCache.set(cacheKey, snapshot);
+  if (!usedLegacyDiskMeta) {
+    revisionSnapshotCache.set(cacheKey, snapshot);
+  }
   return snapshot;
 }
 
@@ -448,23 +462,63 @@ async function readMetaRecordsAtCommit(
     const repoRel = `${recordsDir}/${fileName}`;
     const raw = await gitShow(repoRoot, sha, repoRel, runner);
     if (raw === undefined) continue;
-    const parsed = parseMetaRecordRaw(raw, fileName.replace(/\.md$/, ''));
-    const rendered = await renderArticle(parsed.body, { wiki: wikiSlug, slug: articleSlug, isIndex: true });
-    const changeInCommit = changeByPath.get(repoRel);
-    records.push({
-      id: parsed.id,
-      path: repoRel,
-      kind: parsed.kind,
-      ...(parsed.title ? { title: parsed.title } : {}),
-      status: parsed.status,
-      ...(parsed.capturedAt ? { capturedAt: parsed.capturedAt } : {}),
-      body: parsed.body,
-      html: rendered.html,
-      ...(changeInCommit ? { changeInCommit } : {}),
-    });
+    records.push(
+      await buildMetaRecordSnapshot(raw, fileName, repoRel, wikiSlug, articleSlug, changeByPath.get(repoRel)),
+    );
   }
 
   return records;
+}
+
+// TODO(DIFF-402): Remove once pre-DIFF-402 wikis migrate off ignoring `.meta/`.
+async function readLegacyDiskMetaRecords(
+  entry: Pick<WikiEntry, 'path' | 'slug' | 'subPath'>,
+  articleSlug: string,
+): Promise<MetaRecordSnapshot[]> {
+  const articleDir = articleSlug ? path.join(entry.path, articleSlug) : entry.path;
+  const recordsDir = path.join(articleDir, '.meta', 'records');
+  let names: string[];
+  try {
+    names = (await fs.readdir(recordsDir)).filter((f) => f.endsWith('.md')).sort();
+  } catch {
+    return [];
+  }
+  const relDir = joinSubPath(entry.subPath, articleSlug);
+  const repoPrefix = relDir === '.' || relDir === '' ? '.meta/records' : `${relDir}/.meta/records`;
+  const records: MetaRecordSnapshot[] = [];
+  for (const fileName of names) {
+    let raw: string;
+    try {
+      raw = await fs.readFile(path.join(recordsDir, fileName), 'utf8');
+    } catch {
+      continue;
+    }
+    records.push(await buildMetaRecordSnapshot(raw, fileName, `${repoPrefix}/${fileName}`, entry.slug, articleSlug));
+  }
+  return records;
+}
+
+async function buildMetaRecordSnapshot(
+  raw: string,
+  fileName: string,
+  repoRel: string,
+  wikiSlug: string,
+  articleSlug: string,
+  changeInCommit?: 'A' | 'M' | 'D',
+): Promise<MetaRecordSnapshot> {
+  const parsed = parseMetaRecordRaw(raw, fileName.replace(/\.md$/, ''));
+  const rendered = await renderArticle(parsed.body, { wiki: wikiSlug, slug: articleSlug, isIndex: true });
+  return {
+    id: parsed.id,
+    path: repoRel,
+    kind: parsed.kind,
+    ...(parsed.title ? { title: parsed.title } : {}),
+    status: parsed.status,
+    ...(parsed.capturedAt ? { capturedAt: parsed.capturedAt } : {}),
+    body: parsed.body,
+    html: rendered.html,
+    ...(changeInCommit ? { changeInCommit } : {}),
+  };
 }
 
 function parseMetaRecordRaw(

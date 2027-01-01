@@ -192,4 +192,43 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(oldestSnap!.doc.title).toBe('Legacy Flat Guide');
     expect(oldestSnap!.doc.html).toContain('Pre-migration flat prose.');
   });
+
+  it('when legacy .meta/records exist only on disk (gitignored), then HEAD snapshot surfaces them without leaking into older commits', async () => {
+    // Arrange
+    await fs.writeFile(path.join(repoDir, '.gitignore'), '.meta/\n', 'utf8');
+    await fs.mkdir(path.join(repoDir, 'guides', 'legacy-meta'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'legacy-meta', 'index.md'),
+      '---\ntitle: Legacy Meta Page\n---\n\n# Legacy Meta Page\n\nCommit one.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'docs: seed legacy meta page']);
+    const sha1 = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'legacy-meta', 'index.md'),
+      '---\ntitle: Legacy Meta Page\n---\n\n# Legacy Meta Page\n\nCommit two.\n',
+      'utf8',
+    );
+    await fs.mkdir(path.join(repoDir, 'guides', 'legacy-meta', '.meta', 'records'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'legacy-meta', '.meta', 'records', '20261113-legacy.md'),
+      '---\nkind: history\nwiki: eng\ncaptured_at: "2026-11-13T07:40:11.197Z"\n---\n\nLegacy captured evidence.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'docs: update legacy meta page']);
+    const sha2 = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    // Act
+    const headSnap = await readPageRevision('eng', 'guides/legacy-meta', sha2);
+    const oldSnap = await readPageRevision('eng', 'guides/legacy-meta', sha1);
+
+    // Assert
+    expect(headSnap?.metaRecords).toHaveLength(1);
+    expect(headSnap?.metaRecords[0].kind).toBe('history');
+    expect(headSnap?.metaRecords[0].html).toContain('Legacy captured evidence.');
+    expect(oldSnap?.metaRecords).toHaveLength(0);
+  });
 });
