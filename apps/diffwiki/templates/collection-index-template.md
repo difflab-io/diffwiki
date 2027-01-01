@@ -14,7 +14,7 @@ Pick an organisation pattern:
 Authoring rules:
   - Adhere to the template structure
   - One H2 per topic group; keep the group label short (2–4 words)
-  - One bullet per article: [Title](./slug.md) — one-line description
+  - One bullet per article: [Title](./<slug>/index.md) — one-line description
   - No prose paragraphs, no examples, no code blocks
   - Keep descriptions to a single clause — enough to distinguish siblings
   - Do not copy over html comments or the template specific yaml frontmatter above this section. Write a diffwiki article yaml frontmatter as shown below this comment.
@@ -23,40 +23,39 @@ Authoring rules:
   - Default to public audience and published status for index files
 -->
 
+```yaml
 ---
-
 title: COLLECTION TITLE
 tags:
-
-- collection-index
-- TAG1
-  audience: public
-  status: published
-
+  - collection-index
+  - TAG1
+audience: public
+status: published
 ---
+```
 
 <!-- Pattern A: subtopic headers — use when the collection spans multiple subjects -->
 
 ## <Subject Area>
 
-- [Article Title](./slug.md) — one-line description.
-- [Article Title](./slug.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.
 
 ## <Second Subject Area>
 
-- [Article Title](./slug.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.
 
 <!-- Pattern B: shape-based sections — use when the collection is single-topic with mixed article types -->
 
 ## Guides
 
-- [Article Title](./slug.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.
 
 ## Recipes
 
-- [Article Title](./slug.md) — one-line description.
-- [Article Title](./slug.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.
 
 ## References
 
-- [Article Title](./slug.md) — one-line description.
+- [Article Title](./<slug>/index.md) — one-line description.

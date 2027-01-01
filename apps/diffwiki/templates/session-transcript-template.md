@@ -3,8 +3,8 @@ shape: session-transcript
 purpose: dw-learn capture into the hidden transcripts collection (not linted).
 ---
 <!-- SESSION TRANSCRIPT. Summarizes the session while verbatim raw harness logs,
-session artifacts, and .difflab review/plan files are stored in
-~/.diffwiki/meta/transcripts/ via `diffwiki meta new "transcripts:<project>/<file>.md" --template history`.
+session artifacts, and .difflab review/plan files are stored in colocated
+`.meta/local/` via `diffwiki meta new "transcripts:<project>/<file>" --template session-summary --title "<title>"`.
 Goes into the hidden `transcripts` collection with `--audience system`; NOT linted
 as a knowledge entry. Do not invent dialogue, causes, preferences, or lessons.
 Title (passed to the CLI) is "<project>/<date>-<short-id>"; tags are
@@ -31,4 +31,4 @@ Title (passed to the CLI) is "<project>/<date>-<short-id>"; tags are
 - <original code/document excerpt, repository, file/lines, commit/version, local changes>
 
 ## Source locations and gaps
-- <links to verbatim raw harness session log and session/.difflab artifacts in ~/.diffwiki/meta/transcripts/.meta/; omitted/redacted/unavailable material>
+- <links to verbatim raw harness session log and session/.difflab artifacts in colocated `.meta/attachments/`; omitted/redacted/unavailable material>

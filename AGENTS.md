@@ -34,6 +34,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Structure BDD suites with `given` -> `when` -> `then` clauses (`describe('given ...')` -> `describe('when ...')` -> `it('then ...')` for multiple outcomes, or `it('when ..., then ...')` for a single leaf).
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
 - [Proposed] Assert tight latency bounds (such as `<= 2000ms` and zero `/api/*` requests) in precomputed static-export E2E tests to verify precomputation eliminates runtime lag.
+- Include full-page desktop (`1440x900`) screenshots of `/<wiki>/<slug>/meta` provenance views in UI and metadata verification evidence (showing formatted conversation blockquotes, doc excerpts, focused code diffs, metadata tables, and the nested `ON THIS PAGE` TOC with no broken `.meta/` links).
 
 ## TypeScript modules
 

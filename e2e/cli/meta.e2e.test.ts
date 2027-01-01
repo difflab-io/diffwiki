@@ -168,14 +168,15 @@ describe('given a wiki with directory articles', () => {
   });
 
   describe('when listing templates and adding a custom category: meta template', () => {
-    it('then templates list exposes all 9 bundled meta templates separately from article templates', async () => {
+    it('then templates list exposes all 8 bundled meta templates separately from article templates', async () => {
       // Arrange / Act
       const articleTemplates = JSON.parse((await run(['templates', 'list', '--json'])).out);
       const metaTemplates = JSON.parse((await run(['templates', 'list', '--category', 'meta', '--json'])).out);
 
       // Assert
-      expect(articleTemplates.some((t: { shape: string }) => t.shape === 'history')).toBe(false);
-      expect(metaTemplates).toHaveLength(9);
+      expect(articleTemplates.some((t: { shape: string }) => t.shape === 'session-summary')).toBe(false);
+      expect(metaTemplates.some((t: { shape: string }) => t.shape === 'history')).toBe(false);
+      expect(metaTemplates).toHaveLength(8);
     });
 
     it('then meta new accepts a custom category: meta template in templates/', async () => {
@@ -209,8 +210,10 @@ describe('given a wiki with directory articles', () => {
   describe('when checking reader isolation and invalid targets', () => {
     it('then raw sources stay excluded from navigation, search, and graphs', async () => {
       // Arrange
-      const history = JSON.parse((await run(['meta', 'new', 'notes:setup', '--template', 'history', '--json'])).out);
-      await fs.appendFile(history.path, '\nsource-only-marker-729\n');
+      const summary = JSON.parse(
+        (await run(['meta', 'new', 'notes:setup', '--template', 'session-summary', '--json'])).out,
+      );
+      await fs.appendFile(summary.path, '\nsource-only-marker-729\n');
 
       // Act
       const outputs = [await buildNavTree(), await buildSearchIndex(), await buildLinkGraph()];
@@ -225,7 +228,7 @@ describe('given a wiki with directory articles', () => {
       'then invalid target %s rejects without allocating records',
       async (target) => {
         // Arrange / Act
-        const result = await run(['meta', 'new', target, '--template', 'history', '--json']);
+        const result = await run(['meta', 'new', target, '--template', 'session-summary', '--json']);
 
         // Assert
         expect(result.ok).toBe(false);
@@ -257,7 +260,18 @@ describe('given a wiki with directory articles', () => {
         ).out,
       );
       const localLog = JSON.parse(
-        (await run(['meta', 'new', 'notes:setup', '--template', 'history', '--title', 'Raw Transcript', '--json'])).out,
+        (
+          await run([
+            'meta',
+            'new',
+            'notes:setup',
+            '--template',
+            'session-summary',
+            '--title',
+            'Raw Transcript',
+            '--json',
+          ])
+        ).out,
       );
       const attachDir = path.join(colocatedMetaDir(wiki.path, 'setup'), 'attachments');
       await fs.mkdir(attachDir, { recursive: true });

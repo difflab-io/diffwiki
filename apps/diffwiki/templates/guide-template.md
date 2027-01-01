@@ -20,21 +20,19 @@ Authoring rules:
   - Default to public audience and draft status unless user specifies otherwise
 -->
 
+```yaml
 ---
-
 title: TITLE
 tags:
-
-- guide
-- TAG1
-- TAG2
-- ...
-  audience: public
-  status: draft
-
+  - guide
+  - TAG1
+  - TAG2
+audience: public
+status: draft
 ---
+```
 
-One to three sentences. State the insight or principle this guide teaches and name the concrete systems or patterns it covers. State what the guide does not cover and link to the adjacent recipe or reference: see [<related>](./<related>.md).
+One to three sentences. State the insight or principle this guide teaches and name the concrete systems or patterns it covers. State what the guide does not cover and link to the adjacent recipe or reference: see [<related>](../<related>/index.md).
 
 ## <The core concept — concrete noun, not "Overview">
 
@@ -60,9 +58,9 @@ graph LR
 
 ## <When this breaks / limits>
 
-State the condition under which the pattern fails. One paragraph per failure mode. Link to the recipe that handles each case: see [<recipe>](../<collection>/<slug>.md).
+State the condition under which the pattern fails. One paragraph per failure mode. Link to the recipe that handles each case: see [<recipe>](../../<topic>/<slug>/index.md).
 
 ## References
 
 - [<Primary source>](<url>) — <one-line reason>
-- [<Related recipe or guide>](../<collection>/<slug>.md) — <one-line reason>
+- [<Related recipe or guide>](../../<topic>/<slug>/index.md) — <one-line reason>

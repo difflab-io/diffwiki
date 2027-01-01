@@ -21,19 +21,17 @@ Authoring rules:
   - Default to public audience and draft status unless user specifies otherwise
 -->
 
+```yaml
 ---
-
 title: TITLE
 tags:
-
-- reference
-- TAG1
-- TAG2
-- ...
-  audience: public
-  status: draft
-
+  - reference
+  - TAG1
+  - TAG2
+audience: public
+status: draft
 ---
+```
 
 One sentence: what system this page covers and the version or scope it applies to. Link to the upstream docs: [<System name>](<official-url>).
 
@@ -67,4 +65,4 @@ Minimal example where the flag combination is not obvious from the table:
 <!-- Do not omit even if references are also inline -->
 
 - [<Official docs>](<url>) — <one-line reason (optional)>
-- [<Related recipe>](../<collection>/<slug>.md) — <one-line reason (optional)>
+- [<Related recipe>](../../<topic>/<slug>/index.md) — <one-line reason (optional)>

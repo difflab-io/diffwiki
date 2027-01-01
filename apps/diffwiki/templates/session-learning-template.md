@@ -1,38 +1,53 @@
 ---
 shape: session-learning
 category: meta
-purpose: Reusable takeaway extracted from a session with verbatim feedback and Before/After snippets.
+purpose: Reusable takeaway extracted from a live session with verbatim dialogue and focused diffs.
 ---
 
-<!-- Write terse Simple English. Quote user feedback verbatim without paraphrasing. Pull exact Before and After snippets from commits, diffs, or .difflab/plans/*/revisions/*.md. Use ## Implication for the conceptual recipe (diagrams and generalized code), never a list of updated articles. -->
+<!--
+SELF-CONTAINED & SCANNABLE CHECKLIST:
+- Reader was NOT in the session: include brief project and trigger context in the table.
+- Metadata in table (<=5 rows), never jammed into prose paragraphs.
+- Dialogue: one blockquote per turn, bold speaker labels, preserve exact wording (light typo fixes and `[...]` noise trimming allowed; never paraphrase), <=4 turns.
+- Code: `file:lines` header, real lang tag or `diff`, <=20 lines (+/-3 lines context).
+- Excerpts: `**Source:**` line -> `>` blockquote (<=15 lines) -> optional `*Relevance:*`.
+- References: real external URLs or published wiki article paths only. Never link `.meta/local/`, `.meta/attachments/`, or other wikis; keep local session IDs as inline code in the table.
+-->
 
 ## Summary
 
-One to two lines stating what this session learning establishes.
+One to two sentences stating what triggered this learning and the rule or pattern it establishes.
+
+| Field | Value |
+| --- | --- |
+| **Project** | `<repo-or-domain>` |
+| **Trigger** | `<one-line task, symptom, or user correction>` |
+| **Session** | `<harness>` `<short-id>` (`<YYYY-MM-DD>`) |
 
 ## Context
 
-### Feedback or snippet group
+### Conversation
 
-> Verbatim user comment or observed tool output (never paraphrased).
+> **User:**
+> Verbatim user request or correction (light typo fixes and `[...]` trimming allowed; never paraphrase).
 
-Before:
+> **Agent (unverified):**
+> Short verbatim reply only when needed to understand the next turn.
 
-```text
-Exact snippet before the change (from commit or plan revision).
-```
+### Code change
 
-After:
+`path/to/file.ts:42-51`
 
-```text
-Exact snippet after the change.
+```diff
+- prior or faulty implementation
++ corrected implementation
 ```
 
 ## Implication
 
-Conceptual summary or reusable recipe in Simple English. Add `###` subheadings, Mermaid diagrams, or generalized code snippets when helpful.
+Generalized rule, trade-off, or reusable recipe in Simple English. Use `###` subheadings, tables, Mermaid diagrams, or short generalized snippets when helpful. Never list updated articles here.
 
 ## References
 
-- [Plan revision or commit with readable title](https://example.com)
-- [Carryover meta record or raw attachment](../attachments/YYYYMMDD-slug/capture.log)
+- [PR, commit, or documentation title](https://example.com)
+- [Related wiki article](../../<topic>/<slug>/index.md)

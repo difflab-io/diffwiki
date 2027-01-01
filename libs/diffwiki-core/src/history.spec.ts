@@ -288,4 +288,89 @@ describe('given a wiki whose article was migrated from flat markdown on a local 
     expect(branchMeta.records[0].title).toBe('Session learning');
     expect(branchMeta.records[0].html).toContain('Learning PR evidence.');
   });
+
+  it('when rendering multiple provenance records with mixed links, then sorts active newest-first and neutralizes unroutable .meta/ links', async () => {
+    // Arrange
+    const metaDir = path.join(repoDir, 'guides', 'meta-links', '.meta', 'records');
+    await fs.mkdir(metaDir, { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'guides', 'meta-links', 'index.md'),
+      '---\ntitle: Meta Links\n---\n\n# Meta Links\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(metaDir, '20261101-old-active.md'),
+      [
+        '---',
+        'title: Older Active Record',
+        'kind: session-learning',
+        'wiki: eng',
+        'captured_at: "2026-11-01T10:00:00Z"',
+        '---',
+        '',
+        '## References',
+        '',
+        '- [External Docs](https://example.com/docs)',
+        '- [Newer Sibling](./20261201-newer-active.md)',
+        '- [Broken Pointer](./20261001-missing.md)',
+        '- [Raw Attachment](../attachments/20261101/log.txt)',
+        '- [Other Wiki](../../../../transcripts/foo/.meta/records/bar.md)',
+        '- [Related Article](../../guides/setup/index.md)',
+      ].join('\n'),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(metaDir, '20261201-newer-active.md'),
+      [
+        '---',
+        'title: Newer Active Record',
+        'kind: pr-learning',
+        'wiki: eng',
+        'captured_at: "2026-12-01T10:00:00Z"',
+        '---',
+        '',
+        '## Summary',
+        '',
+        'Newer evidence.',
+      ].join('\n'),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(metaDir, '20261215-deprecated.md'),
+      [
+        '---',
+        'title: Deprecated Record',
+        'kind: session-learning',
+        'wiki: eng',
+        'status: deprecated',
+        'captured_at: "2026-12-15T10:00:00Z"',
+        '---',
+        '',
+        '## Summary',
+        '',
+        'Superseded evidence.',
+      ].join('\n'),
+      'utf8',
+    );
+    await git(repoDir, ['add', 'guides/meta-links']);
+    await git(repoDir, ['commit', '-m', 'docs: add mixed provenance records']);
+
+    // Act
+    const result = await readPageMetaRecords('eng', 'guides/meta-links', { ref: 'HEAD' });
+
+    // Assert
+    expect(result.records.map((r) => r.id)).toEqual([
+      '20261201-newer-active',
+      '20261101-old-active',
+      '20261215-deprecated',
+    ]);
+    const oldHtml = result.records[1].html;
+    expect(oldHtml).toContain('href="https://example.com/docs"');
+    expect(oldHtml).toContain('href="#meta-20261201-newer-active"');
+    expect(oldHtml).toContain('href="/eng/guides/setup"');
+    expect(oldHtml).toContain('<code class="meta-unlinked-ref">Broken Pointer</code>');
+    expect(oldHtml).toContain('<code class="meta-unlinked-ref">Raw Attachment</code>');
+    expect(oldHtml).toContain('<code class="meta-unlinked-ref">Other Wiki</code>');
+    expect(oldHtml).not.toContain('href="/eng/guides/meta-links/20261001-missing"');
+  });
 });

@@ -13,9 +13,9 @@ Pick the shape whose **purpose** best matches the knowledge, and stay within its
 
 ## Resolve the template file
 
-Use the effective `path` from `diffwiki templates list --json`. A file under `~/.diffwiki/templates` overrides the bundled default. Pass that path to `dw-author`; it reads any template guidance before writing. `DIFFWIKI_HOME` changes the template root.
+Bundled templates are vendored right inside `references/templates/<shape>-template.md`. Check `diffwiki templates list --json` (or `--category meta --json`) so any user override in `~/.diffwiki/templates/` takes precedence over the bundled default. Pass the effective path to `dw-author`; it reads any template guidance before writing. `DIFFWIKI_HOME` changes the template root.
 
-The default list contains article templates. Metadata templates use `diffwiki templates list --category meta --json` (including `session-summary`, `session-learning`, `pr-learning`, `external-source-learning`, `codebase-learning`, `incident-learning`, `history`, `external-source-extract`, `dream-learning`, plus any user-added `category: meta` templates) and follow `source-capture.md`. They are not article shapes and have no article token budget.
+The default list contains article templates. Metadata templates use `diffwiki templates list --category meta --json` (Git-tracked: `session-learning`, `pr-learning`, `external-source-learning`, `codebase-learning`, `incident-learning`, `dream-learning`; local-only: `session-summary`, `external-source-extract`; plus any user-added `category: meta` templates) and follow `references/source-capture.md`. They are not article shapes and have no article token budget.
 
 ## Customizing / adding a shape
 

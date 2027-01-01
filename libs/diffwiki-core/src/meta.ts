@@ -71,7 +71,7 @@ export const TRACKED_META_KINDS = [
   'dream-learning',
 ] as const;
 
-export const LOCAL_META_KINDS = ['history', 'session-summary', 'external-source-extract'] as const;
+export const LOCAL_META_KINDS = ['session-summary', 'external-source-extract'] as const;
 
 export const META_KINDS = [...LOCAL_META_KINDS, ...TRACKED_META_KINDS] as const;
 

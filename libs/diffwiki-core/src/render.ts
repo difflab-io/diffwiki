@@ -35,6 +35,13 @@ export interface RenderContext {
    * the wiki segment resolves cleanly. Defaults to `DIFFWIKI_BASE`.
    */
   base?: string;
+  /**
+   * When rendering a `.meta/records/*.md` provenance record, set to the sibling
+   * record IDs rendered on the same `/meta` page so `./<id>.md` resolves to
+   * `#meta-<id>` and unroutable `.meta/` / local file paths render as inline
+   * code instead of broken 404 article links.
+   */
+  metaRecordIds?: ReadonlySet<string>;
 }
 
 /** The result of rendering an article body to HTML. */
@@ -120,6 +127,41 @@ function isNonRelativeHref(href: string): boolean {
   return /^[a-z][a-z0-9+.-]*:/i.test(href);
 }
 
+function isUnroutableMetaPath(rawPath: string, normalized: string): boolean {
+  if (rawPath.includes('.meta/') || rawPath.startsWith('.meta/')) return true;
+  if (rawPath.startsWith('../attachments/') || rawPath.startsWith('../local/')) return true;
+  if (normalized.startsWith('..')) return true;
+  return false;
+}
+
+function convertAnchorToCode(node: Element): void {
+  node.tagName = 'code';
+  node.properties = { className: ['meta-unlinked-ref'] };
+}
+
+function rewriteMetaRelativeLink(node: Element, pathPart: string, ctx: RenderContext): boolean {
+  if (!ctx.metaRecordIds) return false;
+  const siblingMatch = /^(?:\.\/)?([^/]+)\.md$/i.exec(pathPart);
+  if (siblingMatch) {
+    const stem = siblingMatch[1];
+    if (!/^(index|readme)$/i.test(stem)) {
+      if (ctx.metaRecordIds.has(stem)) {
+        node.properties = { ...node.properties, href: `#meta-${stem}` };
+      } else {
+        convertAnchorToCode(node);
+      }
+      return true;
+    }
+  }
+  const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
+  const normalized = path.posix.normalize(path.posix.join(slugDir === '.' ? '' : slugDir, pathPart));
+  if (isUnroutableMetaPath(pathPart, normalized)) {
+    convertAnchorToCode(node);
+    return true;
+  }
+  return false;
+}
+
 function rehypeRewriteLinks(ctx: RenderContext) {
   const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
   return (tree: Root) => {
@@ -132,6 +174,8 @@ function rehypeRewriteLinks(ctx: RenderContext) {
       const suffix = suffixMatch ? suffixMatch[0] : '';
       const pathPart = suffix ? raw.slice(0, raw.length - suffix.length) : raw;
       if (pathPart === '') return;
+
+      if (rewriteMetaRelativeLink(node, pathPart, ctx)) return;
 
       const joined = path.posix.join(slugDir === '.' ? '' : slugDir, pathPart);
       const normalized = path.posix.normalize(joined);

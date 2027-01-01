@@ -22,6 +22,7 @@ Each skill stays inside its own folder with no cross-skill imports. Shared agent
 - `shared/agents/`: `dw-author`, `dw-reviewer`, `dw-researcher`.
 - `shared/references/technical-writing-guide.md`: five writing rules (use `/simple-english`, keep artifacts terse, avoid walls of text, avoid inline file/class lists, prefer Mermaid or draw.io diagrams) plus a mandatory second pass to shorten further.
 - `shared/references/source-capture.md`: raw source and metadata capture workflow.
+- `shared/references/templates/`: bundled article and `category: meta` templates vendored automatically from `apps/diffwiki/templates/*.md` by `mise run skills:build`.
 
 ```bash
 mise run skills:build      # copy shared/* into every skill (commit the result)

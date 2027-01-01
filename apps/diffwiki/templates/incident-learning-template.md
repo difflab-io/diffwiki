@@ -1,36 +1,50 @@
 ---
 shape: incident-learning
 category: meta
-purpose: Root-cause and fix provenance from a bug, outage, or regression with Before/After snippets.
+purpose: Root-cause and fix provenance from a bug, outage, or regression with verbatim error evidence and diffs.
 ---
 
-<!-- Write terse Simple English. Quote exact error logs or reproduction outputs verbatim. Show clear Before and After fix snippets from the fix commit. Use ## Implication for the generalized prevention rule. -->
+<!--
+SELF-CONTAINED & SCANNABLE CHECKLIST:
+- Include project, symptom, and root cause summary in the table so a reader sees the incident at a glance.
+- Error logs: short verbatim snippet (<=20 lines) with command/context header.
+- Fix: `file:lines` header + single `diff` fence (or labeled Before/After with real lang tags), <=20 lines.
+- References: real issue, PR, commit, or published wiki links only. Never link `.meta/local/` or `.meta/attachments/`.
+-->
 
 ## Summary
 
-One to two lines stating the failure symptom, root cause, and fix.
+One to two sentences stating the failure symptom, root cause, and fix.
+
+| Field | Value |
+| --- | --- |
+| **Project** | `<org/repo or service>` |
+| **Symptom** | `<observed error or broken behavior>` |
+| **Root cause** | `<one-line confirmed cause>` |
+| **Fix** | `<PR #N or commit sha>` |
 
 ## Context
 
-### Observed failure and root cause
+### Observed failure
 
-> Verbatim error log, failing output, or bug report quote (never paraphrased).
-
-Before:
+`<command or runtime context>`
 
 ```text
-Exact faulty code or configuration before the fix.
+Exact failing log line, stack frame, or reproduction output (<=20 lines).
 ```
 
-After:
+### Fix diff
 
-```text
-Exact fixed code or configuration from the fix commit.
+`path/to/file.ts:40-52`
+
+```diff
+- faulty code or configuration
++ fixed code or configuration
 ```
 
 ## Implication
 
-Generalized prevention rule or diagnostic recipe in Simple English. Add `###` subheadings, diagrams, or generalized checks when helpful.
+Generalized prevention rule or diagnostic recipe in Simple English. Use `###` subheadings, tables, Mermaid diagrams, or short checks when helpful. Never list updated articles here.
 
 ## References
 

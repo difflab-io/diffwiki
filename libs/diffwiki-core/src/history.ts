@@ -537,6 +537,7 @@ async function readMetaRecordsAtCommit(
     .filter((f) => f.endsWith('.md'))
     .sort();
   const changeByPath = new Map(metaChanged.map((c) => [c.path, c.status]));
+  const metaRecordIds = new Set(files.map((f) => f.replace(/\.md$/, '')));
   const records: MetaRecordSnapshot[] = [];
 
   for (const fileName of files) {
@@ -544,11 +545,19 @@ async function readMetaRecordsAtCommit(
     const raw = await gitShow(repoRoot, sha, repoRel, runner);
     if (raw === undefined) continue;
     records.push(
-      await buildMetaRecordSnapshot(raw, fileName, repoRel, wikiSlug, articleSlug, changeByPath.get(repoRel)),
+      await buildMetaRecordSnapshot(
+        raw,
+        fileName,
+        repoRel,
+        wikiSlug,
+        articleSlug,
+        metaRecordIds,
+        changeByPath.get(repoRel),
+      ),
     );
   }
 
-  return records;
+  return sortMetaRecords(records);
 }
 
 // TODO(DIFF-402): Remove once pre-DIFF-402 wikis migrate off ignoring `.meta/`.
@@ -566,6 +575,7 @@ async function readLegacyDiskMetaRecords(
   }
   const relDir = joinSubPath(entry.subPath, articleSlug);
   const repoPrefix = relDir === '.' || relDir === '' ? '.meta/records' : `${relDir}/.meta/records`;
+  const metaRecordIds = new Set(names.map((f) => f.replace(/\.md$/, '')));
   const records: MetaRecordSnapshot[] = [];
   for (const fileName of names) {
     let raw: string;
@@ -574,9 +584,23 @@ async function readLegacyDiskMetaRecords(
     } catch {
       continue;
     }
-    records.push(await buildMetaRecordSnapshot(raw, fileName, `${repoPrefix}/${fileName}`, entry.slug, articleSlug));
+    records.push(
+      await buildMetaRecordSnapshot(raw, fileName, `${repoPrefix}/${fileName}`, entry.slug, articleSlug, metaRecordIds),
+    );
   }
-  return records;
+  return sortMetaRecords(records);
+}
+
+function sortMetaRecords(records: MetaRecordSnapshot[]): MetaRecordSnapshot[] {
+  return [...records].sort((a, b) => {
+    const statusDiff = (a.status === 'deprecated' ? 1 : 0) - (b.status === 'deprecated' ? 1 : 0);
+    if (statusDiff !== 0) return statusDiff;
+    const changedDiff = (a.changeInCommit ? 0 : 1) - (b.changeInCommit ? 0 : 1);
+    if (changedDiff !== 0) return changedDiff;
+    const timeKeyA = a.capturedAt ?? a.id;
+    const timeKeyB = b.capturedAt ?? b.id;
+    return timeKeyB.localeCompare(timeKeyA);
+  });
 }
 
 async function buildMetaRecordSnapshot(
@@ -585,10 +609,16 @@ async function buildMetaRecordSnapshot(
   repoRel: string,
   wikiSlug: string,
   articleSlug: string,
+  metaRecordIds: ReadonlySet<string>,
   changeInCommit?: 'A' | 'M' | 'D',
 ): Promise<MetaRecordSnapshot> {
   const parsed = parseMetaRecordRaw(raw, fileName.replace(/\.md$/, ''));
-  const rendered = await renderArticle(parsed.body, { wiki: wikiSlug, slug: articleSlug, isIndex: true });
+  const rendered = await renderArticle(parsed.body, {
+    wiki: wikiSlug,
+    slug: articleSlug,
+    isIndex: true,
+    metaRecordIds,
+  });
   const prefix = `meta-${parsed.id}-`;
   let html = rendered.html;
   const toc = rendered.toc.map((item) => {

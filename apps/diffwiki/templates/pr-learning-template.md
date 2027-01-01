@@ -1,36 +1,50 @@
 ---
 shape: pr-learning
 category: meta
-purpose: Human PR or MR review feedback with verbatim reviewer comments and commit Before/After snippets.
+purpose: Human PR, MR, or plan-revision review feedback with verbatim comments and focused diffs.
 ---
 
-<!-- Write terse Simple English. Copy human reviewer comments verbatim (exclude AI review comments). Show exact Before and After snippets from PR commits. Use ## Implication for the generalized coding or design recipe. -->
+<!--
+SELF-CONTAINED & SCANNABLE CHECKLIST:
+- Reader was NOT on the PR: include repo, PR/revision, and trigger in the table.
+- Copy human reviewer comments verbatim (exclude AI review comments); <=4 turns per snippet.
+- Dialogue: one blockquote per turn, bold speaker labels (`**Reviewer (@handle):**`, `**Author (@handle):**`).
+- Code: `file:lines` header, single `diff` fence (or labeled Before/After with real lang tags), <=20 lines (+/-3 lines context).
+- References: real PR, commit, or published wiki links only. Never link `.meta/local/` or `.meta/attachments/`.
+-->
 
 ## Summary
 
-One to two lines stating the review feedback and the resulting engineering rule.
+One to two sentences stating the human review feedback and the resulting engineering rule.
+
+| Field | Value |
+| --- | --- |
+| **Project** | `<org/repo>` |
+| **PR / Revision** | `<PR #N or plan revision>` |
+| **Trigger** | `<one-line review concern or design correction>` |
 
 ## Context
 
 ### Review thread
 
-> Verbatim human reviewer comment (never paraphrased).
+> **Reviewer (@handle):**
+> Verbatim human reviewer comment (light typo fixes and `[...]` trimming allowed; never paraphrase).
 
-Before:
+> **Author (@handle):**
+> Short verbatim reply only when needed for context.
 
-```text
-Exact code or test snippet before the PR revision commit.
-```
+### Code change
 
-After:
+`path/to/file.ts:18-30`
 
-```text
-Exact code or test snippet after addressing the review comment.
+```diff
+- code before addressing review feedback
++ code after addressing review feedback
 ```
 
 ## Implication
 
-Generalized rule, pattern, or architecture recipe extracted from the review. Add `###` subheadings, diagrams, or generalized code when helpful.
+Generalized rule, pattern, or architecture recipe extracted from the review. Use `###` subheadings, tables, Mermaid diagrams, or short generalized snippets when helpful. Never list updated articles here.
 
 ## References
 

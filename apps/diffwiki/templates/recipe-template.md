@@ -17,19 +17,17 @@ Authoring rules:
   - Default to public audience and draft status unless user specifies otherwise
 -->
 
+```yaml
 ---
-
 title: TITLE
 tags:
-
-- recipe
-- TAG1
-- TAG2
-- ...
-  audience: public
-  status: draft
-
+  - recipe
+  - TAG1
+  - TAG2
+audience: public
+status: draft
 ---
+```
 
 Write two to four sentences of intro prose. Describe what the recipe covers, utilizing concrete symbols and verbs a reader would search for. Mention adjacent phrasings when possible so vector search hits from alternative wording.
 
@@ -55,4 +53,4 @@ Follow-up notes only if the code isn't self-explanatory. Cover variations, edge 
 <!-- Do not omit even if references are also inline -->
 
 - [<Name>](url) — <one-line reason (optional)>
-- [<Related recipe>](../<collection>/<slug>.md) — <one-line reason (optional)>
+- [<Related recipe>](../../<topic>/<slug>/index.md) — <one-line reason (optional)>

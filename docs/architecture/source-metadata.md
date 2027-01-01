@@ -77,12 +77,12 @@ flowchart LR
 
 ### Record Structure and Deprecation
 
-Every bundled `category: meta` template follows a terse Simple English four-section structure:
+Every bundled `category: meta` template follows a terse, scannable Simple English four-section structure:
 
-1. `## Summary` — 1 to 2 sentences explaining what the metadata proves.
-2. `## Context` — `###` subsections per comment or snippet group with **verbatim unparaphrased quotes** and clear `Before` / `After` snippets from PR commits or `.difflab/plans/*/revisions/*.md`.
-3. `## Implication` — conceptual summary or reusable recipe (optional `###` headings, Mermaid diagrams, generalized code); multi-article provenance links via carryover `.meta/` links rather than listing updated articles.
-4. `## References` — bottom section with readable Markdown link titles for external docs, PRs, commits, session locators, carryover `.meta/` records, and `.meta/attachments/` files.
+1. `## Summary` — 1 to 2 sentences explaining what triggered the learning and what rule/pattern it establishes, paired with a compact 2–5 row GFM source metadata table.
+2. `## Context` — `###` subsections with speaker-labeled verbatim blockquotes (≤4 turns), `**Source:**` doc excerpts (≤15 lines), and `file:lines` + focused `diff` or real-language fences (≤20 lines). Every Git-tracked record is 100% self-contained (never pointer stubs).
+3. `## Implication` — conceptual summary or reusable recipe (optional `###` headings, tables, Mermaid diagrams, generalized code); never lists updated articles.
+4. `## References` — bottom section with real verifiable external URLs (PRs, commits, issues, docs) or published wiki article paths. Tracked records never link gitignored `.meta/local/`, `.meta/attachments/`, or other wikis.
 
 ```mermaid
 stateDiagram-v2
@@ -108,7 +108,7 @@ stateDiagram-v2
 | Export | Signature | Runtime | Usage |
 | --- | --- | --- | --- |
 | `TRACKED_META_KINDS` | `readonly ['pr-learning', 'codebase-learning', 'external-source-learning', 'session-learning', 'incident-learning', 'dream-learning']` | Node | Git-tracked learning record kinds under `.meta/records/` |
-| `LOCAL_META_KINDS` | `readonly ['history', 'session-summary', 'external-source-extract']` | Node | Git-ignored local capture kinds under `.meta/local/records/` |
+| `LOCAL_META_KINDS` | `readonly ['session-summary', 'external-source-extract']` | Node | Git-ignored local capture kinds under `.meta/local/records/` |
 | `META_KINDS` | `readonly [...LOCAL_META_KINDS, ...TRACKED_META_KINDS]` | Node | All built-in `category: meta` template kinds |
 | `isLocalMetaKind` | `(kind: string) => boolean` | Node | Return `true` when `kind` belongs in `.meta/local/records/` |
 | `ensureWikiMeta` | `(entry: WikiTarget) => Promise<string>` | Node | Seed `<wiki-root>/.meta/META.md` |
@@ -130,7 +130,6 @@ stateDiagram-v2
 | `incident-learning` | Tracked (`.meta/records/`) | Debugging or production incident with verbatim error evidence and prevention |
 | `dream-learning` | Tracked (`.meta/records/`) | Maintenance rewrite, merge, or deprecation recorded by `dw-dream` |
 | `session-summary` | Ignored (`.meta/local/records/`) | End-of-session digest with verbatim user requests, outcomes, and raw attachments |
-| `history` | Ignored (`.meta/local/records/`) | Raw chronological session requests, commands, outputs, and rationale |
 | `external-source-extract` | Ignored (`.meta/local/records/`) | Verbatim static excerpt captured from an external URL with retrieval metadata |
 
 ### Migration (`0.24.0 -> 0.27.0`)

@@ -94,7 +94,7 @@ describe('given colocated .meta/ roots', () => {
     const record = await createMetaRecord(entry, 'setup/index.md', 'session-learning', body, {
       title: 'Initial Setup',
     });
-    const localRecord = await createMetaRecord(entry, 'setup/index.md', 'history', body, { title: 'Raw Log' });
+    const localRecord = await createMetaRecord(entry, 'setup/index.md', 'session-summary', body, { title: 'Raw Log' });
     const original = await fs.readFile(record.path, 'utf8');
 
     // Act
@@ -119,7 +119,7 @@ describe('given colocated .meta/ roots', () => {
   it('when a record has a malformed header, then reindexMeta reports a warning', async () => {
     // Arrange
     const entry = await seedWiki('notes');
-    const record = await createMetaRecord(entry, undefined, 'history', 'original');
+    const record = await createMetaRecord(entry, undefined, 'session-summary', 'original');
     await fs.writeFile(record.path, 'not a record header');
 
     // Act
@@ -176,7 +176,9 @@ describe('given colocated .meta/ roots', () => {
     await fs.symlink(path.join(outside, 'index.md'), path.join(entry.path, 'escaped', 'index.md'));
 
     // Act
-    const result = await createMetaRecord(entry, 'escaped/index.md', 'history', 'raw').catch((error: Error) => error);
+    const result = await createMetaRecord(entry, 'escaped/index.md', 'session-summary', 'raw').catch(
+      (error: Error) => error,
+    );
 
     // Assert
     expect(result).toMatchObject({ message: expect.stringContaining('symlink') });

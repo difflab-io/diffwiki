@@ -78,15 +78,23 @@ depends = ["//apps/...:test", "//libs/...:test"]
 run = 'echo "Passed all workspace unit tests."'
 
 [tasks."skills:build"]
-description = "Vendor shared agents and references into every skill"
+description = "Vendor bundled templates, shared agents, and references into every skill"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$PWD}"
 
+TEMPLATES_SRC="apps/diffwiki/templates"
 SHARED="skills/shared"
 count=0
+
+if [ -d "$TEMPLATES_SRC" ]; then
+  rm -rf "$SHARED/references/templates"
+  mkdir -p "$SHARED/references/templates"
+  cp "$TEMPLATES_SRC"/*.md "$SHARED/references/templates/"
+  echo "vendored $TEMPLATES_SRC/*.md -> $SHARED/references/templates/"
+fi
 
 while IFS= read -r skillmd; do
   dir="$(dirname "$skillmd")"
@@ -98,6 +106,7 @@ while IFS= read -r skillmd; do
 
   if [ -d "$SHARED/references" ]; then
     mkdir -p "$dir/references"
+    rm -rf "$dir/references/templates"
     cp -R "$SHARED/references/." "$dir/references/"
   fi
 
@@ -109,15 +118,35 @@ echo "skills:build complete ($count skill(s))"
 '''
 
 [tasks."skills:validate"]
-description = "Validate agent skills: vendor drift, frontmatter, and self-containment"
+description = "Validate agent skills: template/vendor drift, frontmatter, and self-containment"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:-$PWD}"
 
+TEMPLATES_SRC="apps/diffwiki/templates"
 SHARED="skills/shared"
 fail=0
+
+if [ -d "$TEMPLATES_SRC" ]; then
+  while IFS= read -r tpl; do
+    base="$(basename "$tpl")"
+    if ! diff "$tpl" "$SHARED/references/templates/$base" >/dev/null 2>&1; then
+      echo "ERROR: $SHARED/references/templates/$base is missing or differs from $tpl (run 'mise run skills:build' and commit)" >&2
+      fail=1
+    fi
+  done < <(find "$TEMPLATES_SRC" -maxdepth 1 -name '*.md' | sort)
+  if [ -d "$SHARED/references/templates" ]; then
+    while IFS= read -r vendored; do
+      base="$(basename "$vendored")"
+      if [ ! -f "$TEMPLATES_SRC/$base" ]; then
+        echo "ERROR: stale template $vendored has no source in $TEMPLATES_SRC (run 'mise run skills:build' and commit)" >&2
+        fail=1
+      fi
+    done < <(find "$SHARED/references/templates" -maxdepth 1 -name '*.md' | sort)
+  fi
+fi
 
 shared_files() { (cd "$SHARED" && find agents references -type f 2>/dev/null); }
 
@@ -132,6 +161,16 @@ while IFS= read -r skillmd; do
     fi
   done < <(shared_files)
 
+  if [ -d "$dir/references/templates" ]; then
+    while IFS= read -r vendored; do
+      tbase="$(basename "$vendored")"
+      if [ ! -f "$SHARED/references/templates/$tbase" ]; then
+        echo "ERROR: stale template $vendored not in $SHARED/references/templates (run 'mise run skills:build' and commit)" >&2
+        fail=1
+      fi
+    done < <(find "$dir/references/templates" -maxdepth 1 -name '*.md' | sort)
+  fi
+
   name="$(awk -F': *' '/^name:/{gsub(/["\047 ]/,"",$2); print $2; exit}' "$skillmd")"
   if [ "$name" != "$base" ]; then
     echo "ERROR: $skillmd: name '$name' does not match directory '$base'" >&2
@@ -143,7 +182,7 @@ while IFS= read -r skillmd; do
   fi
 done < <(find skills -mindepth 2 -maxdepth 2 -name SKILL.md -not -path "*/shared/*")
 
-if grep -rEn '\]\(\s*\.\./' skills --include='*.md' | grep -v "/shared/"; then
+if grep -rEn '\]\(\s*\.\./' skills --include='*.md' | grep -v "/shared/" | grep -v "/references/templates/"; then
   echo "ERROR: markdown reference escapes the skill root — skills must be self-contained" >&2
   fail=1
 fi

@@ -56,9 +56,9 @@ describe('given live difflab-io/diffwiki-e2e with ADR-0001 Rulesets', () => {
     const localRec = await createMetaRecord(
       entry,
       articleSlug,
-      'history',
+      'session-summary',
       '\n## Summary\n\nPrivate local raw log that must stay gitignored.\n',
-      { title: 'Private History' },
+      { title: 'Private Session Summary' },
     );
     const attachDir = path.join(articleDir, '.meta', 'attachments', 'raw');
     await fs.mkdir(attachDir, { recursive: true });
