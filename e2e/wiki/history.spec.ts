@@ -14,7 +14,7 @@ function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 }
 
-function seedHistoryWiki(): { sha1: string; sha2: string; sha3: string } {
+function seedHistoryWiki(): { sha1: string; sha2: string; sha3: string; flatSha: string } {
   const repoDir = path.join(E2E_DIFFWIKI_HOME, 'wikis', HIST_SLUG, 'repo');
   fs.rmSync(path.join(E2E_DIFFWIKI_HOME, 'wikis', HIST_SLUG), { recursive: true, force: true });
   fs.mkdirSync(repoDir, { recursive: true });
@@ -106,6 +106,26 @@ function seedHistoryWiki(): { sha1: string; sha2: string; sha3: string } {
   git(repoDir, ['commit', '-m', 'docs(setup): clarify recipe steps (#15)']);
   const sha3 = git(repoDir, ['rev-parse', 'HEAD']);
 
+  // Commit 4 & 5: pre-migration flat file next to a parent folder index.md, then migrated to directory layout
+  fs.mkdirSync(path.join(repoDir, 'guides'), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoDir, 'guides', 'index.md'),
+    '---\ntitle: Guides Folder Index\n---\n\n# Guides Folder Index\n\nParent folder overview text.\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    path.join(repoDir, 'guides', 'flat-note.md'),
+    '---\ntitle: Flat Pre-Migration Note\ntags: [guide]\n---\n\n# Flat Pre-Migration Note\n\nOriginal flat file body before directory migration.\n',
+    'utf8',
+  );
+  git(repoDir, ['add', '-A']);
+  git(repoDir, ['commit', '-m', 'docs(guides): add flat note beside folder index']);
+  const flatSha = git(repoDir, ['rev-parse', 'HEAD']);
+
+  fs.mkdirSync(path.join(repoDir, 'recipes', 'flat-note'), { recursive: true });
+  git(repoDir, ['mv', 'guides/flat-note.md', 'recipes/flat-note/index.md']);
+  git(repoDir, ['commit', '-m', 'chore(migrate): convert flat note to directory layout']);
+
   // Register hist-kb in wikis.json
   const wikisFile = path.join(E2E_DIFFWIKI_HOME, 'wikis.json');
   const reg = JSON.parse(fs.readFileSync(wikisFile, 'utf8')) as { version: number; wikis: Record<string, unknown>[] };
@@ -124,7 +144,7 @@ function seedHistoryWiki(): { sha1: string; sha2: string; sha3: string } {
   });
   fs.writeFileSync(wikisFile, `${JSON.stringify(reg, null, 2)}\n`, 'utf8');
 
-  return { sha1, sha2, sha3 };
+  return { sha1, sha2, sha3, flatSha };
 }
 
 function restoreFixture(): void {
@@ -135,7 +155,7 @@ function restoreFixture(): void {
 // e2e -------------------------------------------------------------------------
 
 test.describe('given a reader inspecting a page with renamed commit history and provenance records', () => {
-  let shas: { sha1: string; sha2: string; sha3: string };
+  let shas: { sha1: string; sha2: string; sha3: string; flatSha: string };
 
   test.beforeAll(() => {
     shas = seedHistoryWiki();
@@ -247,7 +267,15 @@ test.describe('given a reader inspecting a page with renamed commit history and 
       fullPage: true,
     });
 
-    // Toggle Meta while on ?rev=<sha1> -> navigates to /meta?rev=<sha1> and shows ONLY the 1 record present at commit 1
+    // Clicking the most recent revision item in History returns to the current version without the older-version Notice
+    await page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha3}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${HIST_SLUG}/recipes/setup$`));
+    await expect(page.getByTestId('history-revision-detail')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: 'Setup Recipe' })).toBeVisible();
+
+    // Re-select sha1, then toggle Meta while on ?rev=<sha1> -> navigates to /meta?rev=<sha1> and shows ONLY the 1 record present at commit 1
+    await page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha1}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/${HIST_SLUG}/recipes/setup\\?rev=${shas.sha1}`));
     await metaBtn.click();
     await expect(page).toHaveURL(new RegExp(`/${HIST_SLUG}/recipes/setup/meta\\?rev=${shas.sha1}`));
     await expect(page.locator('header nav')).toContainText('meta');
@@ -272,5 +300,19 @@ test.describe('given a reader inspecting a page with renamed commit history and 
       `${JSON.stringify(await revApi.json(), null, 2)}\n`,
       'utf8',
     );
+  });
+
+  test('when viewing a pre-migration revision of a flat file beside a folder index.md, then the flat article renders instead of the folder index', async ({
+    page,
+  }) => {
+    // Arrange & Act
+    await page.goto(`/${HIST_SLUG}/recipes/flat-note?rev=${shas.flatSha}`);
+
+    // Assert
+    await expect(page.getByRole('heading', { level: 1, name: 'Flat Pre-Migration Note' })).toBeVisible();
+    await expect(page.getByTestId('history-revision-prose')).toContainText(
+      'Original flat file body before directory migration.',
+    );
+    await expect(page.getByTestId('history-revision-prose')).not.toContainText('Parent folder overview text.');
   });
 });

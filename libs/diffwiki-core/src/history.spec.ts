@@ -435,6 +435,46 @@ describe('given an article migrated from a flat markdown file with legacy or unc
     expect(Buffer.from(mdArtifact!.bytes).toString('utf8')).toContain('All checks green.');
     expect(traversalErr).toBeInstanceOf(Error);
   });
+
+  it('when viewing a pre-migration revision where a directory article was a flat file beside a folder index.md, then it renders the flat article rather than the parent folder index', async () => {
+    // Arrange: pre-migration flat file sitting beside a parent folder index.md and folder .meta/
+    await fs.mkdir(path.join(repoDir, 'collections', 'typescript', '.meta', 'records'), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, 'collections', 'typescript', 'index.md'),
+      '---\ntitle: TypeScript Index\ntags: [overview]\n---\n# TypeScript Recipes\n\nParent folder index.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'collections', 'typescript', '.meta', 'records', '20261201-index-note.md'),
+      '---\ntitle: Folder Index Note\nkind: session-learning\n---\nOnly for the folder index.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(repoDir, 'collections', 'typescript', 'gitlab-ci.md'),
+      '---\ntitle: GitLab CI\ntags: [ci]\n---\n# GitLab CI\n\nOriginal flat GitLab CI recipe.\n',
+      'utf8',
+    );
+    await git(repoDir, ['add', '-A']);
+    await git(repoDir, ['commit', '-m', 'seed flat pre-migration article']);
+    const flatSha = await git(repoDir, ['rev-parse', 'HEAD']);
+
+    // Migrate to directory layout
+    await fs.mkdir(path.join(repoDir, 'typescript', 'gitlab-ci'), { recursive: true });
+    await git(repoDir, ['mv', 'collections/typescript/gitlab-ci.md', 'typescript/gitlab-ci/index.md']);
+    await git(repoDir, ['commit', '-m', 'migrate gitlab-ci to directory layout']);
+
+    // Act
+    const history = await listPageHistory('eng', 'typescript/gitlab-ci');
+    const snap = await readPageRevision('eng', 'typescript/gitlab-ci', flatSha);
+
+    // Assert
+    expect(history.map((r) => r.sha)).toContain(flatSha);
+    expect(snap).not.toBeNull();
+    expect(snap!.doc.title).toBe('GitLab CI');
+    expect(snap!.doc.html).toContain('Original flat GitLab CI recipe.');
+    expect(snap!.doc.html).not.toContain('Parent folder index.');
+    expect(snap!.metaRecords).toEqual([]);
+  });
 });
 
 // helpers ---------------------------------------------------------------------

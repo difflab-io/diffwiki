@@ -318,6 +318,10 @@ export const HistoryService = defineService({
 
 // helpers ---------------------------------------------------------------------
 
+function isDirectoryIndexFile(filePath: string): boolean {
+  return /(?:^|\/)(?:index|readme)\.mdx?$/i.test(filePath);
+}
+
 function defaultSlugTitle(cleanSlug: string, fallback: string): string {
   return cleanSlug ? (cleanSlug.split('/').pop() ?? cleanSlug) : fallback;
 }
@@ -356,7 +360,9 @@ async function parseHistoryCommitBlock(
       .find((l) => l.trim().length > 0)
       ?.trim() ?? fallbackFile;
   const historicalDir = dirnamePosix(followedFile);
-  const metaChanged = await listMetaChangesInCommit(repoRoot, sha, historicalDir, runner);
+  const metaChanged = isDirectoryIndexFile(followedFile)
+    ? await listMetaChangesInCommit(repoRoot, sha, historicalDir, runner)
+    : [];
   const prNumber = extractPrNumber(subject);
   return {
     sha,
@@ -384,8 +390,8 @@ async function resolveRevisionTarget(
   const fromHistory = history.find((item) => item.sha === fullSha);
   if (fromHistory) {
     const indexRel =
-      (await resolveIndexPathInDirAtRef(entry.repoRoot, fromHistory.historicalDir, fullSha, runner)) ??
-      fromHistory.historicalFile;
+      fromHistory.historicalFile ??
+      (await resolveIndexPathInDirAtRef(entry.repoRoot, fromHistory.historicalDir, fullSha, runner));
     return indexRel ? { revision: fromHistory, indexRel } : undefined;
   }
   const indexRel = await resolveIndexPathAtRef(entry, cleanSlug, fullSha, runner);
@@ -405,7 +411,8 @@ async function buildRevisionSnapshot(
 ): Promise<PageRevisionSnapshot> {
   const parsed = parseArticle(rawMarkdown);
   const title = parsed.title?.trim() || defaultSlugTitle(cleanSlug, entry.title ?? wiki);
-  const { html, toc } = await renderArticle(parsed.body, { wiki: entry.slug, slug: cleanSlug, isIndex: true });
+  const isIndex = !revision.historicalFile || isDirectoryIndexFile(revision.historicalFile);
+  const { html, toc } = await renderArticle(parsed.body, { wiki: entry.slug, slug: cleanSlug, isIndex });
   const { metaRecords, fromLegacyDisk } = await readRevisionMeta(entry, cleanSlug, fullSha, revision, runner);
   return {
     revision,
@@ -450,16 +457,19 @@ async function readRevisionMeta(
   runner: CommandRunner,
 ): Promise<{ metaRecords: MetaRecordSnapshot[]; fromLegacyDisk: boolean }> {
   const revArtifactQuery = `?rev=${encodeURIComponent(fullSha)}`;
-  const gitRecords = await readMetaRecordsAtCommit(
-    entry.repoRoot,
-    entry.slug,
-    cleanSlug,
-    fullSha,
-    revision.historicalDir,
-    revision.metaChanged,
-    runner,
-    revArtifactQuery,
-  );
+  const isDirArticle = !revision.historicalFile || isDirectoryIndexFile(revision.historicalFile);
+  const gitRecords = isDirArticle
+    ? await readMetaRecordsAtCommit(
+        entry.repoRoot,
+        entry.slug,
+        cleanSlug,
+        fullSha,
+        revision.historicalDir,
+        revision.metaChanged,
+        runner,
+        revArtifactQuery,
+      )
+    : [];
   if (gitRecords.length > 0) return { metaRecords: gitRecords, fromLegacyDisk: false };
 
   // TODO(DIFF-402): Remove legacy on-disk `.meta/records/` fallback once pre-DIFF-402 wikis migrate.

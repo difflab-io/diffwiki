@@ -253,6 +253,11 @@
   }
 
   async function selectRevision(sha: string): Promise<void> {
+    const latestSha = workspace.revisions[0]?.sha;
+    if (latestSha && sha === latestSha) {
+      await navigate(hrefWithRev(page.url, null));
+      return;
+    }
     await navigate(hrefWithRev(page.url, sha));
   }
 
@@ -349,7 +354,7 @@
       <TableOfContents items={tocItems} />
     {/snippet}
 
-    {#if viewingRev && snapshot}
+    {#if viewingRev && snapshot && snapshot.revision.sha !== workspace.revisions[0]?.sha}
       {@const rev = snapshot.revision}
       <Notice variant="info" title="Viewing older version" class="mb-6" data-testid="history-revision-detail">
         <div class="flex flex-wrap items-center justify-between gap-2">
