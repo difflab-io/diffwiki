@@ -1,37 +1,17 @@
 /**
- * `StoreService`: DI-friendly storage service centralizing Diffwiki home paths,
- * SemVer migration guards, `wikis.json` persistence, directory article CRUD,
- * and colocated `.meta/` provenance operations.
+ * `StoreService`: DI-friendly storage service strictly scoped to Diffwiki
+ * home location/layout, bootstrap, SemVer store migrations, and `wikis.json`
+ * registry persistence.
+ *
+ * File parsing and domain content semantics live in `ArticleService` and
+ * `MetaService` rather than in the store layer.
  *
  * @module
  */
 
 import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
-import {
-  addTags,
-  createArticle,
-  removeArticle,
-  removeTags,
-  setArticleMeta,
-  setTags,
-  updateArticle,
-  updateArticleBody,
-  type ArticleUpdates,
-} from '../articles';
-import { buildArticleTree, listArticleTree, readArticle, wikiMeta } from '../browse';
-import { detectLegacyLayout, ensureHome, type EnsureHomeOptions } from '../home';
-import {
-  createMetaRecord,
-  deprecateMetaRecord,
-  ensureArticleMeta,
-  ensureWikiMeta,
-  initMeta,
-  reindexMeta,
-  type CreateMetaRecordOptions,
-  type DeprecateMetaOptions,
-  type MetaRecordResult,
-  type MetaResult,
-} from '../meta';
+import type { WikiEntry, WikiRegistry } from '../types';
+import { detectLegacyLayout, ensureHome, type EnsureHomeOptions } from './home';
 import {
   assertHomeCurrent,
   detectHomeVersionStatus,
@@ -40,10 +20,9 @@ import {
   type HomeVersionStatus,
   type MigrationRunResult,
   type RunMigrationsOptions,
-} from '../migrate';
-import { resolveHome } from '../paths';
-import { readRegistry, registerWiki, unregisterWiki, writeRegistry } from '../registry';
-import type { Article, ArticleContent, ArticleNode, Audience, PublishStatus, WikiEntry, WikiRegistry } from '../types';
+} from './migrate';
+import { resolveHome } from './paths';
+import { readRegistry, registerWiki, unregisterWiki, writeRegistry } from './registry';
 import { resolveHomePaths, type DiffwikiHomePaths } from './schema';
 
 // types -----------------------------------------------------------------------
@@ -63,40 +42,6 @@ export interface StoreServiceApi {
   writeRegistry(registry: WikiRegistry, home?: string): Promise<void>;
   registerWiki(entry: WikiEntry, home?: string): Promise<void>;
   unregisterWiki(slug: string, home?: string): Promise<void>;
-  buildArticleTree(relPaths: string[]): ArticleNode[];
-  listArticleTree(wiki: string, prefix?: string): Promise<ArticleNode[]>;
-  readArticle(wiki: string, slug: string): Promise<ArticleContent>;
-  wikiMeta(wikiDirPath: string): Promise<{ title?: string; audience?: Audience; status?: PublishStatus }>;
-  createArticle(opts: {
-    target: string;
-    body?: string;
-    tags?: string[];
-    audience?: Audience;
-    status?: PublishStatus;
-  }): Promise<Article>;
-  updateArticle(target: string, updates: ArticleUpdates): Promise<Article>;
-  updateArticleBody(target: string, body: string): Promise<Article>;
-  setArticleMeta(target: string, patch: Partial<ArticleUpdates>): Promise<Article>;
-  addTags(target: string, tags: string[]): Promise<Article>;
-  removeTags(target: string, tags: string[]): Promise<Article>;
-  setTags(target: string, tags: string[]): Promise<Article>;
-  removeArticle(target: string): Promise<string>;
-  ensureWikiMeta(entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>): Promise<string>;
-  ensureArticleMeta(entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>, articlePath: string): Promise<string>;
-  initMeta(entries: Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]): Promise<MetaResult>;
-  reindexMeta(wikiOrEntries?: string | Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]): Promise<MetaResult>;
-  createMetaRecord(
-    entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
-    target: string,
-    kind: string,
-    content: string,
-    opts?: CreateMetaRecordOptions,
-  ): Promise<MetaRecordResult>;
-  deprecateMetaRecord(
-    entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
-    recordRelPath: string,
-    opts?: DeprecateMetaOptions,
-  ): Promise<MetaRecordResult>;
 }
 
 // api -------------------------------------------------------------------------
@@ -148,47 +93,6 @@ export const StoreService = defineService<StoreServiceDeps, StoreServiceApi>({
     async unregisterWiki(slug, home) {
       await unregisterWiki(slug, home ?? deps.resolveHome());
       logger.debug('store.wiki.unregistered', { slug });
-    },
-
-    buildArticleTree: (relPaths) => buildArticleTree(relPaths),
-    listArticleTree: (wiki, prefix) => listArticleTree(wiki, prefix),
-    readArticle: (wiki, slug) => readArticle(wiki, slug),
-    wikiMeta: (wikiDirPath) => wikiMeta(wikiDirPath),
-
-    async createArticle(opts) {
-      const created = await createArticle({ ...opts, tags: opts.tags ?? [] });
-      logger.debug('store.article.created', { path: created.path });
-      return created;
-    },
-
-    updateArticle: (target, updates) => updateArticle(target, updates),
-    updateArticleBody: (target, body) => updateArticleBody(target, body),
-    setArticleMeta: (target, patch) => setArticleMeta(target, patch),
-    addTags: (target, tags) => addTags(target, tags),
-    removeTags: (target, tags) => removeTags(target, tags),
-    setTags: (target, tags) => setTags(target, tags),
-
-    async removeArticle(target) {
-      const removed = await removeArticle(target);
-      logger.debug('store.article.removed', { target, removed });
-      return removed;
-    },
-
-    ensureWikiMeta: (entry) => ensureWikiMeta(entry),
-    ensureArticleMeta: (entry, articlePath) => ensureArticleMeta(entry, articlePath),
-    initMeta: (entries) => initMeta(entries),
-    reindexMeta: (wikiOrEntries) => reindexMeta(wikiOrEntries),
-
-    async createMetaRecord(entry, target, kind, content, opts) {
-      const rec = await createMetaRecord(entry, target, kind, content, opts);
-      logger.debug('store.meta.created', { wiki: entry.slug, kind, path: rec.path });
-      return rec;
-    },
-
-    async deprecateMetaRecord(entry, recordRelPath, opts) {
-      const rec = await deprecateMetaRecord(entry, recordRelPath, opts);
-      logger.debug('store.meta.deprecated', { wiki: entry.slug, recordRelPath, supersededBy: opts?.supersededBy });
-      return rec;
     },
   }),
 });

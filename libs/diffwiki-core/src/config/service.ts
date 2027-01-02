@@ -5,17 +5,11 @@
  * @module
  */
 
+import os from 'node:os';
+import path from 'node:path';
 import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
 import { defaultCommandRunner, type CommandRunner } from '@diffwiki/tsutils/server/processx';
-import {
-  clearConfigValue,
-  getConfigValue,
-  readConfig,
-  setConfigValue,
-  showSystemEnabled,
-  writeConfig,
-} from '../config';
-import { resolveHome } from '../paths';
+import { clearConfigValue, getConfigValue, readConfig, setConfigValue, showSystemEnabled, writeConfig } from './io';
 import {
   PROJECT_CONFIG_FILE,
   readContext,
@@ -63,7 +57,7 @@ export interface ConfigServiceApi {
 export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>({
   name: 'config',
   defaults: () => ({
-    resolveHome,
+    resolveHome: defaultHome,
     runner: defaultCommandRunner,
   }),
   create: ({ deps, logger }) => ({
@@ -82,19 +76,19 @@ export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>(
       logger.debug('config.written', { home: targetHome, version: config.version });
     },
 
-    getValue: (key) => getConfigValue(key),
+    getValue: (key) => getConfigValue(key, deps.resolveHome()),
 
     async setValue(key, value) {
-      await setConfigValue(key, value);
+      await setConfigValue(key, value, deps.resolveHome());
       logger.debug('config.key.set', { key });
     },
 
     async clearValue(key) {
-      await clearConfigValue(key);
+      await clearConfigValue(key, deps.resolveHome());
       logger.debug('config.key.cleared', { key });
     },
 
-    isShowSystemEnabled: () => showSystemEnabled(),
+    isShowSystemEnabled: () => showSystemEnabled(deps.resolveHome()),
     readProjectConfig: (dir) => readProjectConfig(dir),
 
     async readProtectedProjectConfig(repoRoot, opts) {
@@ -115,3 +109,10 @@ export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>(
     seedProjectHome: (dir) => seedProjectHome(dir),
   }),
 });
+
+// helpers ---------------------------------------------------------------------
+
+function defaultHome(): string {
+  const override = process.env.DIFFWIKI_HOME;
+  return override && override.length > 0 ? override : path.join(os.homedir(), '.diffwiki');
+}

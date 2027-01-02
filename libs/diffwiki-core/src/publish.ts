@@ -6,7 +6,7 @@ import { slugify, slugifyPath } from '@diffwiki/tsutils/slug';
 import { AmbiguousDraftError, DiffwikiError, InvalidTargetError, WikiNotFoundError } from './errors';
 import { defaultCommandRunner, resolveForge, tryResolveForge, type CommandRunner, type ForgeAdapter } from './forge';
 import { parseArticle, patchArticle } from './frontmatter';
-import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from './git';
+import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { listDrafts, resolveDraftRef } from './learning-pr';
 import { getLogger } from './logger';
 import { readProtectedProjectConfig } from './project';

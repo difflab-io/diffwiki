@@ -25,10 +25,8 @@ Non-goal: remote repository branch-protection and ownership checks live in [`Use
 ```mermaid
 flowchart LR
   CLI["apps/diffwiki cmd/doctor.ts"] --> Doctor["doctor.ts (doctor)"]
-  Doctor --> Paths["paths.ts"]
-  Doctor --> Migrate["migrate.ts (detectHomeVersionStatus)"]
-  Doctor --> Config["config.ts"]
-  Doctor --> Registry["registry.ts"]
+  Doctor --> Store["store/ (paths, registry, detectHomeVersionStatus)"]
+  Doctor --> Config["config/"]
   Doctor --> Templates["templates.ts (inspectTemplateDrift)"]
 ```
 

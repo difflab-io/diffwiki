@@ -1,29 +1,28 @@
-# `diffwiki-core` Services (`config/`, `store/`, `services/`): software architecture
+# `services/`: software architecture
 
 ## Overview
 
-`diffwiki-core` exposes DI-friendly domain services built with `defineService()` from `@diffwiki/tsutils/service` across three clean subpaths:
+`libs/diffwiki-core/src/services/` (exported as `diffwiki-core/services`) composes Diffwiki's DI-friendly domain services built with `defineService()` from `@diffwiki/tsutils/service` on top of [`config/`](config.md) (`ConfigService`) and [`store/`](store.md) (`StoreService`):
 
-- `diffwiki-core/config` (`ConfigService` + schema validators for `~/.diffwiki/config.json` and `diffwiki.yaml`).
-- `diffwiki-core/store` (`StoreService` + home paths, schema-v2 `wikis.json`, migrations, articles, and `.meta/` storage).
-- `diffwiki-core/services` (`UserService`, `CoreWikiService`, `HistoryService`, `CoreDraftService`, `PublishService`, `SyncService`, and `createCoreServices()`).
-
-Every service accepts injectable dependencies (custom `runner`, `forge`, `forgeFactory`, `resolveHome`, and LogTape `logger`) and emits structured debug events compatible with JSONL logging (`createJsonlSink` / `DIFFWIKI_LOG_FORMAT=jsonl`). `UserService` replaces the former ad-hoc `governance` module as the boundary for Git-based user identities, wiki abilities, and repository collaboration policy checks, preparing for hosted `AuthService` implementations in Difflab.
+- `UserService` (`user.ts`) — Git/forge user identity resolution, wiki read/write/publish abilities, and repository branch-protection / `CODEOWNERS` policy inspection (replacing the former ad-hoc governance module and preparing for hosted `AuthService` integrations).
+- `ArticleService` (`article.ts`) — article tree discovery, Markdown/frontmatter reading, directory article CRUD, and tag updates (kept strictly separate from `StoreService`).
+- `MetaService` (`meta.ts`) — colocated `.meta/` initialization, reindexing, learning record creation, and deprecation (kept strictly separate from `StoreService`).
+- `CoreWikiService` (`wiki.ts`), `HistoryService` (`history.ts`), `CoreDraftService` (`draft.ts`), `PublishService` (`publish.ts`), and `SyncService` (`sync.ts`).
+- `createCoreServices(options?)` (`index.ts`) — single DI composition root wiring all services with shared `resolveHome`, `runner`, `forge`, `forgeFactory`, and LogTape `logger`.
 
 ## Requirement
 
 ### Functional
 
-- Construct isolated or shared service graphs via `createCoreServices(options?)` with a single set of DI overrides (`resolveHome`, `runner`, `forge`, `forgeFactory`, `logger`, or custom `config`/`store`/`user` implementations).
-- Validate home `config.json` and repository `diffwiki.yaml` through typed schemas (`parseHomeConfig`, `assertMutableConfigKey`, `validateProjectConfig`) in `diffwiki-core/config`.
-- Centralize home layout paths (`resolveHomePaths`), migrations, `wikis.json` registry persistence, directory articles, and colocated `.meta/` storage behind `StoreService`.
-- Resolve Git/forge user identities (`resolveIdentity`), evaluate wiki read/write/publish abilities (`evaluateAbilities`, `assertCanWrite`), and inspect repository branch-protection / `CODEOWNERS` policy compatibility (`inspectRepositoryPolicies`) through `UserService`.
-- Emit structured LogTape debug events across service boundaries so CLI and E2E harnesses can verify internal transitions through JSONL logs.
+- Construct isolated or shared service graphs via `createCoreServices(options?)` with injectable `resolveHome`, `runner`, `forge`, `forgeFactory`, `logger`, or custom `config`/`store`/`user`/`articles`/`meta` implementations.
+- Keep `StoreService` strictly limited to store layout, bootstrap, registry, and migrations while `ArticleService` and `MetaService` own content and provenance file parsing.
+- Resolve Git/forge user identities (`resolveIdentity`), evaluate wiki abilities (`evaluateAbilities`, `assertCanWrite`), and inspect repository branch-protection / `CODEOWNERS` policies (`inspectRepositoryPolicies`) through `UserService`.
+- Emit structured LogTape debug events across service boundaries for JSONL E2E verification (`createJsonlSink` / `DIFFWIKI_LOG_FORMAT=jsonl`).
 
 ### Non-Functional
 
 - Pluggability: CLI (`apps/diffwiki`), local web UI (`apps/wiki`), and hosted Difflab mount the same service interfaces while swapping auth/forge/storage implementations without changing route or command code.
-- Testability: every service supports deterministic unit and integration tests with stubbed `CommandRunner`, `ForgeAdapter`, and in-memory JSONL log capture.
+- Testability: every service exposes `.default` lazy singletons alongside `.create(overrides?)` for deterministic unit and integration tests.
 
 ## Design
 
@@ -31,26 +30,26 @@ Every service accepts injectable dependencies (custom `runner`, `forge`, `forgeF
 
 ```mermaid
 flowchart TD
-  Container["createCoreServices(options)"] --> Config["ConfigService (config/service.ts + config/schema.ts)"]
-  Container --> Store["StoreService (store/service.ts + store/schema.ts)"]
+  Container["createCoreServices(options)"] --> Config["ConfigService (config/)"]
+  Container --> Store["StoreService (store/)"]
   Container --> User["UserService (services/user.ts)"]
+  Container --> Articles["ArticleService (services/article.ts)"]
+  Container --> Meta["MetaService (services/meta.ts)"]
   Container --> Wiki["CoreWikiService (services/wiki.ts)"]
   Container --> History["HistoryService (services/history.ts)"]
   Container --> Draft["CoreDraftService (services/draft.ts)"]
   Container --> Publish["PublishService (services/publish.ts)"]
   Container --> Sync["SyncService (services/sync.ts)"]
 
+  Store --> Config
   User --> Config
   Wiki --> User
   Draft --> User
   Publish --> User
   Sync --> User
 
-  Config --> TsService["@diffwiki/tsutils/service (defineService)"]
-  Store --> TsService
-  User --> TsService
   User --> Gitx["@diffwiki/tsutils/server/gitx"]
-  Config --> Processx["@diffwiki/tsutils/server/processx"]
+  Container --> TsService["@diffwiki/tsutils/service (defineService)"]
 ```
 
 ### Data and Control Flow
@@ -76,7 +75,7 @@ sequenceDiagram
 #### Composing Services (`diffwiki-core/services`)
 
 ```ts
-import { createJsonlSink, createLibLogger } from '@diffwiki/tsutils/logx';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { createCoreServices } from 'diffwiki-core/services';
 
 const services = createCoreServices({
@@ -87,38 +86,11 @@ const services = createCoreServices({
 const identity = await services.user.resolveIdentity({ repoRoot });
 const abilities = await services.user.evaluateAbilities(entry, { actor: identity.username });
 const policies = await services.user.inspectRepositoryPolicies(entry);
+const tree = await services.articles.listTree(entry.slug);
 const drafts = await services.drafts.list(entry.slug, { fetch: true });
 ```
 
-#### `ConfigService` (`diffwiki-core/config`)
-
-```ts
-interface ConfigServiceDeps extends BaseServiceDeps {
-  readonly resolveHome: () => string;
-  readonly runner: CommandRunner;
-}
-
-const ConfigService: ServiceFactory<ConfigServiceDeps, ConfigServiceApi>;
-function parseHomeConfig(raw: unknown): Config;
-function assertMutableConfigKey(key: string): void;
-function isValidContributionMode(value: unknown): value is ContributionMode;
-function validateProjectConfig(config: ProjectConfig): ConfigValidationResult<ProjectConfig>;
-```
-
-#### `StoreService` (`diffwiki-core/store`)
-
-```ts
-interface StoreServiceDeps extends BaseServiceDeps {
-  readonly resolveHome: () => string;
-}
-
-const StoreService: ServiceFactory<StoreServiceDeps, StoreServiceApi>;
-const WIKI_REGISTRY_VERSION = 2 as const;
-function resolveHomePaths(home?: string): DiffwikiHomePaths;
-function parseWikiRegistry(raw: unknown): WikiRegistry;
-```
-
-#### `UserService` (`diffwiki-core/services`)
+#### `UserService` (`services/user.ts`)
 
 ```ts
 type UserIdentitySource = 'explicit' | 'config' | 'forge' | 'git' | 'os';
@@ -146,7 +118,45 @@ interface UserServiceApi {
 }
 ```
 
-#### Container & Domain Services (`diffwiki-core/services`)
+#### `ArticleService` & `MetaService` (`services/article.ts`, `services/meta.ts`)
+
+```ts
+interface ArticleServiceApi {
+  buildTree(relPaths: string[]): ArticleNode[];
+  listTree(wiki: string, prefix?: string): Promise<ArticleNode[]>;
+  read(wiki: string, slug: string): Promise<ArticleContent>;
+  wikiMeta(wikiDirPath: string): Promise<{ title?: string; audience?: Audience; status?: PublishStatus }>;
+  create(opts: { target: string; body?: string; tags?: string[]; audience?: Audience; status?: PublishStatus }): Promise<Article>;
+  update(target: string, updates: ArticleUpdates): Promise<Article>;
+  updateBody(target: string, body: string): Promise<Article>;
+  setMeta(target: string, patch: Partial<ArticleUpdates>): Promise<Article>;
+  addTags(target: string, tags: string[]): Promise<Article>;
+  removeTags(target: string, tags: string[]): Promise<Article>;
+  setTags(target: string, tags: string[]): Promise<Article>;
+  remove(target: string): Promise<string>;
+}
+
+interface MetaServiceApi {
+  ensureWikiMeta(entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>): Promise<string>;
+  ensureArticleMeta(entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>, articlePath: string): Promise<string>;
+  init(entries: Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]): Promise<MetaResult>;
+  reindex(wikiOrEntries?: string | Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]): Promise<MetaResult>;
+  createRecord(
+    entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
+    target: string | undefined,
+    kind: string,
+    content: string,
+    opts?: CreateMetaRecordOptions,
+  ): Promise<MetaRecordResult>;
+  deprecateRecord(
+    entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
+    recordRelPath: string,
+    opts?: DeprecateMetaOptions,
+  ): Promise<MetaRecordResult>;
+}
+```
+
+#### Container (`services/index.ts`)
 
 ```ts
 interface CoreServicesOptions {
@@ -158,6 +168,21 @@ interface CoreServicesOptions {
   readonly config?: ConfigServiceApi;
   readonly store?: StoreServiceApi;
   readonly user?: UserServiceApi;
+  readonly articles?: ArticleServiceApi;
+  readonly meta?: MetaServiceApi;
+}
+
+interface CoreServices {
+  readonly config: ConfigServiceApi;
+  readonly store: StoreServiceApi;
+  readonly user: UserServiceApi;
+  readonly articles: ArticleServiceApi;
+  readonly meta: MetaServiceApi;
+  readonly wikis: CoreWikiServiceApi;
+  readonly history: HistoryServiceApi;
+  readonly drafts: CoreDraftServiceApi;
+  readonly publish: PublishServiceApi;
+  readonly sync: SyncServiceApi;
 }
 
 function createCoreServices(options?: CoreServicesOptions): CoreServices;
@@ -171,6 +196,8 @@ function createCoreServices(options?: CoreServicesOptions): CoreServices;
 ## References
 
 - [Core Overview](index.md)
+- [`config/`](config.md)
+- [`store/`](store.md)
 - [`@diffwiki/tsutils` Architecture](../tsutils.md)
 - [`app` (`apps/wiki`) Architecture](../app/index.md)
-- Source: `libs/diffwiki-core/src/{config,store,services}/`
+- Source: `libs/diffwiki-core/src/services/`

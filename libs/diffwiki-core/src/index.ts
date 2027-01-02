@@ -1,20 +1,25 @@
 /**
  * diffwiki-core -- public API.
  *
- * Exports state, Git discovery, sync, copy-only migration, article CRUD,
- * rendering, static site builders, linting, metadata, and logging.
- * Search engines live in `diffwiki-search`; link graphs live in `diffwiki-graph`.
+ * Exports modular config (`diffwiki-core/config`), store (`diffwiki-core/store`),
+ * DI domain services (`diffwiki-core/services`), Git sync, drafts, publishing,
+ * version history, article CRUD, rendering, static site builders, linting,
+ * metadata, and logging. Search engines live in `diffwiki-search`; link graphs
+ * live in `diffwiki-graph`; generic utilities live in `@diffwiki/tsutils`.
  *
  * @module
  */
 
-// Core types
+// Core types and errors
 export * from './types';
 export * from './errors';
 
-// Configuration and paths
-export * from './paths';
-export { ensureHome, detectLegacyLayout, type EnsureHomeOptions } from './home';
+// Submodules: config, store, and DI domain services
+export * from './config';
+export * from './store';
+export * from './services';
+
+// Templates and metadata
 export {
   seedTemplates,
   refreshTemplates,
@@ -26,20 +31,14 @@ export {
   type TemplateCategory,
   type RefreshTemplatesOptions,
 } from './templates';
-export * from './migrate';
-export * from './config';
 export * from './meta';
 
-// Registry, wikis, and migration
-export * from './registry';
+// Wikis, repo discovery, policy, sync, drafts, publishing, and history
 export * from './frontmatter';
 export * from './wikis';
-export * from './migrations/first-class-wikis';
-export * from './migrations/article-dirs-and-colocated-meta';
 export * from './articles';
 export * from './repo';
 export * from './project';
-export * from './git';
 export * from './history';
 export * from './worktrees';
 export * from './learning-pr';
@@ -48,11 +47,6 @@ export * from './forge';
 export * from './sync';
 export * from './site';
 export * from './select';
-
-// Modular config, store, and DI services
-export * from './config/index';
-export * from './store/index';
-export * from './services/index';
 
 // Diagnostics
 export { doctor, type DoctorOptions } from './doctor';

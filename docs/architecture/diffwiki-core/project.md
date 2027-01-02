@@ -30,9 +30,9 @@ flowchart LR
   Site["site.ts"] --> Project
   Repo["repo.ts"] --> Project
 
-  Project --> Git["git.ts"]
+  Project --> Git["@diffwiki/tsutils/server/gitx"]
   Project --> Forge["forge.ts (CommandRunner)"]
-  Project --> Migrate["migrate.ts"]
+  Project --> Migrate["store/ (resolveTargetVersion)"]
 ```
 
 ### Data and Control Flow

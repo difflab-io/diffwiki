@@ -1,7 +1,7 @@
 import { readArticle } from './browse';
 import { getConfigValue } from './config';
 import { WikiNotFoundError } from './errors';
-import { wikisDir } from './paths';
+import { wikisDir } from './store';
 import { resolveCwdWiki } from './repo';
 import { assertWikiWritable, findWiki } from './wikis';
 

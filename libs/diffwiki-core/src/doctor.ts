@@ -11,9 +11,14 @@
 
 import fs from 'node:fs/promises';
 import { readConfig } from './config';
-import { detectHomeVersionStatus, resolveTargetVersion, type HomeVersionStatus } from './migrate';
-import { resolveHome, wikisRegistryPath } from './paths';
-import { readRegistry } from './registry';
+import {
+  detectHomeVersionStatus,
+  readRegistry,
+  resolveHome,
+  resolveTargetVersion,
+  wikisRegistryPath,
+  type HomeVersionStatus,
+} from './store';
 import { inspectTemplateDrift } from './templates';
 import type { Diagnostic } from './types';
 

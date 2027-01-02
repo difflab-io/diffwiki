@@ -30,7 +30,7 @@ flowchart LR
 
   Site --> Browse
   Site --> Render["render.ts"]
-  Site --> Git["git.ts (fileTimestamps)"]
+  Site --> Git["@diffwiki/tsutils/server/gitx (fileTimestamps)"]
   Site --> Repo["repo.ts (wikiGitStatus)"]
   Site --> Project["project.ts (readSiteConfig)"]
   Site --> Wikis["wikis.ts"]

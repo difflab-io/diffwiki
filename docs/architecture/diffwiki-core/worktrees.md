@@ -28,9 +28,9 @@ flowchart LR
   Wikis["wikis.ts (isManagedWorktreePath)"] --> WT
   CLI["apps/diffwiki cmd/draft.ts (draft edit)"] --> WT
 
-  WT --> Git["git.ts"]
+  WT --> Git["@diffwiki/tsutils/server/gitx"]
   WT --> Forge["forge.ts (CommandRunner)"]
-  WT --> Paths["paths.ts (wikiWorktreeDir)"]
+  WT --> Paths["store/ (wikiWorktreeDir)"]
 ```
 
 ### Data and Control Flow

@@ -27,12 +27,12 @@
 flowchart LR
   Callers["CLI cmd/wiki.ts / apps/wiki WikiService / core modules"] --> Wikis["wikis.ts"]
   Wikis --> Repo["repo.ts"]
-  Wikis --> Registry["registry.ts"]
+  Wikis --> Registry["store/ (registry, paths)"]
   Wikis --> Project["project.ts"]
   Wikis --> Forge["forge.ts"]
-  Wikis --> Git["git.ts"]
+  Wikis --> Git["@diffwiki/tsutils/server/gitx"]
   Wikis --> Worktrees["worktrees.ts"]
-  Wikis --> Config["config.ts"]
+  Wikis --> Config["config/"]
 ```
 
 ### Data and Control Flow
@@ -44,7 +44,7 @@ flowchart LR
   Worktree -->|"no"| Discover["repo.ts: discoverWikiInRepo()"]
   Discover --> Perm["forge.ts: canPush() + project.ts: readProtectedProjectConfig()"]
   Perm --> Policy["project.ts: evaluateContributionAccess()"]
-  Policy --> Save["registry.ts: registerWiki()"]
+  Policy --> Save["store/: registerWiki() + meta.ts: ensureWikiMeta()"]
 ```
 
 ### Interfaces and Contracts
@@ -113,6 +113,7 @@ function resolveDefaultWiki(explicitSlug?: string): Promise<WikiEntry>;
 ## References
 
 - [Core Overview](index.md)
-- [`repo.ts` & `registry.ts`](repo-and-registry.md)
+- [`repo.ts`](repo.md)
+- [`store/`](store.md)
 - [`project.ts`](project.md)
 - Source: `libs/diffwiki-core/src/wikis.ts`

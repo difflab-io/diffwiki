@@ -25,12 +25,12 @@
 
 ```mermaid
 flowchart LR
-  Callers["CLI cmd/meta.ts, articles.ts, learning-pr.ts, registry.ts"] --> Meta["meta.ts"]
+  Callers["CLI cmd/meta.ts, articles.ts, learning-pr.ts, wikis.ts"] --> Meta["meta.ts"]
   Doctor["doctor.ts + cmd/templates.ts"] --> Tpl["templates.ts"]
   Meta --> Wikis["wikis.ts"]
-  Tpl --> Config["config.ts"]
+  Tpl --> Config["config/"]
   Tpl --> FM["frontmatter.ts"]
-  Tpl --> Paths["paths.ts"]
+  Tpl --> Paths["store/ (templatesDir)"]
 ```
 
 ### Data and Control Flow

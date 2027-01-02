@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { readConfig, writeConfig } from './config';
+import { readConfig, writeConfig } from '../config';
 import { assertHomeCurrent, compareSemver, resolveTargetVersion } from './migrate';
 import {
   legacyCollectionsDir,

@@ -4,16 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isLinkedWorktree, repoId } from '@diffwiki/tsutils/server/gitx';
 import {
   addWiki,
   defaultCommandRunner,
   DirtyWikiCloneError,
   findWikiById,
-  isLinkedWorktree,
   listArticleTree,
   openWikiByUrl,
   removeWiki,
-  repoId,
   resolveCwdWiki,
   WikiAlreadyAddedError,
   wikiGitStatus,

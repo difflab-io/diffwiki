@@ -21,10 +21,10 @@ import {
   type ForgeKind,
 } from './forge';
 import { parseArticle } from './frontmatter';
-import { defaultRemoteBranch, pullFastForward } from './git';
+import { defaultRemoteBranch, GitCommandError, pullFastForward } from '@diffwiki/tsutils/server/gitx';
 import { getLogger } from './logger';
 import { listDrafts } from './learning-pr';
-import { registerWiki } from './registry';
+import { registerWiki } from './store';
 import type { LearningPrInfo, OverlapInfo, WikiEntry } from './types';
 import { assertWikiWritable, checkWikiWritable, findWiki, listWikis, resolveDefaultWiki } from './wikis';
 
@@ -303,7 +303,13 @@ export async function pullWiki(slug: string, opts?: PullOptions): Promise<PullRe
   await assertLinkedRepo(repoRoot, entry.slug, runner);
 
   if (!entry.writable) {
-    const pulled = await pullFastForward(repoRoot, runner);
+    let pulled: { branch: string; updated: boolean };
+    try {
+      pulled = await pullFastForward(repoRoot, runner);
+    } catch (err) {
+      if (err instanceof GitCommandError) throw new DiffwikiError(err.message);
+      throw err;
+    }
     log.debug(
       `fast-forward pulled read-only wiki "${entry.slug}" (branch=${pulled.branch}, updated=${pulled.updated})`,
     );

@@ -35,13 +35,13 @@ import {
   type MigrationStep,
 } from '@diffwiki/tsutils/migrations';
 import { compareSemver, maxSemver, parseSemver, type ParsedSemver } from '@diffwiki/tsutils/semver';
-import { readConfig, writeConfig } from './config';
-import { HomeVersionTooNewError, LegacyMigrationRequiredError } from './errors';
-import { getLogger } from './logger';
+import { readConfig, writeConfig } from '../config';
+import { HomeVersionTooNewError, LegacyMigrationRequiredError } from '../errors';
+import { getLogger } from '../logger';
 import { articleDirsAndColocatedMetaMigration } from './migrations/article-dirs-and-colocated-meta';
 import { firstClassWikisMigration } from './migrations/first-class-wikis';
 import { resolveHome, wikisRegistryPath } from './paths';
-import type { AppliedMigration } from './types';
+import type { AppliedMigration } from '../types';
 
 // types -----------------------------------------------------------------------
 
@@ -324,7 +324,11 @@ function getActiveMigrations(): Migration[] {
 function readPackageVersion(): string {
   try {
     const dir = path.dirname(fileURLToPath(import.meta.url));
-    for (const candidate of [path.join(dir, '..', 'package.json'), path.join(dir, 'package.json')]) {
+    for (const candidate of [
+      path.join(dir, '..', '..', 'package.json'),
+      path.join(dir, '..', 'package.json'),
+      path.join(dir, 'package.json'),
+    ]) {
       try {
         const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as { version?: string };
         if (typeof parsed.version === 'string' && parseSemver(parsed.version)) {

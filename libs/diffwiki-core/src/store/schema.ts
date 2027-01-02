@@ -1,6 +1,6 @@
 /**
  * Storage layout paths and schema validators for `~/.diffwiki` (`wikis.json`,
- * managed clones, managed worktrees, articles, and colocated `.meta/`).
+ * managed clones, managed worktrees, templates, and logs).
  *
  * @module
  */
@@ -17,14 +17,12 @@ import {
   wikiWorktreesDir,
   wikisDir,
   wikisRegistryPath,
-} from '../paths';
-import type { Article, WikiEntry, WikiRegistry } from '../types';
+} from './paths';
+import type { WikiEntry, WikiRegistry } from '../types';
 
 // types -----------------------------------------------------------------------
 
-export type { Article, WikiEntry, WikiRegistry };
-
-export type MetaStorageTier = 'tracked' | 'local';
+export type { WikiEntry, WikiRegistry };
 
 export interface DiffwikiHomePaths {
   readonly home: string;

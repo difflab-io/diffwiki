@@ -28,7 +28,7 @@ flowchart LR
   Pub --> LPR["learning-pr.ts"]
   Pub --> WT["worktrees.ts"]
   Pub --> Forge["forge.ts"]
-  Pub --> Git["git.ts"]
+  Pub --> Git["@diffwiki/tsutils/server/gitx"]
   Pub --> Render["render.ts (extractArticleLinks)"]
   Pub --> Project["project.ts"]
   Pub --> Wikis["wikis.ts"]

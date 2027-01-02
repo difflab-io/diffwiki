@@ -1,21 +1,28 @@
+/**
+ * Schema-v2 `~/.diffwiki/wikis.json` registry persistence.
+ *
+ * Strictly scoped to store registry I/O and version guarding — domain hooks
+ * (such as `.meta/` initialization) live in higher-level services.
+ *
+ * @module
+ */
+
 import fs from 'node:fs/promises';
-import { atomicWriteFile } from './config';
-import { DiffwikiError } from './errors';
-import { ensureWikiMeta } from './meta';
+import { atomicWriteFile } from '@diffwiki/tsutils/server/fsx';
+import type { WikiEntry, WikiRegistry } from '../types';
 import { assertHomeCurrent } from './migrate';
 import { resolveHome, wikisRegistryPath } from './paths';
-import type { WikiEntry, WikiRegistry } from './types';
+import { parseWikiRegistry, WIKI_REGISTRY_VERSION } from './schema';
 
 // api -------------------------------------------------------------------------
 
 export async function readRegistry(home = resolveHome()): Promise<WikiRegistry> {
   await assertHomeCurrent({ home });
   try {
-    const parsed = JSON.parse(await fs.readFile(wikisRegistryPath(home), 'utf8')) as Partial<WikiRegistry>;
-    return { version: 2, wikis: Array.isArray(parsed.wikis) ? parsed.wikis : [] };
+    return parseWikiRegistry(JSON.parse(await fs.readFile(wikisRegistryPath(home), 'utf8')));
   } catch (err) {
     if (isMissing(err)) {
-      return { version: 2, wikis: [] };
+      return { version: WIKI_REGISTRY_VERSION, wikis: [] };
     }
     throw err;
   }
@@ -23,7 +30,10 @@ export async function readRegistry(home = resolveHome()): Promise<WikiRegistry> 
 
 export async function writeRegistry(registry: WikiRegistry, home = resolveHome()): Promise<void> {
   await fs.mkdir(home, { recursive: true });
-  await atomicWriteFile(wikisRegistryPath(home), `${JSON.stringify({ version: 2, wikis: registry.wikis }, null, 2)}\n`);
+  await atomicWriteFile(
+    wikisRegistryPath(home),
+    `${JSON.stringify({ version: WIKI_REGISTRY_VERSION, wikis: registry.wikis }, null, 2)}\n`,
+  );
 }
 
 /** Insert or replace the wiki entry with the same slug. */
@@ -36,19 +46,6 @@ export async function registerWiki(entry: WikiEntry, home = resolveHome()): Prom
     registry.wikis.push(entry);
   }
   await writeRegistry(registry, home);
-  if (!entry.writable) return;
-  try {
-    await fs.access(entry.path);
-  } catch {
-    return;
-  }
-  try {
-    await ensureWikiMeta(entry);
-  } catch (err) {
-    throw new DiffwikiError(
-      `Wiki ${entry.slug} registered, but metadata setup failed: ${String(err)}. Repair with: diffwiki meta init ${entry.slug}`,
-    );
-  }
 }
 
 export async function unregisterWiki(slug: string, home = resolveHome()): Promise<void> {

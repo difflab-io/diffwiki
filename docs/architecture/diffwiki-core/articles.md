@@ -28,7 +28,7 @@ flowchart LR
   Articles --> Wikis["wikis.ts (assertWikiWritable)"]
   Articles --> FM["frontmatter.ts"]
   Articles --> Meta["meta.ts (ensureArticleMeta)"]
-  Articles --> Config["config.ts"]
+  Articles --> Config["config/"]
   Edit --> Browse["browse.ts"]
   Edit --> Config
   Edit --> Wikis

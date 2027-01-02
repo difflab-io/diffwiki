@@ -22,9 +22,9 @@
 
 ```mermaid
 flowchart LR
-  Callers["wikis.ts, sync.ts, learning-pr.ts, publish.ts, governance.ts, git.ts, worktrees.ts, history.ts"] --> Forge["forge.ts"]
+  Callers["wikis.ts, sync.ts, learning-pr.ts, publish.ts, services/user.ts, worktrees.ts, history.ts"] --> Forge["forge.ts"]
   Forge --> GH["GitHubForge (gh CLI / gh api)"]
-  Forge --> Runner["defaultCommandRunner (spawn)"]
+  Forge --> Runner["@diffwiki/tsutils/server/processx (CommandRunner)"]
 ```
 
 ### Interfaces and Contracts

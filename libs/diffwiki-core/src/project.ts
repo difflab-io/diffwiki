@@ -4,9 +4,15 @@ import path from 'node:path';
 import { parse as parseYaml, parseDocument } from 'yaml';
 import { WikiSourceNotFoundError } from './errors';
 import { defaultCommandRunner, type CommandRunner } from './forge';
-import { defaultRemoteBranch, gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from './git';
+import {
+  defaultRemoteBranch,
+  gitToplevel,
+  remoteOriginUrl,
+  repoId,
+  repoRemoteName,
+} from '@diffwiki/tsutils/server/gitx';
 import { slugify } from '@diffwiki/tsutils/slug';
-import { resolveTargetVersion } from './migrate';
+import { resolveTargetVersion } from './store';
 import type {
   ContributionAccessResult,
   ContributionMode,

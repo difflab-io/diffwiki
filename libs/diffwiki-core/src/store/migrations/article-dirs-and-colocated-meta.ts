@@ -3,11 +3,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ChecksumVerificationError, TargetConflictError, pathExists } from '@diffwiki/tsutils/server/fsx';
-import { defaultCommandRunner, type CommandRunner } from '../forge';
-import { getLogger } from '../logger';
-import { ensureWikiMeta, reindexMeta } from '../meta';
+import { defaultCommandRunner, type CommandRunner } from '../../forge';
+import { getLogger } from '../../logger';
+import { ensureWikiMeta, reindexMeta } from '../../meta';
 import type { CopiedFile, Migration, MigrationContext } from '../migrate';
-import type { WikiEntry, WikiRegistry } from '../types';
+import type { WikiEntry, WikiRegistry } from '../../types';
 
 // types -----------------------------------------------------------------------
 

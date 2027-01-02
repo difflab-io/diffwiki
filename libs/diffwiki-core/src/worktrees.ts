@@ -2,9 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DiffwikiError } from './errors';
 import { defaultCommandRunner, type CommandRunner } from './forge';
-import { gitRevParse } from './git';
+import { gitRevParse } from '@diffwiki/tsutils/server/gitx';
 import { getLogger } from './logger';
-import { resolveHome, wikiWorktreeDir, wikiWorktreesDir } from './paths';
+import { resolveHome, wikiWorktreeDir, wikiWorktreesDir } from './store';
 import type { WikiEntry } from './types';
 
 // types -----------------------------------------------------------------------

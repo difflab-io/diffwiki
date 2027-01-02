@@ -26,11 +26,11 @@ flowchart LR
   CLI["apps/diffwiki cmd/sync.ts"] --> Sync["sync.ts"]
   Sync --> LPR["learning-pr.ts (listDrafts)"]
   Sync --> Forge["forge.ts"]
-  Sync --> Git["git.ts"]
+  Sync --> Git["@diffwiki/tsutils/server/gitx"]
   Sync --> Wikis["wikis.ts (assertWikiWritable)"]
-  Sync --> Registry["registry.ts"]
+  Sync --> Registry["store/ (registerWiki)"]
   Sync --> FM["frontmatter.ts"]
-  Sync --> Config["config.ts"]
+  Sync --> Config["config/"]
 ```
 
 ### Data and Control Flow

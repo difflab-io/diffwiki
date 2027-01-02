@@ -48,11 +48,11 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
 ### Libraries
 
 - [`diffwiki-core`](architecture/diffwiki-core/index.md) — core domain library overview and per-module docs:
-  - Modular services, config & store: [`config/`, `store/` & `services/` (`ConfigService`, `StoreService`, `UserService`, `createCoreServices`)](architecture/diffwiki-core/services.md)
+  - Config, store & DI services: [`config/`](architecture/diffwiki-core/config.md), [`store/`](architecture/diffwiki-core/store.md), [`services/` (`UserService`, `ArticleService`, `MetaService`, `createCoreServices`)](architecture/diffwiki-core/services.md)
   - Sync & publishing: [`publish.ts`](architecture/diffwiki-core/publish.md), [`learning-pr.ts`](architecture/diffwiki-core/learning-pr.md), [`sync.ts`](architecture/diffwiki-core/sync.md), [`worktrees.ts`](architecture/diffwiki-core/worktrees.md), [`forge.ts`](architecture/diffwiki-core/forge.md)
-  - History & metadata: [`history.ts`](architecture/diffwiki-core/history.md), [`git.ts`](architecture/diffwiki-core/git.md), [`meta.ts` & `templates.ts`](architecture/diffwiki-core/meta.md)
+  - History & metadata: [`history.ts`](architecture/diffwiki-core/history.md), [`meta.ts` & `templates.ts`](architecture/diffwiki-core/meta.md)
   - Content & rendering: [`render.ts`](architecture/diffwiki-core/render.md), [`site.ts`, `browse.ts` & `select.ts`](architecture/diffwiki-core/site.md), [`articles.ts`, `frontmatter.ts` & `edit.ts`](architecture/diffwiki-core/articles.md), [`lint.ts`](architecture/diffwiki-core/lint.md)
-  - Wikis, policy & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`repo.ts` & `registry.ts`](architecture/diffwiki-core/repo-and-registry.md), [`project.ts`](architecture/diffwiki-core/project.md), [`migrate.ts`](architecture/diffwiki-core/migrate.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md), [`home.ts`, `config.ts`, `paths.ts`, `logger.ts`, `errors.ts`, `types.ts`](architecture/diffwiki-core/home-and-config.md)
+  - Wikis, discovery, policy & foundations: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`repo.ts`](architecture/diffwiki-core/repo.md), [`project.ts`](architecture/diffwiki-core/project.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md), [`errors.ts`, `types.ts` & `logger.ts`](architecture/diffwiki-core/foundations.md)
 - [`diffwiki-search`](architecture/diffwiki-search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
 - [`diffwiki-graph`](architecture/diffwiki-graph/index.md) — server graph construction & precomputed layouts, plus client projection and UI.
 - [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `DiffwikiMark`, `CyclingText`).

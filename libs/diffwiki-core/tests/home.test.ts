@@ -3,9 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HomeVersionTooNewError, LegacyMigrationRequiredError } from '../src/errors';
-import { ensureHome } from '../src/home';
-import { resolveTargetVersion } from '../src/migrate';
-import { resolveHome } from '../src/paths';
+import { ensureHome, resolveHome, resolveTargetVersion } from '../src/store';
 
 let home: string;
 

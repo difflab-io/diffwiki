@@ -1,18 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ChecksumVerificationError } from '@diffwiki/tsutils/server/fsx';
+import { atomicWriteFile, ChecksumVerificationError } from '@diffwiki/tsutils/server/fsx';
 import { stringify as stringifyYaml } from 'yaml';
-import { atomicWriteFile } from '../config';
-import { defaultCommandRunner, tryResolveForge, type CommandRunner, type ForgeAdapter } from '../forge';
-import { defaultRemoteBranch, gitToplevel, remoteOriginUrl } from '../git';
-import { getLogger } from '../logger';
+import { defaultCommandRunner, tryResolveForge, type CommandRunner, type ForgeAdapter } from '../../forge';
+import { defaultRemoteBranch, gitToplevel, remoteOriginUrl } from '@diffwiki/tsutils/server/gitx';
+import { getLogger } from '../../logger';
 import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import { resolveHome } from '../paths';
-import { PROJECT_CONFIG_FILE } from '../project';
-import { computeWikiId, normalizeSubPath } from '../repo';
+import { PROJECT_CONFIG_FILE } from '../../project';
+import { computeWikiId, normalizeSubPath } from '../../repo';
 import { slugify } from '@diffwiki/tsutils/slug';
-import type { Audience, Config, MigrationResult, WikiEntry, WikiRegistry, WikiSource } from '../types';
-import { checkWikiWritable } from '../wikis';
+import type { Audience, Config, MigrationResult, WikiEntry, WikiRegistry, WikiSource } from '../../types';
+import { checkWikiWritable } from '../../wikis';
 
 // types -----------------------------------------------------------------------
 

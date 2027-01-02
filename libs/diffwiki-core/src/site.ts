@@ -1,6 +1,6 @@
 import { listArticleTree, readArticle, wikiMeta } from './browse';
 import { ArticleNotFoundError, WikiNotFoundError } from './errors';
-import { fileTimestamps } from './git';
+import { fileTimestamps } from '@diffwiki/tsutils/server/gitx';
 import { readSiteConfig } from './project';
 import { renderArticle } from './render';
 import { wikiGitStatus } from './repo';

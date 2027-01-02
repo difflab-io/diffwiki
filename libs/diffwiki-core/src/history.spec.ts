@@ -12,7 +12,7 @@ import {
   readPageMetaRecords,
   readPageRevision,
 } from './history';
-import { registerWiki } from './registry';
+import { registerWiki } from './store';
 import type { WikiEntry } from './types';
 
 // fixtures --------------------------------------------------------------------

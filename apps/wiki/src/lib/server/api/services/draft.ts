@@ -1,13 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import type { Logger } from '@logtape/logtape';
 import {
   discardDraftArticle,
   findWiki,
-  gitRevParse,
-  gitShow,
-  invalidateTimestampCache,
   listDrafts,
   parseArticle,
   publishPage,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
 import { clearConfigValue, readConfig } from './config';
 import {
+  DiffwikiError,
   DirtyWikiCloneError,
   InvalidTargetError,
   NoDefaultWikiError,
@@ -24,17 +25,18 @@ import {
   cloneRepo,
   defaultRemoteBranch,
   ensureGitRepo,
+  GitCommandError,
   isLinkedWorktree,
   isRepoDirtyOrUnpushed,
   pullFastForward,
   remoteOriginUrl,
   repoRemoteName,
-} from './git';
+} from '@diffwiki/tsutils/server/gitx';
 import { getLogger } from './logger';
-import { wikiDir, wikiRepoDir } from './paths';
+import { ensureWikiMeta } from './meta';
 import { evaluateContributionAccess, PROJECT_CONFIG_FILE, readProtectedProjectConfig } from './project';
-import { readRegistry, registerWiki, unregisterWiki } from './registry';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
+import { readRegistry, registerWiki, unregisterWiki, wikiDir, wikiRepoDir } from './store';
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';
 import { isManagedWorktreePath } from './worktrees';
@@ -320,7 +322,7 @@ export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
     writableCheckedAt: new Date().toISOString(),
     createdAt: new Date().toISOString(),
   };
-  await registerWiki(entry);
+  await registerWikiWithMeta(entry);
   log.debug(`initialized local wiki "${entry.slug}" at ${entry.path} (writable=${entry.writable})`);
   return entry;
 }
@@ -355,7 +357,7 @@ export async function refreshWiki(slug?: string, opts?: RefreshWikiOptions): Pro
       writable,
       writableCheckedAt: new Date().toISOString(),
     };
-    await registerWiki(next);
+    await registerWikiWithMeta(next);
     updated.push(next);
   }
   return updated;
@@ -406,6 +408,23 @@ export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cw
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function registerWikiWithMeta(entry: WikiEntry): Promise<void> {
+  await registerWiki(entry);
+  if (!entry.writable) return;
+  try {
+    await fs.access(entry.path);
+  } catch {
+    return;
+  }
+  try {
+    await ensureWikiMeta(entry);
+  } catch (err) {
+    throw new DiffwikiError(
+      `Wiki ${entry.slug} registered, but metadata setup failed: ${String(err)}. Repair with: diffwiki meta init ${entry.slug}`,
+    );
+  }
+}
 
 async function requireWiki(slug: string): Promise<WikiEntry> {
   const entry = await findWiki(slug);
@@ -467,7 +486,7 @@ async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<Wi
     ...(opts.audience ? { audience: opts.audience } : {}),
     createdAt: new Date().toISOString(),
   };
-  await registerWiki(entry);
+  await registerWikiWithMeta(entry);
   log.debug(
     `added local wiki "${entry.slug}" via ${discovered.detectedVia} (${entry.path}, writable=${entry.writable})`,
   );
@@ -492,7 +511,12 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
 
   let cloned = false;
   try {
-    await cloneRepo(parsed.remoteUrl, destRepo, runner);
+    try {
+      await cloneRepo(parsed.remoteUrl, destRepo, runner);
+    } catch (err) {
+      if (err instanceof GitCommandError) throw new DiffwikiError(err.message);
+      throw err;
+    }
     cloned = true;
     const discovered = await discoverWikiInRepo(destRepo, subPath, parsed.remoteUrl);
     const id = await computeWikiId(destRepo, discovered.subPath);
@@ -526,7 +550,7 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
       ...(opts.audience ? { audience: opts.audience } : {}),
       createdAt: new Date().toISOString(),
     };
-    await registerWiki(entry);
+    await registerWikiWithMeta(entry);
     log.debug(
       `added remote wiki "${entry.slug}" from ${parsed.remoteUrl} via ${discovered.detectedVia} (writable=${entry.writable})`,
     );

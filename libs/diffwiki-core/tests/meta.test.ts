@@ -213,6 +213,7 @@ describe('given colocated .meta/ roots', () => {
   it('when index refresh fails during createMetaRecord, then the record stays on disk and reindexMeta repairs it', async () => {
     // Arrange
     const entry = await seedWiki('notes');
+    await fs.mkdir(colocatedMetaDir(entry.path), { recursive: true });
     const index = path.join(colocatedMetaDir(entry.path), 'META.md');
     await fs.writeFile(index, '# Sources\n<!-- diffwiki:meta:start -->\n');
 

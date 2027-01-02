@@ -6,7 +6,7 @@ import { parseDocument } from 'yaml';
 import { InvalidTargetError, WikiNotFoundError } from './errors';
 import { defaultCommandRunner, type CommandRunner } from './forge';
 import { parseArticle } from './frontmatter';
-import { gitLsTree, gitRevParse, gitShow } from './git';
+import { gitLsTree, gitRevParse, gitShow } from '@diffwiki/tsutils/server/gitx';
 import { getLogger } from './logger';
 import { renderArticle } from './render';
 import type {

@@ -1,12 +1,12 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { currentBranch } from '@diffwiki/tsutils/server/gitx';
 import type { Logger } from '@logtape/logtape';
 import {
   buildNavTree,
   buildSiteConfig,
   buildWikis,
-  currentBranch,
   findWiki,
   InvalidTargetError,
   LegacyMigrationRequiredError,

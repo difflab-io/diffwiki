@@ -18,7 +18,7 @@ import {
   type ForgeChangeRequestSummary,
 } from './forge';
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
-import { gitRevParse, invalidateTimestampCache } from './git';
+import { gitRevParse, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { getLogger } from './logger';
 import { mirrorSavedArticle } from './meta';
 import { readProtectedProjectConfig } from './project';

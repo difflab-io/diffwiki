@@ -26,7 +26,7 @@
 ```mermaid
 flowchart LR
   Callers["CLI cmd/article.ts / apps/wiki WikiService & DraftService"] --> History["history.ts"]
-  History --> Git["git.ts (gitShow, gitLsTree, gitRevParse)"]
+  History --> Git["@diffwiki/tsutils/server/gitx (gitShow, gitLsTree, gitRevParse)"]
   History --> Render["render.ts (renderArticle)"]
   History --> FM["frontmatter.ts (parseArticle)"]
   History --> Wikis["wikis.ts (findWiki)"]
@@ -39,7 +39,7 @@ flowchart LR
 sequenceDiagram
   participant Caller as CLI / WikiService
   participant Hist as history.ts
-  participant Git as git.ts
+  participant Git as tsutils/server/gitx
   participant Render as render.ts
 
   Caller->>Hist: readPageRevision(wiki, slug, sha)
@@ -122,6 +122,6 @@ function readPageAtRef(wiki: string, slug: string, ref: string, opts?: ReadPageA
 ## References
 
 - [Core Overview](index.md)
-- [`git.ts`](git.md)
+- [`@diffwiki/tsutils/server/gitx`](../tsutils.md)
 - [`render.ts`](render.md)
 - Source: `libs/diffwiki-core/src/history.ts`

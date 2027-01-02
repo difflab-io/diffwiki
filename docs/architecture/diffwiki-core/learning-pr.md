@@ -27,12 +27,12 @@ flowchart LR
   Callers["CLI cmd/draft.ts & cmd/sync.ts / apps/wiki DraftService / publish.ts / sync.ts"] --> LPR["learning-pr.ts"]
   LPR --> WT["worktrees.ts"]
   LPR --> Forge["forge.ts"]
-  LPR --> Git["git.ts"]
+  LPR --> Git["@diffwiki/tsutils/server/gitx"]
   LPR --> Meta["meta.ts"]
   LPR --> Project["project.ts"]
   LPR --> Wikis["wikis.ts"]
   LPR --> FM["frontmatter.ts"]
-  LPR --> Config["config.ts"]
+  LPR --> Config["config/"]
 ```
 
 ### Data and Control Flow

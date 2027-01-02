@@ -14,7 +14,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readConfig, writeConfig } from './config';
 import { parseFrontmatter } from './frontmatter';
-import { templatesDir } from './paths';
+import { templatesDir } from './store';
 import type { AssetBaseline, AssetRefreshResult } from './types';
 
 // types -----------------------------------------------------------------------
