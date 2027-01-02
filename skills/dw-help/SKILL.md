@@ -40,7 +40,7 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki templates init` | Seed templates to `~/.diffwiki/templates/` |
    | `diffwiki templates refresh` | Refresh unmodified bundled templates while keeping user overrides |
    | `diffwiki update` | Upgrade the CLI, run pending migrations, restart stale UI servers, and refresh templates/skills (`--skip-install`, `--migrate-only`, `--check`) |
-   | `diffwiki meta` | Capture and reindex raw source records under `~/.diffwiki/wikis/<slug>/meta/` |
+   | `diffwiki meta` | Capture and reindex provenance records in colocated `<slug>/.meta/` directories |
    | `diffwiki context` | Manage recall context (`context.wikis` in `diffwiki.yaml`) |
    | `diffwiki lint` | Check entries against template rules (`-w current\|all\|<slugs>`) |
    | `diffwiki config` | Read and write global configuration (`defaultWiki`, `defaultSearch`, `editor`, `showSystem`) |

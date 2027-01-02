@@ -17,6 +17,11 @@ description = "Run CLI E2E specs"
 depends = ["install", "//apps/diffwiki:build", "//libs/diffwiki-graph:build", "//libs/diffwiki-search:build"]
 run = "bun run test"
 
+[tasks."test:live"]
+description = "Run GitHub-backed CLI E2E specs against live DIFFWIKI_E2E_REPO"
+depends = ["install", "//apps/diffwiki:build", "//libs/diffwiki-core:build", "//libs/diffwiki-graph:build", "//libs/diffwiki-search:build"]
+run = "DIFFWIKI_LIVE_E2E=1 bunx vitest run rulesets-and-meta.e2e.test.ts learning-pr-and-publish.e2e.test.ts"
+
 [tasks.lint]
 description = "Lint and typecheck e2e/cli specs"
 depends = ["install", "//libs/diffwiki-core:build", "//libs/diffwiki-graph:build", "//libs/diffwiki-search:build"]
@@ -28,13 +33,13 @@ depends = ["install"]
 run = "bun run lint:fix"
 
 [tasks.format]
-description = "Format e2e/cli files"
+description = "Format e2e/cli and e2e/common files"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --write "e2e/cli/**/*.ts"'
+run = 'bunx prettier --write "e2e/cli/**/*.ts" "e2e/common/**/*.{mjs,d.mts}"'
 
 [tasks."format:check"]
-description = "Check formatting for e2e/cli"
+description = "Check formatting for e2e/cli and e2e/common"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --check "e2e/cli/**/*.ts"'
+run = 'bunx prettier --check "e2e/cli/**/*.ts" "e2e/common/**/*.{mjs,d.mts}"'

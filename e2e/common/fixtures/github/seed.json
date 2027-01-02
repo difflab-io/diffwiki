@@ -1,0 +1,9 @@
+{
+  "files": {
+    ".github/CODEOWNERS": "* @skapoor81\nrecipes/** @skapoor81\n",
+    ".gitignore": "**/.meta/attachments/\n**/.meta/local/\n/meta/\n/qmd/\n/stripped/\n/plugins/\n/logs/\n/ui.json\n/dist/\n/dist-site/\n/build/\n/.output/\n/.tanstack/\n/.vite/\n",
+    "diffwiki.yaml": "title: diffwiki-e2e\npath: .\ncontributions:\n  mode: contributors-only\nlearning:\n  branchPrefix: learning/\n  topics:\n    recipes:\n      - recipes/**\n    styleguide:\n      - styleguide/**\n",
+    "index.md": "---\ntitle: diffwiki-e2e\ntags: [index]\n---\n\n# diffwiki-e2e\n\nGitHub E2E verification wiki fixture.\n",
+    "recipes/setup/index.md": "---\ntitle: Setup Guide\ntags: [recipe]\n---\n\n# Setup Guide\n\nSeed article on main for history and read-only checks.\n"
+  }
+}

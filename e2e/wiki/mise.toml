@@ -9,7 +9,7 @@ run = 'echo "Workspace dependencies installed"'
 
 [tasks.build]
 description = "Typecheck e2e/wiki specs"
-depends = ["install"]
+depends = ["install", "//libs/diffwiki-core:build"]
 run = "bunx tsc --noEmit"
 
 [tasks."install-browsers"]
@@ -22,6 +22,11 @@ description = "Run all Playwright BDD E2E specs"
 depends = ["//apps/diffwiki:build", "//apps/wiki:build", "build", "install-browsers"]
 run = "bun run test"
 
+[tasks."test:live"]
+description = "Run GitHub-backed web sync Playwright E2E spec against live DIFFWIKI_E2E_REPO"
+depends = ["//apps/diffwiki:build", "//apps/wiki:build", "build", "install-browsers"]
+run = "DIFFWIKI_LIVE_E2E=1 bunx playwright test live-sync.spec.ts"
+
 [tasks.smoke]
 description = "Run fast @smoke Playwright BDD specs"
 depends = ["//apps/diffwiki:build", "//apps/wiki:build", "build", "install-browsers"]
@@ -29,7 +34,7 @@ run = "bun run smoke"
 
 [tasks.lint]
 description = "Lint and typecheck e2e/wiki specs"
-depends = ["install"]
+depends = ["install", "//libs/diffwiki-core:build"]
 run = "bun run lint"
 
 [tasks.format]

@@ -11,10 +11,12 @@ Select distinct, high-value nuggets supported by actual quotations, code, comman
 - **Human review & plan feedback priority:** Treat human reviewer comments (made directly on forge PRs/MRs, in `.difflab/reviews/*/REVIEW.md`, or in `.difflab/plans/*/revisions/*.md` `## Feedback`) and explicit user corrections in the session as highest-priority signal for what the user values and wants corrected in future work. Exclude AI-generated review comments.
 - Do not infer unstated root causes or fabricate claims. If support is missing, skip the candidate or flag it for `dw-remember --research`.
 
-## 2. Route to writable wikis and topic folders
-Use `dw-remember` routing (`references/routing.md` in `dw-remember`):
-- Route each candidate to a **writable** wiki (`writable: true`) and organize reusable topics as nested folders (`<wiki>/<topic>/<subtopic>`) — e.g. `personal/react/tanstack`, `personal/python/pydantic`, `personal/typescript/vitest`.
-- Never target a read-only wiki (`writable: false`).
+## 2. Route using real wiki taxonomy and cross-cutting analysis
+Read and follow `references/taxonomy-routing.md` (vendored locally in this skill — never assume a fixed folder structure or use legacy `diffwiki collection list`):
+1. Discover writable wikis (`diffwiki list --json`) and repo context (`diffwiki context show`). Never target `writable: false`.
+2. Inspect each candidate writable wiki's real folder tree (`find "<wiki-path>" -maxdepth 3 -type d -not -path '*/.*' | sort`), relevant `index.md` topic indexes, existing articles (`diffwiki search query "" -w <wiki> --engine native --json`), and open drafts (`diffwiki draft list <wiki> --json`).
+3. Route by **conceptual domain** rather than surface CLI keywords. Prefer existing matching folders over inventing new top-level buckets; label any genuinely new folder `(new folder)`.
+4. **Detect cross-cutting overlap:** When a learning spans multiple domains (for example, `gh/` CLI mechanics + `testing/verifiability/` evidence publishing + `agent-behavior/` PR reporting rules), do not force it silently into one flat bucket. Either propose **split-and-link pairs** (separate focused drafts with `## See Also` cross-links) or propose the primary conceptual folder alongside explicit `Cross-link:` / `Alt:` destinations in the candidate table.
 
 ## 3. Dedupe via `dw-recall` and open learning PRs
 For each candidate:
@@ -29,15 +31,16 @@ Before drafting any templates or calling `dw-remember`, check whether auto-draft
 
 ```text
 Proposed learning candidates:
-  #  Action  Target Wiki Path         Scope                   Shape              Title — Summary (Source)
-  1  CREATE  personal/react/tanstack  --personal              recipe             Query Invalidation — Invalidate query keys after mutations (session msg #14)
-  2  UPDATE  team/python/pydantic     --learning python       recipe-with-steps  Custom Validators — Validate cross-field constraints in v2 (.difflab/reviews/...)
-  3  CREATE  personal/ai/agents       --personal              guide              Diagram-First Plans — Prefer Mermaid diagrams over prose (.difflab/plans/.../revisions/1.md)
+  #   Action  Target Wiki Path                 Scope              Shape              Cross-Cutting / Alternates                             Title — Summary (Source)
+  1a  CREATE  personal/gh                      --personal         recipe             Split-pair w/ 1b; Alt: personal/testing/verifiability  PR Media Attach & Artifacts API — Upload images via gh CLI and PR Artifacts API (session msg #14)
+  1b  CREATE  personal/testing/verifiability   --personal         guide              Split-pair w/ 1a; Cross-link: personal/agent-behavior  Publishing PR Verification Reports — Embed screenshots and provenance in PR evidence (.difflab/reviews/...)
+  2   UPDATE  team/python/pydantic             --learning python  recipe-with-steps  None (matches existing team/python/pydantic)           Custom Validators — Validate cross-field constraints in v2 (.difflab/reviews/...)
+  3   CREATE  personal/agent-behavior          --personal         guide              Alt: personal/agent-skills                             Diagram-First Plans — Prefer Mermaid diagrams over prose (.difflab/plans/.../revisions/1.md)
 ```
 
 Ask the user to:
-1. **Select** one or more candidates (e.g. `1, 3`, `all`, or `none`),
-2. **Adjust** any proposed target wiki/folder path or draft scope (`--personal` vs `--learning <topic>`) if desired, and
+1. **Select** one or more candidates (e.g. `1a, 1b, 3`, `all`, or `none`),
+2. **Adjust** any proposed target wiki/folder path, cross-cutting split vs single-article placement, or draft scope (`--personal` vs `--learning <topic>`), and
 3. **Propose additional specific topics** they want captured from the session.
 
 Wait for the user's reply. If the user adds custom topics or changes a target path, incorporate those selections before proceeding.

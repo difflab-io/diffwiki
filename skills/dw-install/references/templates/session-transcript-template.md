@@ -1,11 +1,11 @@
 ---
 shape: session-transcript
-purpose: dw-learn capture into the hidden transcripts collection (not linted).
+purpose: dw-learn capture into the hidden transcripts wiki (not linted).
 ---
 <!-- SESSION TRANSCRIPT. Summarizes the session while verbatim raw harness logs,
 session artifacts, and .difflab review/plan files are stored in colocated
 `.meta/local/` via `diffwiki meta new "transcripts:<project>/<file>" --template session-summary --title "<title>"`.
-Goes into the hidden `transcripts` collection with `--audience system`; NOT linted
+Goes into the hidden `transcripts` wiki with `--audience system`; NOT linted
 as a knowledge entry. Do not invent dialogue, causes, preferences, or lessons.
 Title (passed to the CLI) is "<project>/<date>-<short-id>"; tags are
 [transcript, <tool>, <project>]. Do not write frontmatter — the CLI owns it. -->

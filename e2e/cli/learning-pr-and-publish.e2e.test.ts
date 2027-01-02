@@ -12,24 +12,22 @@ import {
   type WikiEntry,
 } from 'diffwiki-core';
 import {
-  cleanupLiveRunContext,
-  createLiveRunContext,
+  cleanupGitHubRunContext,
+  createGitHubRunContext,
   runCmd,
   runCmdChecked,
   writeLiveArtifact,
-  type LiveRunContext,
-} from './helpers';
+  type GitHubRunContext,
+} from '../common/github-fixture.mjs';
 
 // fixtures --------------------------------------------------------------------
 
-let ctx: LiveRunContext;
+let ctx: GitHubRunContext;
 let entry: WikiEntry;
 let publishedCleanupSlug: string | undefined;
-const prevHome = process.env.DIFFWIKI_HOME;
 
 beforeAll(async () => {
-  ctx = await createLiveRunContext('phase4');
-  process.env.DIFFWIKI_HOME = ctx.homeDir;
+  ctx = await createGitHubRunContext('phase4');
   entry = await addWiki({ target: ctx.repo, slug: 'live-lpr' });
   await runCmdChecked('git', ['config', 'user.name', 'diffwiki-e2e'], { cwd: entry.repoRoot });
   await runCmdChecked('git', ['config', 'user.email', 'diffwiki-e2e@users.noreply.github.com'], {
@@ -40,7 +38,7 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     // Clean up any test article published to main during live publish test so diffwiki-e2e main stays spotless.
-    if (ctx && publishedCleanupSlug && entry) {
+    if (ctx && ctx.isLive && publishedCleanupSlug && entry) {
       const cleanupDir = path.join(ctx.workDir, 'cleanup-main');
       await runCmdChecked('git', ['clone', '-b', 'main', ctx.remoteUrl, cleanupDir]);
       await runCmdChecked('git', ['config', 'user.name', 'diffwiki-e2e'], { cwd: cleanupDir });
@@ -59,15 +57,13 @@ afterAll(async () => {
       }
     }
   } finally {
-    if (prevHome === undefined) delete process.env.DIFFWIKI_HOME;
-    else process.env.DIFFWIKI_HOME = prevHome;
-    if (ctx) await cleanupLiveRunContext(ctx);
+    if (ctx) await cleanupGitHubRunContext(ctx);
   }
 }, 90_000);
 
 // e2e -------------------------------------------------------------------------
 
-describe('given a contributor collaborating on a live GitHub wiki repository', () => {
+describe('given a contributor collaborating on a GitHub wiki repository', () => {
   let topic: string;
   let branch: string;
   let prNumber: number;
@@ -92,7 +88,7 @@ describe('given a contributor collaborating on a live GitHub wiki repository', (
     prNumber = first.prNumber!;
     ctx.createdPrNumbers.add(prNumber);
 
-    // Simulate a human collaborator editing the same live learning/<topic> branch directly
+    // Simulate a human collaborator editing the same learning/<topic> branch directly
     const humanDir = path.join(ctx.workDir, 'human-clone');
     await runCmdChecked('git', ['clone', '-b', branch, ctx.remoteUrl, humanDir]);
     await runCmdChecked('git', ['config', 'user.name', 'Human Reviewer'], { cwd: humanDir });
@@ -137,7 +133,10 @@ describe('given a contributor collaborating on a live GitHub wiki repository', (
       files: Array<{ path: string }>;
     };
 
-    await writeLiveArtifact('phase3-rolling-pr.json', `${JSON.stringify(prJson, null, 2)}\n`);
+    await writeLiveArtifact(
+      'phase3-rolling-pr.json',
+      `${JSON.stringify({ mode: ctx.isLive ? 'live' : 'recorded', ...prJson }, null, 2)}\n`,
+    );
 
     // Assert
     expect(second.pushed).toBe(true);
@@ -173,14 +172,15 @@ describe('given a contributor collaborating on a live GitHub wiki repository', (
       message: `docs(e2e): single-page publish ${slugToPublish}`,
     });
 
-    // GitHub recomputes PR diffs asynchronously after a merge commit is pushed; poll briefly until updated.
+    // GitHub recomputes PR diffs asynchronously after a merge commit is pushed; poll briefly in live mode.
     let afterView: { number: number; url: string; state: string; files: Array<{ path: string }> } = {
       number: prNumber,
       url: '',
       state: 'OPEN',
       files: [],
     };
-    for (let attempt = 0; attempt < 10; attempt++) {
+    const maxAttempts = ctx.isLive ? 10 : 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       afterView = JSON.parse(
         (
           await runCmdChecked(
@@ -196,7 +196,7 @@ describe('given a contributor collaborating on a live GitHub wiki repository', (
 
     await writeLiveArtifact(
       'phase4-single-page-publish.json',
-      `${JSON.stringify({ published, learningPrFilesBefore: beforeView.files.map((f) => f.path), learningPrFilesAfter: afterView.files.map((f) => f.path) }, null, 2)}\n`,
+      `${JSON.stringify({ mode: ctx.isLive ? 'live' : 'recorded', published, learningPrFilesBefore: beforeView.files.map((f) => f.path), learningPrFilesAfter: afterView.files.map((f) => f.path) }, null, 2)}\n`,
     );
 
     // Assert
@@ -225,7 +225,7 @@ describe('given a contributor collaborating on a live GitHub wiki repository', (
     const prJson = JSON.parse(prView.stdout) as { number: number; url: string; state: string; files: unknown[] };
     await writeLiveArtifact(
       'phase3-discard-close.json',
-      `${JSON.stringify({ discards: [d1, d2], prAfter: prJson }, null, 2)}\n`,
+      `${JSON.stringify({ mode: ctx.isLive ? 'live' : 'recorded', discards: [d1, d2], prAfter: prJson }, null, 2)}\n`,
     );
 
     // Assert
