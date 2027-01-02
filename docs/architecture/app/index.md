@@ -49,7 +49,7 @@ flowchart TD
 - `src/lib/data-source.ts`: compile-time `IS_STATIC` switch choosing between live `/api/*` fetches and pre-generated `_data/*.json` files.
 - `src/lib/server/api/app.ts`: composes Hono routes, logging/error middleware, optional hosted `authMiddleware`, and service instances via `createApiApp(options)`.
 - `src/lib/server/api/services/{wiki,draft,search,health}.ts`: injectable service classes wrapping `diffwiki-core`, `diffwiki-graph/server`, and `diffwiki-search` with scoped LogTape loggers.
-- `src/lib/components/`: Svelte 5 UI components (`ArticleBody.svelte` with Shiki-to-`CodeBlock` hydration and `file:lines` label absorption, `VersionHistoryDrawer.svelte`, `MetaProvenanceView.svelte`, `KnowledgeGraph.svelte`, `AppShell`).
+- `src/lib/components/`: Svelte 5 UI components (`ArticleBody.svelte` with Shiki-to-`CodeBlock` hydration and `file:lines` label absorption, lazy-loaded `ArticleEditor.svelte` wrapping `@diffwiki/ui`'s `HtmdEditor` with frontmatter controls and 409 conflict recovery, `RenameWikiDialog.svelte`, `VersionHistoryDrawer.svelte`, `KnowledgeGraph.svelte`, `AppShell`).
 
 ### Data and Control Flow
 
@@ -123,8 +123,9 @@ interface ApiAppOptions {
 ```http
 GET  /api/health                       -> 200 { ok, state, detectedVersion, targetVersion, pendingMigrations }
 GET  /api/wikis                        -> 200 WikiInfo[]
-POST /api/wikis/open                   -> { url, subPath? } -> 200 { wiki, created } (403 in static mode)
-POST /api/wikis/:slug/refresh          -> 200 WikiInfo[] (403 in static mode, 404 if unknown)
+POST  /api/wikis/open                  -> { url, subPath? } -> 200 { wiki, created } (403 in static mode)
+POST  /api/wikis/:slug/refresh         -> 200 WikiInfo (403 in static mode, 404 if unknown)
+PATCH /api/wikis/:slug                 -> { title, syncConfig? } -> 200 WikiInfo (400 empty, 403 static/read-only sync, 404 unknown)
 GET  /api/nav-tree                     -> 200 WikiTree[]
 GET  /api/graph                        -> 200 LinkGraph
 GET  /api/site                         -> 200 SiteConfig
@@ -146,7 +147,7 @@ GET  /api/doc/:wiki/*/meta/artifacts/* -> ?rev=&scope=&topic=&pr=&branch= -> bin
 ```http
 GET    /api/drafts/:wiki               -> ?scope=&topic=&fetch= -> 200 DraftListResult
 GET    /api/drafts/:wiki/*             -> ?scope=&topic=&pr=&branch= -> 200 DraftPageSnapshot
-PUT    /api/drafts/:wiki/*             -> { title?, body, tags?, selector?, baseSha?, message? } -> 200 | 403 | 409
+PUT    /api/drafts/:wiki/*             -> { title?, body, tags?, audience?, status?, selector?, baseSha?, message? } -> 200 SaveDraftResponse | 403 | 409
 DELETE /api/drafts/:wiki/*             -> ?scope=&topic=&pr=&branch= -> 200 DiscardResult
 POST   /api/drafts/:wiki/*/publish     -> { selector?, message? } -> 200 PublishPageResult
 ```

@@ -128,11 +128,11 @@ interface WithErrorsOptions {
 ##### Wikis & Migrations (`wiki.ts`, `migrate.ts`)
 
 ```bash
-diffwiki list | add | init | remove | refresh | edit
+diffwiki list | add | init | rename | remove | refresh | edit
 diffwiki migrate [--target <dir>] [--dry-run] [--json]
 ```
 
-Delegates to `diffwiki-core` (`wikis.ts`, `migrate.ts`).
+Delegates to `diffwiki-core` (`wikis.ts`, `migrate.ts`). `diffwiki rename <slug> --title <name> [--sync-config] [--json]` updates a wiki's display title without changing its stable slug or clone path.
 
 ##### Drafts & Publishing (`draft.ts`)
 

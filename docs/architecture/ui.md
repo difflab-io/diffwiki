@@ -8,7 +8,7 @@
 
 ### Functional
 
-- Provide domain-agnostic Svelte 5 primitives for Diffwiki navigation and visualization: `DiffwikiMark`, `Breadcrumbs`, `NavTree`, `TableOfContents`, `CyclingText`, and `ForceGraph`.
+- Provide domain-agnostic Svelte 5 primitives for Diffwiki navigation, visualization, and editing: `DiffwikiMark`, `Breadcrumbs`, `NavTree`, `TableOfContents`, `CyclingText`, `ForceGraph`, and `HtmdEditor` (with synchronous `parseHtmd`/`serializeHtmd` Markdown round-tripping).
 - Accept custom Svelte 5 `Snippet` slots (`link`, `badge`, `trailing`) on navigational primitives (`Breadcrumbs`, `NavTree`) so host apps inject their own router anchors, base-path prefixing, and domain badges without coupling `@diffwiki/ui` to SvelteKit.
 - Support controlled tree expansion (`expandedIds`, `onToggleExpand`) in `NavTree` so host apps persist expanded state across route changes.
 - Render interactive pan/zoom/selection SVG knowledge graphs in `ForceGraph` with optional precomputed `(x, y)` coordinates, hidden virtual tag anchors (`hidden: true`), programmatic viewport reorientation (`reorientTarget`), and settled position reporting (`onLayoutSettled`).
@@ -32,6 +32,7 @@ flowchart TD
   UI --> TOC["TableOfContents<br/>nested heading/record outline"]
   UI --> Cycle["CyclingText<br/>rotating placeholder/tagline"]
   UI --> Graph["ForceGraph<br/>interactive SVG force-graph canvas"]
+  UI --> Editor["HtmdEditor + htmd.ts<br/>TipTap v3 graphical & source Markdown editor"]
 
   Tree --> Helical["@cloudvoyant/helical-svelte & @cloudvoyant/helical-ui"]
   Crumbs --> Helical
@@ -39,6 +40,8 @@ flowchart TD
   Cycle --> Helical
   Graph --> Helical
   Graph --> D3["d3-force / d3-zoom / d3-selection"]
+  Editor --> Helical
+  Editor --> TipTap["@tiptap/* v3 + marked"]
 ```
 
 - `diffwiki-mark/`: brand SVG logo inheriting theme colors via `currentColor`, `--primary`, and `--background`.
@@ -47,6 +50,7 @@ flowchart TD
 - `table-of-contents/`: renders nested `TocItem[]` (`value`, `label`, `depth`) with active-section tracking for both article headings and `/meta` provenance record outlines.
 - `cycling-text/`: cycles through `phrases` on a configurable `intervalMs` timer.
 - `force-graph/`: presentational SVG graph renderer supporting pre-settled `(x, y)` coordinates, hidden O(E) proximity anchors, zoom/pan, node focus/selection/hover callbacks, and `reorientTarget` camera transitions.
+- `editor/`: domain-free TipTap v3 + `marked` HTMD codec (`parseHtmd`, `serializeHtmd`, `HtmdUnparsedBlock`, `HtmdReferenceDefinition`) and `HtmdEditor.svelte` graphical editor with formatting toolbar, GFM tables, task lists, Mermaid/code block preservation, and Visual/Markdown source switching.
 
 ### Data and Control Flow
 
@@ -144,6 +148,9 @@ Accepts `{ phrases: readonly string[]; intervalMs?: number; class?: string }`. C
 
 ##### `ForceGraph`
 Accepts `ForceGraphProps` (`nodes`, `edges`, `focus`, `selected`, `hovered`, `reorientTarget`, `width`, `height`, `labels`, `interactive`, `recenterSignal`, and node/layout callbacks). Renders interactive pan/zoom/selection SVG knowledge graphs.
+
+##### `HtmdEditor`, `parseHtmd`, `serializeHtmd`
+Accepts `HtmdEditorProps` (`markdown`, `mode`, `allowVisualMode`, `visualDisabledReason`, `placeholder`, `readonly`, `onchange`, `onmodechange`, `onsave`, `class`). `parseHtmd(markdown)` and `serializeHtmd(doc)` synchronously round-trip GFM Markdown (headings, inline marks, links, tables, task lists, fenced code/Mermaid blocks, and lossless `htmdUnparsedBlock` raw HTML).
 
 ## Implementation
 

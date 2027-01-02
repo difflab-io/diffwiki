@@ -118,7 +118,7 @@
       </Badge>
     {/if}
 
-    {#if live}
+    {#if live && !workspace.editing}
       {#if hasLeadingTools}
         <span class="mx-1 h-4 w-px bg-border" aria-hidden="true"></span>
       {/if}
