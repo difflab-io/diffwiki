@@ -11,9 +11,8 @@ import path from 'node:path';
 import type { Dirent } from 'node:fs';
 import { WikiNotFoundError } from './errors';
 import { parseArticle, type ParsedArticle } from './frontmatter';
-import { resolveCwdWiki } from './repo';
 import type { WikiEntry } from './types';
-import { listWikis } from './wikis';
+import { listWikis, resolveCwdWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
 

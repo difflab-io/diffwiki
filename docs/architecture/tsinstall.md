@@ -8,16 +8,16 @@
 
 ### Functional
 
-- FR1: Detect how a running TypeScript CLI script was installed (`npm-global`, `pnpm-global`, `bun-global`, `workspace-local`, or `npx-ephemeral`).
-- FR2: Scan `PATH` and common Node/Bun version-manager directories (`mise`, `nvm`, `volta`, `bun`, Homebrew) to report installed binary paths, resolved versions, and conflicts.
-- FR3: Install or upgrade a global package through the detected package manager (`npm`, `pnpm`, `bun`) and run `mise reshim` when `mise` is available.
-- FR4: Re-execute a newly installed CLI binary and parse its structured JSON report.
+- Detect how a running TypeScript CLI script was installed (`npm-global`, `pnpm-global`, `bun-global`, `workspace-local`, or `npx-ephemeral`).
+- Scan `PATH` and common Node/Bun version-manager directories (`mise`, `nvm`, `volta`, `bun`, Homebrew) to report installed binary paths, resolved versions, and conflicts.
+- Install or upgrade a global package through the detected package manager (`npm`, `pnpm`, `bun`) and run `mise reshim` when `mise` is available.
+- Re-execute a newly installed CLI binary and parse its structured JSON report.
 
 ### Non-Functional
 
-- NFR1: Fast shim version probing by reading `../package.json` in parallel before falling back to `<bin> --version`.
-- NFR2: Strictly private (`"private": true`); bundled into `apps/diffwiki` via `tsup` `noExternal` so published packages carry no private dependency.
-- NFR3: Zero diffwiki domain coupling; all package names and binary names are parameters.
+- Fast shim version probing by reading `../package.json` in parallel before falling back to `<bin> --version`.
+- Strictly private (`"private": true`); bundled into `apps/diffwiki` via `tsup` `noExternal` so published packages carry no private dependency.
+- Zero diffwiki domain coupling; all package names and binary names are parameters.
 
 ## Design
 
@@ -43,12 +43,56 @@ During `diffwiki update`, `apps/diffwiki` calls `installGlobalPackage`, resolves
 
 ### Interfaces and Contracts
 
-- `InstallMethod`, `ShimEntry`, `ShimReport`, `DetectShimsOptions`, `InstallPackageOptions`, `InstallPackageResult`.
-- `detectInstallMethod(execScriptPath?, workspaceMarker?)`
-- `buildInstallCommand(method, pkgName, target?)`
-- `detectBinaryShims(binName, opts?)`
-- `installGlobalPackage(opts)`
-- `reExecJsonBinary<T>(binPath, args)`
+```ts
+import {
+  detectBinaryShims,
+  detectInstallMethod,
+  installGlobalPackage,
+  reExecJsonBinary,
+} from '@diffwiki/tsinstall';
+
+const method = detectInstallMethod(process.argv[1]);
+const installed = await installGlobalPackage({ method, packageName: 'diffwiki', target: 'latest' });
+const shims = await detectBinaryShims('diffwiki', { scanOnlyPath: true });
+if (installed.ran && shims.activePath) {
+  const report = await reExecJsonBinary<{ ok: boolean }>(shims.activePath, ['update', '--skip-install', '--json']);
+}
+```
+
+#### Core Types
+
+```ts
+type InstallMethod = 'npm-global' | 'pnpm-global' | 'bun-global' | 'workspace-local' | 'npx-ephemeral';
+
+interface ShimEntry {
+  path: string;
+  realPath: string;
+  version?: string;
+  source: string;
+}
+
+interface ShimReport {
+  activePath?: string;
+  installations: ShimEntry[];
+  conflicts: ShimEntry[];
+}
+```
+
+#### Public Exports (`@diffwiki/tsinstall`, Node only)
+
+```ts
+function detectInstallMethod(execScriptPath?: string, workspaceMarker?: string): InstallMethod;
+function buildInstallCommand(method: InstallMethod, pkgName: string, target?: string): { cmd: string; args: string[] } | null;
+function detectBinaryShims(binName: string, opts?: DetectShimsOptions): Promise<ShimReport>;
+function installGlobalPackage(opts: InstallPackageOptions): Promise<InstallPackageResult>;
+function reExecJsonBinary<T>(binPath: string, args: string[]): Promise<T>;
+```
+
+- `detectInstallMethod` classifies how the active CLI script was installed.
+- `buildInstallCommand` returns the package-manager install argv for `method`.
+- `detectBinaryShims` scans `PATH` and version-manager dirs (`mise`, `nvm`, `volta`, `bun`, Homebrew) for installed shims and conflicts.
+- `installGlobalPackage` runs the global upgrade (or dry-run) and invokes `mise reshim` when present.
+- `reExecJsonBinary` executes an upgraded binary and parses its JSON stdout.
 
 ## Implementation
 

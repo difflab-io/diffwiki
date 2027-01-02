@@ -35,6 +35,20 @@ export interface RenderContext {
    * the wiki segment resolves cleanly. Defaults to `DIFFWIKI_BASE`.
    */
   base?: string;
+  /**
+   * When rendering a `.meta/records/*.md` provenance record, set to the sibling
+   * record IDs rendered on the same `/meta` page so `./<id>.md` resolves to
+   * `#meta-<id>`, `../artifacts/<file>` resolves to the artifact API route, and
+   * unroutable `.meta/` / local file paths render as inline code instead of
+   * broken 404 article links.
+   */
+  metaRecordIds?: ReadonlySet<string>;
+  /**
+   * Optional query string (e.g. `?rev=abc1234` or `?draft=personal`) appended
+   * to rewritten `.meta/artifacts/` URLs so historical revs and draft lenses
+   * serve the matching commit's artifacts.
+   */
+  metaArtifactQuery?: string;
 }
 
 /** The result of rendering an article body to HTML. */
@@ -110,6 +124,15 @@ const shikiProcessor = unified()
     langAlias: LANG_ALIASES,
     defaultLanguage: 'plaintext',
     fallbackLanguage: 'plaintext',
+    transformers: [
+      {
+        pre(node) {
+          if (this.options.lang) {
+            node.properties['data-lang'] = this.options.lang;
+          }
+        },
+      },
+    ],
   })
   .freeze();
 
@@ -120,11 +143,103 @@ function isNonRelativeHref(href: string): boolean {
   return /^[a-z][a-z0-9+.-]*:/i.test(href);
 }
 
+function encodePathSegments(relPath: string): string {
+  return relPath
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+function resolveMetaArtifactUrl(pathPart: string, ctx: RenderContext): string | null {
+  const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
+  const recordDir = slugDir === '.' ? '.meta/records' : `${slugDir}/.meta/records`;
+  const normalized = path.posix.normalize(path.posix.join(recordDir, pathPart));
+  const artifactsPrefix = slugDir === '.' ? '.meta/artifacts/' : `${slugDir}/.meta/artifacts/`;
+  if (!normalized.startsWith(artifactsPrefix)) return null;
+  const relArtifact = normalized.slice(artifactsPrefix.length);
+  if (!relArtifact || relArtifact.startsWith('..') || relArtifact.split('/').some((s) => s === '.' || s === '..')) {
+    return null;
+  }
+  const baseRaw = (ctx.base ?? process.env.DIFFWIKI_BASE ?? '').replace(/\/+$/, '');
+  const slugSegs = ctx.slug ? `/${encodePathSegments(ctx.slug)}` : '';
+  const query = ctx.metaArtifactQuery ?? '';
+  return `${baseRaw}/api/doc/${encodeURIComponent(ctx.wiki)}${slugSegs}/meta/artifacts/${encodePathSegments(relArtifact)}${query}`;
+}
+
+function isUnroutableMetaPath(rawPath: string, normalized: string): boolean {
+  if (rawPath.includes('.meta/') || rawPath.startsWith('.meta/')) return true;
+  if (rawPath.startsWith('../attachments/') || rawPath.startsWith('../local/')) return true;
+  if (normalized.startsWith('..')) return true;
+  return false;
+}
+
+function convertAnchorToCode(node: Element): void {
+  node.tagName = 'code';
+  node.properties = { className: ['meta-unlinked-ref'] };
+}
+
+function rewriteMetaRelativeLink(node: Element, pathPart: string, suffix: string, ctx: RenderContext): boolean {
+  if (!ctx.metaRecordIds) return false;
+  const artifactUrl = resolveMetaArtifactUrl(pathPart, ctx);
+  if (artifactUrl) {
+    node.properties = { ...node.properties, href: `${artifactUrl}${suffix}` };
+    return true;
+  }
+  const siblingMatch = /^(?:\.\/)?([^/]+)\.md$/i.exec(pathPart);
+  if (siblingMatch) {
+    const stem = siblingMatch[1];
+    if (!/^(index|readme)$/i.test(stem)) {
+      if (ctx.metaRecordIds.has(stem)) {
+        node.properties = { ...node.properties, href: `#meta-${stem}` };
+      } else {
+        convertAnchorToCode(node);
+      }
+      return true;
+    }
+  }
+  const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
+  const recordDir = slugDir === '.' ? '.meta/records' : `${slugDir}/.meta/records`;
+  const normalized = path.posix.normalize(path.posix.join(recordDir, pathPart));
+  if (isUnroutableMetaPath(pathPart, normalized) || normalized.includes('/.meta/') || normalized.startsWith('.meta/')) {
+    convertAnchorToCode(node);
+    return true;
+  }
+  const resolved = normalized
+    .replace(/\.(mdx?)$/i, '')
+    .replace(/(^|\/)(index|readme)$/i, '$1')
+    .replace(/\/+$/, '')
+    .replace(/^\/+/, '');
+  node.properties = {
+    ...node.properties,
+    href: `/${ctx.wiki}${resolved ? `/${resolved}` : ''}${suffix}`,
+  };
+  return true;
+}
+
+function rewriteMetaMediaNode(node: Element, ctx: RenderContext): void {
+  if (!ctx.metaRecordIds) return;
+  if (node.tagName !== 'img' && node.tagName !== 'video' && node.tagName !== 'source') return;
+  const raw = node.properties?.src;
+  if (typeof raw !== 'string' || isNonRelativeHref(raw)) return;
+  const pathPart = raw.replace(/[#?].*$/, '');
+  const artifactUrl = resolveMetaArtifactUrl(pathPart, ctx);
+  if (!artifactUrl) return;
+  node.properties = {
+    ...node.properties,
+    src: artifactUrl,
+    ...(node.tagName === 'img' ? { loading: 'lazy' } : {}),
+  };
+}
+
 function rehypeRewriteLinks(ctx: RenderContext) {
   const slugDir = ctx.isIndex ? ctx.slug || '.' : path.posix.dirname(ctx.slug || '.');
   return (tree: Root) => {
     visit(tree, 'element', (node: Element) => {
-      if (node.tagName !== 'a') return;
+      if (node.tagName !== 'a') {
+        rewriteMetaMediaNode(node, ctx);
+        return;
+      }
       const raw = node.properties?.href;
       if (typeof raw !== 'string' || isNonRelativeHref(raw)) return;
 
@@ -132,6 +247,8 @@ function rehypeRewriteLinks(ctx: RenderContext) {
       const suffix = suffixMatch ? suffixMatch[0] : '';
       const pathPart = suffix ? raw.slice(0, raw.length - suffix.length) : raw;
       if (pathPart === '') return;
+
+      if (rewriteMetaRelativeLink(node, pathPart, suffix, ctx)) return;
 
       const joined = path.posix.join(slugDir === '.' ? '' : slugDir, pathPart);
       const normalized = path.posix.normalize(joined);

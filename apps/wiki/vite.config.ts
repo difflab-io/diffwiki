@@ -13,7 +13,12 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(appPkg.version),
   },
   optimizeDeps: {
-    exclude: ['diffwiki-core'],
+    exclude: ['diffwiki-core', 'shiki'],
+  },
+  server: {
+    watch: {
+      ignored: ['**/.tmp/**'],
+    },
   },
   ssr: {
     noExternal: [/^@diffwiki\//, /^diffwiki-search/, /^diffwiki-graph/],

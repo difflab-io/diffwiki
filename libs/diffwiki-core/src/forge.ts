@@ -1,27 +1,23 @@
-import { execFile } from 'node:child_process';
+import { defaultCommandRunner, type CommandOutput, type CommandRunner } from '@diffwiki/tsutils/server/processx';
 import { DiffwikiError, ForgeUnavailableError, InvalidTargetError, UnsupportedForgeError } from './errors';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 
 // types -----------------------------------------------------------------------
 
 export type ForgeKind = 'github' | 'gitlab';
-
-export interface CommandOutput {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type CommandRunner = (
-  cmd: string,
-  args: string[],
-  opts?: { cwd?: string; env?: NodeJS.ProcessEnv },
-) => Promise<CommandOutput>;
+export type { CommandOutput, CommandRunner };
 
 export interface ForgeChangeRequest {
   number: number;
   url: string;
   conflictFree: boolean;
+}
+
+export interface ForgeChangeRequestSummary extends ForgeChangeRequest {
+  headBranch: string;
+  baseBranch: string;
+  title: string;
+  updatedAt?: string;
 }
 
 export interface ForgeAdapter {
@@ -32,6 +28,7 @@ export interface ForgeAdapter {
   canPush(): Promise<boolean>;
   resolveDefaultUser(): Promise<string | undefined>;
   findOpenChangeRequest(opts: { headBranch: string; baseBranch: string }): Promise<ForgeChangeRequest | null>;
+  listOpenChangeRequests(opts: { headPrefix?: string; baseBranch: string }): Promise<ForgeChangeRequestSummary[]>;
   createChangeRequest(opts: {
     headBranch: string;
     baseBranch: string;
@@ -40,6 +37,8 @@ export interface ForgeAdapter {
   }): Promise<ForgeChangeRequest>;
   updateChangeRequest(opts: { number: number; title?: string; body?: string }): Promise<void>;
   squashMergeChangeRequest(opts: { number: number }): Promise<void>;
+  closeChangeRequest(opts: { number: number; deleteBranch?: boolean }): Promise<void>;
+  ensureFork?(): Promise<{ remoteUrl: string; owner: string }>;
 }
 
 export interface ParsedGitHubRemote {
@@ -67,33 +66,9 @@ export interface ParseGitUrlOptions {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('forge');
+const log = createLibLogger('diffwiki', 'forge');
 
-export const defaultCommandRunner: CommandRunner = (cmd, args, opts) =>
-  new Promise((resolve) => {
-    execFile(
-      cmd,
-      args,
-      {
-        cwd: opts?.cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts?.env },
-        maxBuffer: 16 * 1024 * 1024,
-      },
-      (err, stdout, stderr) => {
-        if (!err) {
-          resolve({ exitCode: 0, stdout: String(stdout), stderr: String(stderr) });
-          return;
-        }
-        const errno = err as NodeJS.ErrnoException & { code?: number | string };
-        const exitCode = typeof errno.code === 'number' ? errno.code : errno.code === 'ENOENT' ? 127 : 1;
-        resolve({
-          exitCode,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr || err.message),
-        });
-      },
-    );
-  });
+export { defaultCommandRunner };
 
 export class GitHubForge implements ForgeAdapter {
   readonly kind = 'github' as const;
@@ -185,6 +160,50 @@ export class GitHubForge implements ForgeAdapter {
     return { number: pr.number, url: pr.url, conflictFree };
   }
 
+  async listOpenChangeRequests(opts: {
+    headPrefix?: string;
+    baseBranch: string;
+  }): Promise<ForgeChangeRequestSummary[]> {
+    const res = await this.runner('gh', [
+      'pr',
+      'list',
+      '-R',
+      this.repoSlug,
+      '--base',
+      opts.baseBranch,
+      '--state',
+      'open',
+      '--json',
+      'number,url,headRefName,baseRefName,title,mergeable,mergeStateStatus,updatedAt',
+      '--limit',
+      '100',
+    ]);
+    if (res.exitCode !== 0) {
+      throw new DiffwikiError(`gh pr list failed: ${(res.stderr || res.stdout).trim()}`);
+    }
+    const items = JSON.parse(res.stdout.trim() || '[]') as Array<{
+      number: number;
+      url: string;
+      headRefName: string;
+      baseRefName: string;
+      title: string;
+      mergeable?: string;
+      mergeStateStatus?: string;
+      updatedAt?: string;
+    }>;
+    return items
+      .filter((pr) => !opts.headPrefix || pr.headRefName.startsWith(opts.headPrefix))
+      .map((pr) => ({
+        number: pr.number,
+        url: pr.url,
+        headBranch: pr.headRefName,
+        baseBranch: pr.baseRefName,
+        title: pr.title,
+        conflictFree: pr.mergeable !== 'CONFLICTING' && pr.mergeStateStatus !== 'DIRTY',
+        ...(pr.updatedAt ? { updatedAt: pr.updatedAt } : {}),
+      }));
+  }
+
   async createChangeRequest(opts: {
     headBranch: string;
     baseBranch: string;
@@ -244,6 +263,31 @@ export class GitHubForge implements ForgeAdapter {
     if (res.exitCode !== 0) {
       throw new DiffwikiError(`gh pr merge failed: ${(res.stderr || res.stdout).trim()}`);
     }
+  }
+
+  async closeChangeRequest(opts: { number: number; deleteBranch?: boolean }): Promise<void> {
+    const args = ['pr', 'close', String(opts.number), '-R', this.repoSlug];
+    if (opts.deleteBranch) args.push('--delete-branch');
+    const res = await this.runner('gh', args);
+    if (res.exitCode !== 0) {
+      throw new DiffwikiError(`gh pr close failed: ${(res.stderr || res.stdout).trim()}`);
+    }
+  }
+
+  async ensureFork(): Promise<{ remoteUrl: string; owner: string }> {
+    const user = await this.resolveDefaultUser();
+    if (!user) {
+      throw new ForgeUnavailableError('GitHub (gh)', 'unable to determine authenticated GitHub user for fork');
+    }
+    const check = await this.runner('gh', ['api', `repos/${user}/${this.repo}`, '--jq', '.clone_url']);
+    if (check.exitCode === 0 && check.stdout.trim()) {
+      return { remoteUrl: check.stdout.trim(), owner: user };
+    }
+    const forked = await this.runner('gh', ['repo', 'fork', this.repoSlug, '--clone=false']);
+    if (forked.exitCode !== 0) {
+      throw new DiffwikiError(`gh repo fork failed: ${(forked.stderr || forked.stdout).trim()}`);
+    }
+    return { remoteUrl: `https://${this.host}/${user}/${this.repo}.git`, owner: user };
   }
 }
 

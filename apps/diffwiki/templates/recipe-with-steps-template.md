@@ -19,19 +19,17 @@ Authoring rules:
   - Default to public audience and draft status unless user specifies otherwise
 -->
 
+```yaml
 ---
-
 title: TITLE
 tags:
-
-- recipe
-- TAG1
-- TAG2
-- ...
-  audience: public
-  status: draft
-
+  - recipe
+  - TAG1
+  - TAG2
+audience: public
+status: draft
 ---
+```
 
 Write two to four sentences of intro prose. State what the recipe accomplishes end-to-end, utilizing concrete tools and commands a reader would search for. Mention adjacent phrasings when possible so vector search hits from alternative wording.
 
@@ -73,4 +71,4 @@ One-sentence goal.
 <!-- Do not omit even if references are also inline -->
 
 - [<Name>](url) — <one-line reason (optional)>
-- [<Related recipe>](../<collection>/<slug>.md) — <one-line reason (optional)>
+- [<Related recipe>](../../<topic>/<slug>/index.md) — <one-line reason (optional)>

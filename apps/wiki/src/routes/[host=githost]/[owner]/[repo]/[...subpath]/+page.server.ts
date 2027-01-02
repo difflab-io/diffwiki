@@ -1,7 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { IS_STATIC } from '$lib/data-source';
 import { withBase } from '$lib/paths';
-import { classifyOpenWikiError, openRemoteWiki } from '$lib/server/wikis';
+import { classifyOpenWikiError, isRemoteAutoCloneAllowed, openRemoteWiki } from '$lib/server/wikis';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params }) => {
@@ -11,6 +11,10 @@ export const load: PageServerLoad = async ({ params }) => {
 
   const repoUrl = `https://${params.host}/${params.owner}/${params.repo}`;
   const subPath = params.subpath?.trim() ? params.subpath.trim() : undefined;
+
+  if (!(await isRemoteAutoCloneAllowed(repoUrl))) {
+    error(403, 'Remote repository auto-cloning is disabled by host policy');
+  }
 
   let slug: string;
   try {

@@ -3,9 +3,10 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import { platform } from 'node:os';
 import path from 'node:path';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { safeRealpath } from '@diffwiki/tsutils/server/fsx';
 import { waitForHttp } from '@diffwiki/tsutils/server/netx';
-import { atomicWriteFile, getLogger, resolveHome, type HomeVersionStatus } from 'diffwiki-core';
+import { atomicWriteFile, resolveHome, type HomeVersionStatus } from 'diffwiki-core';
 import { resolveAppLaunch, type AppLaunch } from './app';
 import { version as cliVersion } from './version';
 
@@ -66,7 +67,7 @@ export interface UiReconcileResult {
 // api -------------------------------------------------------------------------
 
 const DEFAULT_PORT = 4321;
-const log = getLogger('ui-server');
+const log = createLibLogger('diffwiki', 'ui-server');
 
 export async function readState(): Promise<UiState | undefined> {
   try {

@@ -3,6 +3,7 @@ import { registerArticleCommands } from './article';
 import { registerConfigCommands } from './config';
 import { registerContextCommands } from './context';
 import { registerDoctorCommands } from './doctor';
+import { registerDraftCommands } from './draft';
 import { registerLintCommands } from './lint';
 import { registerMetaCommands } from './meta';
 import { registerMigrateCommands } from './migrate';
@@ -21,6 +22,7 @@ export function registerCommands(program: Command): void {
   registerWikiCommands(program);
   registerSyncCommands(program);
   registerArticleCommands(program);
+  registerDraftCommands(program);
   registerTagsCommands(program);
   registerSearchCommands(program);
   registerSiteCommands(program);

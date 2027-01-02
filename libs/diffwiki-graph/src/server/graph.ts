@@ -41,6 +41,7 @@ interface RawGraphData {
 /** Clear the memoised whole-wiki graph and server layout cache (tests; live-reload invalidation). */
 export function invalidateLinkGraph(): void {
   cached = undefined;
+  inFlight = undefined;
   clearServerLayoutCache();
 }
 
@@ -51,8 +52,15 @@ export function invalidateLinkGraph(): void {
  */
 export async function buildLinkGraph(): Promise<LinkGraph> {
   if (cached) return cached;
-  cached = await computeGraph({ staticMode: false, showSystem: true });
-  return cached;
+  inFlight ??= computeGraph({ staticMode: false, showSystem: true })
+    .then((graph) => {
+      cached = graph;
+      return graph;
+    })
+    .finally(() => {
+      inFlight = undefined;
+    });
+  return inFlight;
 }
 
 /**
@@ -71,6 +79,7 @@ export async function buildPublishableGraph(opts: PublishableGraphOptions = {}):
 // helpers ---------------------------------------------------------------------
 
 let cached: LinkGraph | undefined;
+let inFlight: Promise<LinkGraph> | undefined;
 
 function tagId(tag: string): string {
   return `tag:${tag}`;

@@ -1,9 +1,13 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileTimestamps, gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from '@diffwiki/tsutils/server/gitx';
+import { slugify } from '@diffwiki/tsutils/slug';
 import { listArticleTree, readArticle, wikiMeta } from './browse';
-import { ArticleNotFoundError, WikiNotFoundError } from './errors';
-import { fileTimestamps } from './git';
-import { readSiteConfig } from './project';
+import { readProjectConfig, readSiteConfig } from './config';
+import { ArticleNotFoundError, WikiNotFoundError, WikiSourceNotFoundError } from './errors';
 import { renderArticle } from './render';
-import { wikiGitStatus } from './repo';
+import { resolveTargetVersion } from './store';
 import type {
   ArticleNode,
   ListingEntry,
@@ -15,7 +19,23 @@ import type {
   WikiInfo,
   WikiTree,
 } from './types';
-import { listWikis } from './wikis';
+import { listWikis, wikiGitStatus } from './wikis';
+
+// types -----------------------------------------------------------------------
+
+export interface WikiSelection {
+  /** Include globs; when empty/undefined, every candidate wiki is included. */
+  filter?: string[];
+  /** Exclude globs, applied after the filter. */
+  exclude?: string[];
+}
+
+export interface WikiSelectionResult {
+  /** Wiki slugs to keep, in the input order. */
+  included: string[];
+  /** Human-readable problems (unmatched pattern, empty result). Empty => OK. */
+  errors: string[];
+}
 
 // api -------------------------------------------------------------------------
 
@@ -137,6 +157,109 @@ export async function buildSiteConfig(): Promise<SiteConfig> {
   }
 }
 
+/**
+ * Resolve `diffwiki.yaml` in `dir` into a single `WikiEntry` for `site preview`
+ * and `site export --project`. Returns undefined when `diffwiki.yaml` is absent.
+ */
+export async function resolveProjectWiki(dir: string): Promise<WikiEntry | undefined> {
+  const config = await readProjectConfig(dir);
+  if (!config) return undefined;
+  const absDir = path.resolve(dir);
+  const contentPath = path.resolve(absDir, config.path);
+  const repoRoot = (await gitToplevel(absDir)) ?? absDir;
+  const subPath = path.relative(repoRoot, contentPath).split(path.sep).join('/') || '.';
+  const rawName = (await repoRemoteName(repoRoot)) ?? path.basename(absDir);
+  const slug = slugify(rawName) || 'wiki';
+  const remoteUrl = await remoteOriginUrl(repoRoot);
+  const baseId = (await repoId(repoRoot)) ?? `path:${repoRoot}`;
+  return {
+    id: `${baseId}#${subPath}`,
+    slug,
+    ...(config.title ? { title: config.title } : {}),
+    source: {
+      kind: remoteUrl ? 'remote' : 'local',
+      ...(remoteUrl ? { remoteUrl } : {}),
+    },
+    path: contentPath,
+    repoRoot,
+    subPath,
+    managed: false,
+    writable: true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Create a throwaway DIFFWIKI_HOME seeded with a `wikis.json` (version 2) built
+ * from the repo's single-path `diffwiki.yaml` (or `docs/` fallback).
+ * Callers own cleanup (`fs.rm(home, ...)`).
+ */
+export async function seedProjectHome(dir: string): Promise<{ home: string; wiki: WikiEntry }> {
+  const absDir = path.resolve(dir);
+  let wiki = await resolveProjectWiki(absDir);
+  if (!wiki) {
+    const docsDir = path.join(absDir, 'docs');
+    if (!(await isDirectory(docsDir))) {
+      throw new WikiSourceNotFoundError(absDir);
+    }
+    const repoRoot = (await gitToplevel(absDir)) ?? absDir;
+    const subPath = path.relative(repoRoot, docsDir).split(path.sep).join('/') || 'docs';
+    const rawName = (await repoRemoteName(repoRoot)) ?? path.basename(absDir);
+    const slug = slugify(rawName) || 'wiki';
+    const remoteUrl = await remoteOriginUrl(repoRoot);
+    const baseId = (await repoId(repoRoot)) ?? `path:${repoRoot}`;
+    wiki = {
+      id: `${baseId}#${subPath}`,
+      slug,
+      source: { kind: remoteUrl ? 'remote' : 'local', ...(remoteUrl ? { remoteUrl } : {}) },
+      path: docsDir,
+      repoRoot,
+      subPath,
+      managed: false,
+      writable: true,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-project-'));
+  await fs.writeFile(
+    path.join(home, 'wikis.json'),
+    `${JSON.stringify({ version: 2, wikis: [wiki] }, null, 2)}\n`,
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(home, 'config.json'),
+    `${JSON.stringify({ defaultWiki: wiki.slug, version: resolveTargetVersion() }, null, 2)}\n`,
+    'utf8',
+  );
+  return { home, wiki };
+}
+
+/**
+ * Resolve which wiki slugs to keep for `diffwiki site export` given
+ * `--filter` / `--exclude` glob patterns. Pure (no I/O).
+ */
+export function resolveWikiSelection(all: string[], sel: WikiSelection = {}): WikiSelectionResult {
+  const filter = sel.filter ?? [];
+  const exclude = sel.exclude ?? [];
+  const errors: string[] = [];
+
+  for (const p of filter) {
+    if (!all.some((n) => globToRegExp(p).test(n))) errors.push(`--filter "${p}" matched no wikis`);
+  }
+  for (const p of exclude) {
+    if (!all.some((n) => globToRegExp(p).test(n))) errors.push(`--exclude "${p}" matched no wikis`);
+  }
+
+  let included = filter.length > 0 ? all.filter((n) => matchesAny(n, filter)) : [...all];
+  included = included.filter((n) => !matchesAny(n, exclude));
+
+  const hasSelectionFlags = filter.length > 0 || exclude.length > 0;
+  if (included.length === 0 && hasSelectionFlags && errors.length === 0) {
+    errors.push('no wikis left to export after applying --filter/--exclude');
+  }
+  return { included, errors };
+}
+
 // helpers ---------------------------------------------------------------------
 
 const isStatic = (): boolean => process.env.DIFFWIKI_STATIC === '1';
@@ -176,4 +299,24 @@ function findNode(nodes: ArticleNode[], slug: string): ArticleNode | undefined {
     }
   }
   return undefined;
+}
+
+async function isDirectory(target: string): Promise<boolean> {
+  try {
+    return (await fs.stat(target)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function globToRegExp(glob: string): RegExp {
+  const escaped = glob
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`);
+}
+
+function matchesAny(name: string, patterns: string[]): boolean {
+  return patterns.some((p) => globToRegExp(p).test(name));
 }

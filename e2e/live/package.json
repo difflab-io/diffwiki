@@ -1,0 +1,17 @@
+{
+  "name": "@diffwiki/e2e-live",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint . --no-error-on-unmatched-pattern && tsc --noEmit",
+    "lint:fix": "eslint . --no-error-on-unmatched-pattern --fix"
+  },
+  "dependencies": {
+    "diffwiki-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}

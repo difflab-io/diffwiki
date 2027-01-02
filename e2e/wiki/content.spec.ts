@@ -165,6 +165,7 @@ test.describe('Content route (/[wiki]/[...slug])', () => {
       await page.setViewportSize({ width: 1500, height: 900 });
       const aside = page.locator('aside[aria-label="Page context"]');
       await aside.waitFor({ state: 'visible' });
+      await aside.locator('svg[aria-label="Knowledge graph"]').waitFor({ state: 'visible' });
       const before = await aside.boundingBox();
 
       // Act

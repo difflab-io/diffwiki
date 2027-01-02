@@ -1,5 +1,6 @@
 /**
- * Process extension utilities: subprocess execution and PATH command checks.
+ * Process extension utilities: subprocess execution, injectable command runners,
+ * and PATH command checks.
  *
  * @module
  */
@@ -21,9 +22,51 @@ export interface CommandResult {
   stderr: string;
 }
 
+export interface CommandOutput {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type CommandRunner = (
+  cmd: string,
+  args: string[],
+  opts?: { cwd?: string; env?: NodeJS.ProcessEnv },
+) => Promise<CommandOutput>;
+
 // api -------------------------------------------------------------------------
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * Non-throwing shell-free command runner capturing `{ exitCode, stdout, stderr }`
+ * with `GIT_TERMINAL_PROMPT=0` so automated callers never hang on interactive prompts.
+ */
+export const defaultCommandRunner: CommandRunner = (cmd, args, opts) =>
+  new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      {
+        cwd: opts?.cwd,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts?.env },
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ exitCode: 0, stdout: String(stdout), stderr: String(stderr) });
+          return;
+        }
+        const errno = err as NodeJS.ErrnoException & { code?: number | string };
+        const exitCode = typeof errno.code === 'number' ? errno.code : errno.code === 'ENOENT' ? 127 : 1;
+        resolve({
+          exitCode,
+          stdout: String(stdout ?? ''),
+          stderr: String(stderr || err.message),
+        });
+      },
+    );
+  });
 
 /** Execute a command without invoking a shell and return captured stdout/stderr. */
 export async function runCommand(

@@ -817,7 +817,9 @@ describe('CLI e2e: v1 -> v2 zero-data-loss migration', () => {
         await expect(fs.access(path.join(managedRepo, 'intro.md'))).rejects.toThrow();
         const status = await git(managedRepo, ['status', '--porcelain', '-uall']);
         expect(status).toContain('wip/index.md');
-        expect(status).not.toContain('.meta');
+        expect(status).toContain('guide/setup/.meta/records/20261201-note.md');
+        expect(status).not.toContain('.meta/attachments/');
+        expect(status).not.toContain('.meta/local/');
         const gitLog = await git(managedRepo, ['log', '-1', '--pretty=%s']);
         expect(gitLog).toContain('chore(migrate)');
       });

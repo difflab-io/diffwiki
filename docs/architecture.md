@@ -1,71 +1,66 @@
 # Architecture
 
-> diffwiki is a git-native knowledge base. Each wiki maps directly to one Git repository (or a subdirectory inside one), backed by a Premise/Bun workspace, a Commander CLI, subprocess search plugins, and a SvelteKit 2 + Svelte 5 web UI.
+> Diffwiki is a Git-native knowledge base (Apache-2.0). Each wiki maps directly to one Git repository (or a subdirectory inside one), powered by a Premise/Bun workspace, a Commander CLI, modular search & graph libraries, and a SvelteKit 2 + Svelte 5 web app with an embedded Hono API.
 
 ## Overview
 
-Every remembered wiki is recorded in `~/.diffwiki/wikis.json` (schema version 2) as a `WikiEntry` (`id`, `slug`, `source`, `path`, `repoRoot`, `subPath`, `managed`, `writable`). Managed remote clones and per-wiki source metadata live under `~/.diffwiki/wikis/<slug>/{repo,meta}`. Topics are plain nested folders inside a wiki rather than separate wikis. `DIFFWIKI_HOME` overrides `~/.diffwiki` for test isolation.
+Every remembered wiki is recorded in `~/.diffwiki/wikis.json` (schema v2) as a `WikiEntry` (`id`, `slug`, `source`, `path`, `repoRoot`, `subPath`, `managed`, `writable`). Articles live in directories (`<slug>/index.md` or `index.mdx`) with colocated provenance under `<slug>/.meta/` (Git-tracked `records/`, `artifacts/`, and `META.md`; Git-ignored `local/` and `attachments/`). Managed remote clones and managed branch worktrees live under `~/.diffwiki/wikis/<slug>/{repo,worktrees}`. `DIFFWIKI_HOME` overrides `~/.diffwiki` for local development and test isolation.
 
 ## Workspace Layout
 
-Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.toml` tasks:
-
-- **`libs/diffwiki-core`** — plain Promise-based TypeScript library owning state, Git discovery, permission probing, per-wiki/batch sync, copy-only migration, article CRUD, rendering, graph building, static site builders, search/BM25, linting, metadata, and plugin hosting. Throws typed `DiffwikiError` subclasses.
-- **`libs/diffwiki-qmd`** and **`libs/diffwiki-ripgrep`** — subprocess search plugins speaking the NDJSON stdin/stdout plugin protocol with `wikis[]`, `wiki`, and `prefix` filtering.
-- **`libs/ui`** (`@diffwiki/ui`) — pure Svelte 5 UI primitives (`NavTree`, `DiffwikiMark`, `CyclingText`, etc.) kept free of domain, router, and transport imports; reuses `@cloudvoyant/helical-svelte` / `@cloudvoyant/helical-ui`.
-- **`apps/diffwiki`** — Commander CLI exposing top-level wiki commands (`list`, `add`, `init`, `remove`, `refresh`, `edit`, `migrate`, `link`, `pull`, `push`, `sync`, `status`) plus `article`, `tags`, `search`, `lint`, `meta`, `context`, `templates`, `config`, `plugin`, `site`, `ui`, and `doctor`.
-- **`apps/wiki`** (`diffwiki-app`) — SvelteKit 2 + Svelte 5 SSR & static-export web application (`@sveltejs/adapter-node`).
-- **`e2e/wiki`** — Playwright Chromium browser suite testing live dev server, built production server, offline Git URL cloning, and static export parity, retaining debug logs and full-page screenshots under `e2e/outputs/wiki/`.
-
-## Wiki Discovery, Permissions & Sync
-
 ```mermaid
-flowchart LR
-  Input["URL / Local Path / diffwiki.yaml"] --> Wikis["wikis.ts<br/>discover diffwiki.yaml else docs/"]
-  Wikis --> Identity["id = repoId + ':' + subPath"]
-  Wikis --> Forge["ForgeAdapter.canPush() (forge.ts)"]
-  Forge --> GH["GitHubForge (gh api)"]
-  Wikis --> Registry["~/.diffwiki/wikis.json (v2)"]
-  Sync["sync.ts (per-wiki & batch)"] --> Git["git CLI in wiki.repoRoot"]
-  Sync --> Forge
+flowchart TD
+  CLI["apps/diffwiki (Commander CLI)"] --> Core["libs/diffwiki-core"]
+  CLI --> Search["libs/diffwiki-search"]
+  CLI --> TsInstall["libs/tsinstall"]
+  Wiki["apps/wiki (SvelteKit 2 + Hono /api)"] --> Core
+  Wiki --> Graph["libs/diffwiki-graph"]
+  Wiki --> Search
+  Wiki --> UI["libs/ui (@diffwiki/ui)"]
+  Graph --> Core
+  Search --> Core
+  Core --> TsUtils["libs/tsutils (@diffwiki/tsutils)"]
+  Search --> TsUtils
+  TsInstall --> TsUtils
 ```
 
-- **Discovery**: `discoverWikiInRepo` parses single-path `diffwiki.yaml` (`path` defaults to `.`) first, falls back to `docs/`, and throws `WikiSourceNotFoundError` when neither exists.
-- **Editability**: local-only repos (`!remoteUrl`) cache `writable: true`. Remote repos query `ForgeAdapter.canPush()` (`gh api repos/{owner}/{repo} --jq '.permissions.push'`), caching `writable` and `writableCheckedAt`. Unauthenticated or unsupported forges default to `writable: false` (read-only). Writes, edits, and explicit pushes on read-only wikis throw `WikiReadOnlyError`.
-- **Per-wiki and batch sync**: `pullAllWikis`, `pushAllWikis`, `syncAllWikis`, and `allWikisSyncStatus` run across all remembered remote wikis by default when `-w <slug>` is omitted. Batch push pushes only writable remote wikis with local changes and reports read-only/local-only wikis as skipped.
-- **Copy-only migration (`migrate.ts`, `migrations/first-class-wikis.ts`)**: detects legacy v1 `registry.json`/`collections/` and blocks normal startup with `LegacyMigrationRequiredError`. `diffwiki migrate` (also run during `diffwiki update`) copies legacy global collections into `~/.diffwiki/wikis/personal/repo/<topic>/`, preserves Git history/remotes/drafts/uncommitted files, moves `meta/` into `~/.diffwiki/wikis/<slug>/meta/`, verifies file counts and SHA-256 digests before atomically writing `wikis.json` and recording SemVer `version` + `appliedMigrations` in `config.json`, and retains all legacy files on disk.
+Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.toml` tasks:
 
-## Search & Plugins
+- **`libs/diffwiki-core`** — pure Node.js domain library owning home state, SemVer migrations, wiki discovery, protected `origin/main:diffwiki.yaml` write policies, article & `.meta/` storage, checkout-free version history, managed linked worktrees, rolling `learning/<topic>` PRs, single-page `publish/<slug>` PRs + reconciliation, rendering, static-site builders, linting, and local `doctor()` checks.
+- **`libs/diffwiki-search`** — provider-based search library (`native` browser-safe BM25, bundled `@vscode/ripgrep` + in-process `fzf`, optional `qmd` semantic/hybrid search) with wiki and prefix filtering.
+- **`libs/diffwiki-graph`** — knowledge-graph construction, publishable static-export filtering, deterministic precomputed `d3-force` layouts (`diffwiki-graph/server`), and browser-safe neighbourhood slicing & O(E) projection (`diffwiki-graph/client`).
+- **`libs/tsutils`** (`@diffwiki/tsutils`) — private generic TypeScript utilities (`fsx`, `processx`, `semver`, `migrations`, `logx`, `slug`).
+- **`libs/tsinstall`** (`@diffwiki/tsinstall`) — private CLI installer, shim detection, and package-manager update helpers.
+- **`libs/ui`** (`@diffwiki/ui`) — pure Svelte 5 UI primitives (`NavTree`, `ForceGraph`, `DiffwikiMark`, etc.) kept free of domain, router, and transport imports; reuses `@cloudvoyant/helical-ui` / `@cloudvoyant/helical-svelte`.
+- **`apps/diffwiki`** — Commander CLI exposing wiki, `draft`, `article`, `tags`, `link`/`pull`/`push`/`sync`/`status`, `search`, `lint`, `meta`, `context`, `templates`, `config`, `site`, `ui`, `migrate`, `update`, and `doctor` commands.
+- **`apps/wiki`** (`diffwiki-app`) — SvelteKit 2 + Svelte 5 SSR & static-export web application with a composable Hono `/api/*` server (`createApiApp`) supporting hosted DI hooks.
+- **`e2e/`** (`e2e/cli/`, `e2e/wiki/`, `e2e/live/`) — CLI, Playwright Chromium browser, and live GitHub end-to-end verification suites.
 
-> **See also:** [docs/plugins.md](plugins.md), [docs/search.md](search.md), [docs/architecture/search.md](architecture/search.md).
+## Component Architecture Docs
 
-`query(term, opts)` supports wiki (`wikis: string[]`) and folder prefix (`prefix: string`) scoping across both the built-in zero-dependency BM25 engine (`bm25.ts`) and subprocess plugins (`diffwiki-qmd`, `diffwiki-ripgrep`). Article mutations emit `wiki-added`, `wiki-removed`, `article-created`, `article-updated`, and `article-removed` lifecycle events.
+### Apps
 
-## apps/wiki — SvelteKit Web UI & Static Export
+- [`cli`](architecture/cli.md) (`apps/diffwiki`) — Commander command families, `withErrors()` home guard, `diffwiki-app` launcher, UI daemon lifecycle, static export runner, and self-update orchestration.
+- [`app`](architecture/app/index.md) (`apps/wiki`) — SvelteKit 2 + Svelte 5 routes, Hono `/api/*` contracts, hosted DI hooks, `/meta` provenance, and version history:
+  - [App Shell & Layout](architecture/app/app-shell.md) — three-column responsive layout and tokens.
+  - [Static Site Generation](architecture/app/static-site-generation.md) — compile-time `IS_STATIC` seam, precomputed `_data/*.json`, and prerendering.
 
-`apps/wiki` is a SvelteKit 2 + Svelte 5 SSR application (`@sveltejs/adapter-node`) that reads `~/.diffwiki/wikis.json` on the server in live mode, and switches via a compile-time `IS_STATIC` (`PUBLIC_DIFFWIKI_STATIC` / `VITE_DIFFWIKI_STATIC`) seam in `src/lib/data-source.ts` to pre-generated `_data/*.json` + `search-index.json` in static exports.
+### Libraries
 
-### Routes
+- [`diffwiki-core`](architecture/diffwiki-core/index.md) — core domain library overview and per-module docs:
+  - Config, store & user: [`config/`](architecture/diffwiki-core/config.md), [`store/`](architecture/diffwiki-core/store.md), [`user.ts` (`UserService`)](architecture/diffwiki-core/user.md)
+  - Sync & publishing: [`drafts/`](architecture/diffwiki-core/drafts.md), [`sync.ts`](architecture/diffwiki-core/sync.md), [`forge.ts`](architecture/diffwiki-core/forge.md)
+  - History & metadata: [`history.ts`](architecture/diffwiki-core/history.md), [`meta.ts` & `templates.ts`](architecture/diffwiki-core/meta.md)
+  - Content & rendering: [`render.ts`](architecture/diffwiki-core/render.md), [`site.ts` & `browse.ts`](architecture/diffwiki-core/site.md), [`articles.ts` & `frontmatter.ts`](architecture/diffwiki-core/articles.md), [`lint.ts`](architecture/diffwiki-core/lint.md)
+  - Wikis & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md)
+- [`diffwiki-search`](architecture/diffwiki-search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
+- [`diffwiki-graph`](architecture/diffwiki-graph/index.md) — server graph construction & precomputed layouts, plus client projection and UI.
+- [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `DiffwikiMark`, `CyclingText`).
+- [`tsutils`](architecture/tsutils.md) (`@diffwiki/tsutils`) — generic isomorphic, server, and client TypeScript utilities.
+- [`tsinstall`](architecture/tsinstall.md) (`@diffwiki/tsinstall`) — CLI installer and shim management.
 
-| Route | Description |
-|---|---|
-| `/` | Wordmark, search bar, remembered wiki pills (with read-only lock badge), inline Git URL form (live only), or legacy migration banner |
-| `/[host=githost]/[owner]/[repo]/[...subpath]` | Live-only direct Git URL loader: discovers, clones into `wikis/<slug>/repo`, registers, and redirects to `/<slug>` (422 on `WikiSourceNotFoundError`) |
-| `/open?url=...` | Live-only query-param Git URL loader |
-| `/search?q=&w=&prefix=` | Ranked search with wiki filter dropdown, folder prefix filter, and engine mode picker |
-| `/[wiki]/[...slug]` | Rendered article (eval-free Shiki + progressive Mermaid + TOC + Knowledge Graph) or directory listing |
-| `/api/wikis`, `/api/wikis/open`, `/api/wikis/[slug]/refresh` | JSON API for listing, opening, and refreshing wikis |
+## Concept & Usage Guides
 
-### Static Export (`apps/wiki/bin/export.mjs`)
-
-`diffwiki site export` resolves its target selection via `resolveWikiSelection` (defaulting to the single default wiki unless `--all`, `-w <slugs>`, or `--project` is passed), emits `_data/{wikis,nav-tree,graph,site}.json`, `_data/doc/<wiki>/*.json`, and `search-index.json`, copies `dist-static` client assets, and prerenders routes through the adapter-node handler (`hooks.server.ts` serves `_data/*` from disk during prerender).
-
-## Detailed Component Docs
-
-- [Wikis & Git Discovery](architecture/wikis.md) — `WikiEntry`, `diffwiki.yaml` vs `docs/`, `repoId + subPath`, `canPush()`, and safe removal.
-- [Static Site Generation](architecture/static-site-generation.md) — SvelteKit `IS_STATIC` seam, default-wiki export, base-path handling.
-- [Search](architecture/search.md) — shared BM25 scorer, wiki + prefix filtering, `search-index.json`.
-- [Knowledge Graph](architecture/graph/index.md) — `libs/diffwiki-graph` (`server` + `client`), `ForceGraph` UI, and subset-export parity.
-- [Source Metadata & Provenance](architecture/source-metadata.md) — per-wiki `~/.diffwiki/wikis/<slug>/meta/` layout and capture contracts.
-- [App Shell](architecture/app-shell.md) — three-column responsive layout and tokens.
-- [Agent Skills](agent-skills.md) — `dw-*` skills and shared authoring agents.
+- [User Guide](user-guide/index.md) — getting started, wikis, drafts & publishing, source metadata, CLI, and local web UI.
+- [Agent Skills](agent-skills.md) — `dw-*` skill workflow, authoring templates, and vendored references.
+- [ADR-0001: Git-native sync & publishing](../adr/0001-git-sync-and-publishing/ADR.md) — architectural decisions for branches, policies, and Apache-2.0 licensing.

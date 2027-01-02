@@ -12,7 +12,8 @@ import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { getLogger, type Diagnostic, type QueryHit, type QueryOptions, type WikiEntry } from 'diffwiki-core';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import type { Diagnostic, QueryHit, QueryOptions, WikiEntry } from 'diffwiki-core';
 import { extendedMatch, Fzf } from 'fzf';
 import { defineSearchProvider } from './provider';
 import type { WikiTarget } from './types';
@@ -42,7 +43,7 @@ export interface RipgrepDeps {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger(['search', 'ripgrep']);
+const log = createLibLogger('diffwiki', ['search', 'ripgrep']);
 
 /**
  * Resolve the bundled `@vscode/ripgrep` executable path when present on disk.

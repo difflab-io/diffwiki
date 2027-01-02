@@ -6,7 +6,7 @@
 
 ## Requirement
 
-- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/logx`, `./server/netx`, `./server/processx`).
+- Expose focused, tree-shakeable subpath modules grouped by extension family: isomorphic modules at `./<module>` (`./logx`, `./migrations`, `./pathx`, `./semver`, `./service`, `./slug`) and Node/server-only modules at `./server/<module>` (`./server/fsx`, `./server/gitx`, `./server/logx`, `./server/netx`, `./server/processx`).
 - Keep isomorphic modules and the root barrel (`src/index.ts`) free of Node built-ins so web client bundles never pull `node:fs` or `node:child_process`.
 - Keep CLI logging strictly on `process.stderr` plus rotating file sinks (`./server/logx`) and keep console logging idempotent across Vite SSR reloads (`./logx`).
 - Keep `@diffwiki/tsutils` strictly private (`"private": true`), free of diffwiki domain types, and within `oxlint` complexity limits.
@@ -34,35 +34,92 @@ flowchart LR
   ServerLogx --> Logx
 ```
 
-- `src/logx.ts`: isomorphic LogTape library logger factory, level resolution, line formatting, and idempotent console configuration.
+- `src/logx.ts`: isomorphic LogTape library logger factory, level resolution, line and JSONL record formatting (`formatJsonlRecord`, `createJsonlSink`), and idempotent console configuration.
+- `src/service.ts`: lightweight `defineService()` DI and structured-logging service factory with lazy `.default` singletons and `.create(overrides?)`.
 - `src/migrations.ts`: generic SemVer-keyed migration pipeline primitives with reverse-order rollback on failure.
 - `src/pathx.ts`: URL base-path helpers (`ensureTrailingSlash`, `withBasePath`, `stripBasePath`) and directory containment guard (`assertPathInsideDir`).
 - `src/semver.ts`: lightweight SemVer parsing, comparison, and max selection.
 - `src/slug.ts`: lowercase filesystem-safe `slugify` and `slugifyPath`.
 - `src/server/fsx.ts`: Node-only atomic writes, executable and symlink probes, and SHA-256 verified file and tree copy helpers.
-- `src/server/logx.ts`: Node-only `process.stderr` and rotating file sink configuration.
+- `src/server/gitx.ts`: Node-only generic Git CLI wrappers (checkout-free `gitShow`/`gitLsTree`/`gitRevParse`, repo inspection, `readLocalGitUserProfile`, clone/pull, and SHA-aware `fileTimestamps`).
+- `src/server/logx.ts`: Node-only `process.stderr` (text or JSONL) and rotating file sink configuration.
 - `src/server/netx.ts`: Node-only TCP port availability probing (`isPortFree`), free port discovery (`findFreePort`), and HTTP readiness polling (`waitForHttp`).
-- `src/server/processx.ts`: Node-only shell-free subprocess execution and PATH command checks.
+- `src/server/processx.ts`: Node-only shell-free subprocess execution (`runCommand`, injectable `CommandRunner` / `defaultCommandRunner`) and PATH command checks.
 
 ### Interfaces and Contracts
 
-Import from explicit subpaths rather than the root barrel. Isomorphic modules live at `@diffwiki/tsutils/<module>`, Node/server-only modules live at `@diffwiki/tsutils/server/<module>`, and future browser-only modules belong under `@diffwiki/tsutils/client/<module>`.
+Import from explicit subpaths rather than the root barrel. Isomorphic modules live at `@diffwiki/tsutils/<module>`, Node/server-only modules live at `@diffwiki/tsutils/server/<module>`, and browser-only modules belong under `@diffwiki/tsutils/client/<module>`.
 
-| Subpath | Runtime | Purpose |
-| --- | --- | --- |
-| `@diffwiki/tsutils/logx` | Browser and Node | LogTape library loggers, level resolution, formatting, and console setup |
-| `@diffwiki/tsutils/migrations` | Browser and Node | SemVer-keyed migration pipeline with rollback |
-| `@diffwiki/tsutils/pathx` | Browser and Node | Base-path URL normalization and directory containment checks |
-| `@diffwiki/tsutils/semver` | Browser and Node | SemVer parsing, comparison, and max selection |
-| `@diffwiki/tsutils/slug` | Browser and Node | Filesystem-safe title and path slugging |
-| `@diffwiki/tsutils/server/fsx` | Node only | Atomic file writes, probes, and SHA-256 verified copies |
-| `@diffwiki/tsutils/server/logx` | Node only | Stderr and rotating file sink setup for CLI processes |
-| `@diffwiki/tsutils/server/netx` | Node only | TCP port checks, free port selection, and HTTP readiness polling |
-| `@diffwiki/tsutils/server/processx` | Node only | Shell-free subprocess execution and PATH lookups |
+#### `@diffwiki/tsutils/service` (Browser and Node)
 
-#### `@diffwiki/tsutils/server/fsx`
+```ts
+import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
 
-**Node only**
+interface GreeterDeps extends BaseServiceDeps {
+  readonly prefix: string;
+}
+
+const GreeterService = defineService({
+  name: 'greeter',
+  defaults: (): GreeterDeps => ({ prefix: 'Hello' }),
+  create: ({ deps, logger }) => ({
+    greet(name: string) {
+      logger.debug('greeting', { name });
+      return `${deps.prefix}, ${name}!`;
+    },
+  }),
+});
+
+const svc = GreeterService.create({ prefix: 'Hi', logger: customLogger });
+```
+
+```ts
+interface BaseServiceDeps { readonly logger?: Logger }
+interface ServiceContext<TDeps extends BaseServiceDeps> { readonly deps: TDeps; readonly logger: Logger }
+interface ServiceFactory<TDeps extends BaseServiceDeps, TApi extends object> {
+  readonly name: string;
+  create(overrides?: Partial<TDeps>): TApi;
+  readonly default: TApi;
+}
+
+type ServiceInstance<TFactory extends { readonly default: object }> = TFactory['default'];
+function defineService<TDeps extends BaseServiceDeps, TApi extends object>(spec: ServiceDefinition<TDeps, TApi>): ServiceFactory<TDeps, TApi>;
+```
+
+#### `@diffwiki/tsutils/server/gitx` (Node only)
+
+```ts
+import { gitLsTree, gitRevParse, gitShow, readLocalGitUserProfile } from '@diffwiki/tsutils/server/gitx';
+
+const sha = await gitRevParse(repoRoot, 'origin/main');
+const raw = await gitShow(repoRoot, sha!, 'recipes/setup/index.md');
+const entries = await gitLsTree(repoRoot, sha!, { dirPath: 'recipes/setup/.meta/records', recursive: true });
+const profile = await readLocalGitUserProfile(repoRoot);
+```
+
+```ts
+class GitCommandError extends Error {}
+function gitToplevel(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function isLinkedWorktree(cwd: string, runner?: CommandRunner): Promise<boolean>;
+function remoteOriginUrl(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function repoRemoteName(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function repoId(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function currentBranch(cwd: string, runner?: CommandRunner): Promise<string | undefined>;
+function defaultRemoteBranch(cwd: string, runner?: CommandRunner): Promise<string>;
+function upstreamStatus(cwd: string, runner?: CommandRunner): Promise<UpstreamStatus>;
+function readLocalGitUserProfile(cwd?: string, runner?: CommandRunner): Promise<LocalGitUserProfile>;
+function ensureGitRepo(cwd: string, runner?: CommandRunner): Promise<string>;
+function cloneRepo(remoteUrl: string, destDir: string, runner?: CommandRunner): Promise<void>;
+function pullFastForward(repoRoot: string, runner?: CommandRunner): Promise<{ branch: string; updated: boolean }>;
+function isRepoDirtyOrUnpushed(repoRoot: string, runner?: CommandRunner): Promise<RepoDirtyStatus>;
+function gitRevParse(repoRoot: string, ref: string, runner?: CommandRunner): Promise<string | undefined>;
+function gitShow(repoRoot: string, ref: string, repoRelPath: string, runner?: CommandRunner): Promise<string | undefined>;
+function gitLsTree(repoRoot: string, ref: string, opts?: { dirPath?: string; recursive?: boolean; runner?: CommandRunner }): Promise<string[]>;
+function fileTimestamps(absPath: string, runner?: CommandRunner): Promise<FileTimestamps>;
+function invalidateTimestampCache(pathOrRepoPrefix?: string): void;
+```
+
+#### `@diffwiki/tsutils/server/fsx` (Node only)
 
 ```ts
 import { atomicWriteFile, copyTreeVerified, verifyCopies } from '@diffwiki/tsutils/server/fsx';
@@ -72,23 +129,21 @@ const copied = await copyTreeVerified('/src/dir', '/dst/dir');
 await verifyCopies(copied);
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `atomicWriteFile` | `(targetPath: string, content: string) => Promise<void>` | Write via sibling temp file and atomic rename. |
-| `pathExists` | `(targetPath: string) => Promise<boolean>` | Return `true` when `targetPath` exists on disk. |
-| `isExecutable` | `(filePath: string) => Promise<boolean>` | Return `true` for an existing executable regular file. |
-| `safeRealpath` | `(target: string) => Promise<string>` | Resolve symlinks, falling back to `path.resolve`. |
-| `sha256File` | `(filePath: string) => Promise<FileDigest>` | Return byte size and SHA-256 hex digest. |
-| `copyFileVerified` | `(sourcePath: string, targetPath: string) => Promise<CopiedFile>` | Copy a file and verify byte count and SHA-256. |
-| `copyTreeVerified` | `(sourceDir: string, targetDir: string) => Promise<CopiedFile[]>` | Recursively copy a directory tree with checksum records. |
-| `verifyCopies` | `(files: readonly CopiedFile[]) => Promise<{ copiedFiles: number; verifiedChecksums: number }>` | Re-read copied destinations and throw `ChecksumVerificationError` on mismatch. |
-| `assertTargetFree` | `(targetPath: string) => Promise<void>` | Throw `TargetConflictError` if a file or non-empty directory exists. |
-| `ChecksumVerificationError` | `class extends Error` | Error carrying `mismatches: string[]` on digest failure. |
-| `TargetConflictError` | `class extends Error` | Error thrown when a destination path is occupied. |
+```ts
+function atomicWriteFile(targetPath: string, content: string): Promise<void>;
+function pathExists(targetPath: string): Promise<boolean>;
+function isExecutable(filePath: string): Promise<boolean>;
+function safeRealpath(target: string): Promise<string>;
+function sha256File(filePath: string): Promise<FileDigest>;
+function copyFileVerified(sourcePath: string, targetPath: string): Promise<CopiedFile>;
+function copyTreeVerified(sourceDir: string, targetDir: string): Promise<CopiedFile[]>;
+function verifyCopies(files: readonly CopiedFile[]): Promise<{ copiedFiles: number; verifiedChecksums: number }>;
+function assertTargetFree(targetPath: string): Promise<void>;
+class ChecksumVerificationError extends Error { mismatches: string[] }
+class TargetConflictError extends Error {}
+```
 
-#### `@diffwiki/tsutils/logx`
-
-**Browser and Node**
+#### `@diffwiki/tsutils/logx` (Browser and Node)
 
 ```ts
 import { configureConsoleLogging, createLibLogger, resolveLogLevel } from '@diffwiki/tsutils/logx';
@@ -97,17 +152,17 @@ configureConsoleLogging({ root: 'diffwiki', level: resolveLogLevel() });
 const log = createLibLogger('diffwiki', 'search');
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `LOG_LEVELS` | `readonly LogLevel[]` | Supported levels from `'trace'` through `'fatal'`. |
-| `createLibLogger` | `(root: string, scope: string \| readonly string[]) => Logger` | Acquire a LogTape logger under `[root, ...scope]`. |
-| `resolveLogLevel` | `(env?, envKey = 'LOG_LEVEL', fallback = 'warning') => LogLevel` | Parse a log level (aliasing `warn` to `warning`) with fallback. |
-| `formatLogLine` | `(record: LogRecord) => string` | Format a record as single-line `LEVEL [category] message {props}`. |
-| `configureConsoleLogging` | `(opts: ConsoleLoggingOptions) => boolean` | Idempotently configure a console sink; safe across SSR reloads. |
+```ts
+const LOG_LEVELS: readonly LogLevel[];
+function createLibLogger(root: string, scope: string | readonly string[]): Logger;
+function resolveLogLevel(env?: Record<string, string | undefined>, envKey?: string, fallback?: LogLevel): LogLevel;
+function formatLogLine(record: LogRecord): string;
+function formatJsonlRecord(record: LogRecord): string;
+function createJsonlSink(writeLine: (line: string) => void): Sink;
+function configureConsoleLogging(opts: ConsoleLoggingOptions): boolean;
+```
 
-#### `@diffwiki/tsutils/server/logx`
-
-**Node only**
+#### `@diffwiki/tsutils/server/logx` (Node only)
 
 ```ts
 import { configureStderrAndFileLogging } from '@diffwiki/tsutils/server/logx';
@@ -115,13 +170,11 @@ import { configureStderrAndFileLogging } from '@diffwiki/tsutils/server/logx';
 configureStderrAndFileLogging({ root: 'diffwiki', level: 'info', logFilePath: '/tmp/cli.log' });
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `configureStderrAndFileLogging` | `(opts: StderrFileLoggingOptions) => boolean` | Idempotently configure `process.stderr` and rotating file sinks; never writes to `stdout`. |
+```ts
+function configureStderrAndFileLogging(opts: StderrFileLoggingOptions): boolean;
+```
 
-#### `@diffwiki/tsutils/server/processx`
-
-**Node only**
+#### `@diffwiki/tsutils/server/processx` (Node only)
 
 ```ts
 import { hasCommand, runCommand, splitCommand } from '@diffwiki/tsutils/server/processx';
@@ -131,15 +184,16 @@ if (await hasCommand('git')) {
 }
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `runCommand` | `(cmd: string, args: readonly string[], opts?: RunCommandOptions) => Promise<CommandResult>` | Execute a binary without a shell and return `stdout` and `stderr`. |
-| `hasCommand` | `(cmd: string, timeoutMs = 3000) => Promise<boolean>` | Check whether `cmd` resolves on `PATH` (`which`/`where`). |
-| `splitCommand` | `(raw: string) => string[]` | Split a whitespace-delimited command string into argv tokens. |
+```ts
+interface CommandOutput { exitCode: number; stdout: string; stderr: string }
+type CommandRunner = (cmd: string, args: string[], opts?: { cwd?: string; env?: NodeJS.ProcessEnv }) => Promise<CommandOutput>;
+const defaultCommandRunner: CommandRunner;
+function runCommand(cmd: string, args: readonly string[], opts?: RunCommandOptions): Promise<CommandResult>;
+function hasCommand(cmd: string, timeoutMs?: number): Promise<boolean>;
+function splitCommand(raw: string): string[];
+```
 
-#### `@diffwiki/tsutils/semver`
-
-**Browser and Node**
+#### `@diffwiki/tsutils/semver` (Browser and Node)
 
 ```ts
 import { compareSemver, maxSemver, parseSemver } from '@diffwiki/tsutils/semver';
@@ -148,16 +202,14 @@ const parsed = parseSemver('0.23.0-rc.1');
 const latest = maxSemver('0.22.0', '0.23.0-rc.1');
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `ParsedSemver` | `interface` | Structured `{ major, minor, patch, prerelease }` value. |
-| `parseSemver` | `(raw: string) => ParsedSemver \| null` | Parse a SemVer string (with optional leading `v`), or return `null`. |
-| `compareSemver` | `(a: string, b: string) => number` | Compare two valid SemVer strings; throws `RangeError` if invalid. |
-| `maxSemver` | `(first: string, ...rest: string[]) => string` | Return the highest SemVer string among the arguments. |
+```ts
+interface ParsedSemver { major: number; minor: number; patch: number; prerelease: string[] }
+function parseSemver(raw: string): ParsedSemver | null;
+function compareSemver(a: string, b: string): number;
+function maxSemver(first: string, ...rest: string[]): string;
+```
 
-#### `@diffwiki/tsutils/migrations`
-
-**Browser and Node**
+#### `@diffwiki/tsutils/migrations` (Browser and Node)
 
 ```ts
 import { defineMigration, defineMigrationContext, runMigrations } from '@diffwiki/tsutils/migrations';
@@ -167,17 +219,15 @@ const step = defineMigration(ctx, { id: 'init', fromVersion: '0.1.0', toVersion:
 await runMigrations(ctx, { input: '/data', currentVersion: '0.1.0', targetVersion: '0.2.0', appliedIds: new Set(), migrations: [step] });
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `defineMigrationContext` | `<TInput, TCtx>(build) => MigrationContextToken<TInput, TCtx>` | Create a typed context token that infers `TCtx` across steps. |
-| `defineMigration` | `(context, step: MigrationStep<TCtx>) => MigrationStep<TCtx>` | Validate and register a SemVer-keyed migration step. |
-| `selectPendingMigrations` | `(currentVersion, targetVersion, appliedIds, migrations) => MigrationStep<TCtx>[]` | Filter unapplied steps in range and order by ascending `toVersion`. |
-| `runMigrations` | `(context, opts: RunMigrationsPipelineOptions<TInput, TCtx>) => Promise<MigrationPipelineResult>` | Execute pending steps in order and run reverse `rollback` hooks on failure. |
-| `MigrationDefinitionError` | `class extends Error` | Thrown when a step has an empty `id`, invalid SemVer, or non-advancing range. |
+```ts
+function defineMigrationContext<TInput, TCtx>(build: (input: TInput, base: BaseMigrationContext) => TCtx): MigrationContextToken<TInput, TCtx>;
+function defineMigration<TInput, TCtx>(context: MigrationContextToken<TInput, TCtx>, step: MigrationStep<TCtx>): MigrationStep<TCtx>;
+function selectPendingMigrations<TCtx>(currentVersion: string, targetVersion: string, appliedIds: ReadonlySet<string>, migrations: readonly MigrationStep<TCtx>[]): MigrationStep<TCtx>[];
+function runMigrations<TInput, TCtx>(context: MigrationContextToken<TInput, TCtx>, opts: RunMigrationsPipelineOptions<TInput, TCtx>): Promise<MigrationPipelineResult>;
+class MigrationDefinitionError extends Error {}
+```
 
-#### `@diffwiki/tsutils/slug`
-
-**Browser and Node**
+#### `@diffwiki/tsutils/slug` (Browser and Node)
 
 ```ts
 import { slugify, slugifyPath } from '@diffwiki/tsutils/slug';
@@ -186,14 +236,12 @@ slugify('## Hello, World!'); // "hello-world"
 slugifyPath('Guide / Getting Started'); // "guide/getting-started"
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `slugify` | `(input: string) => string` | Convert text to a lowercase, filesystem-safe slug (fallback `'untitled'`). |
-| `slugifyPath` | `(input: string) => string` | Slugify each `/`-delimited path segment while preserving separators. |
+```ts
+function slugify(input: string): string;
+function slugifyPath(input: string): string;
+```
 
-#### `@diffwiki/tsutils/pathx`
-
-**Browser and Node**
+#### `@diffwiki/tsutils/pathx` (Browser and Node)
 
 ```ts
 import { assertPathInsideDir, stripBasePath, withBasePath } from '@diffwiki/tsutils/pathx';
@@ -203,16 +251,14 @@ stripBasePath('/wiki/docs', '/wiki/'); // "/docs"
 assertPathInsideDir('/root', '/root/notes/a.md');
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `ensureTrailingSlash` | `(value: string) => string` | Ensure a URL prefix starts and ends with `/`. |
-| `withBasePath` | `(href: string, base: string) => string` | Prefix `href` with `base` without duplicate slashes. |
-| `stripBasePath` | `(pathname: string, base: string) => string` | Remove a leading `base` mount prefix, defaulting to `'/'`. |
-| `assertPathInsideDir` | `(rootDir: string, candidatePath: string) => string` | Normalize POSIX segments and throw if `candidatePath` escapes `rootDir`. |
+```ts
+function ensureTrailingSlash(value: string): string;
+function withBasePath(href: string, base: string): string;
+function stripBasePath(pathname: string, base: string): string;
+function assertPathInsideDir(rootDir: string, candidatePath: string): string;
+```
 
-#### `@diffwiki/tsutils/server/netx`
-
-**Node only**
+#### `@diffwiki/tsutils/server/netx` (Node only)
 
 ```ts
 import { findFreePort, isPortFree, waitForHttp } from '@diffwiki/tsutils/server/netx';
@@ -222,11 +268,11 @@ const free = await isPortFree(port);
 const ready = await waitForHttp(`http://127.0.0.1:${port}`, { timeoutMs: 5000 });
 ```
 
-| Export | Signature / Kind | Description |
-| --- | --- | --- |
-| `isPortFree` | `(port: number, host = '127.0.0.1') => Promise<boolean>` | Return `true` when TCP `port` on `host` can be bound. |
-| `findFreePort` | `(start: number, host = '127.0.0.1', maxOffset = 100) => Promise<number>` | Return the first bindable TCP port in `start..start + maxOffset - 1`. |
-| `waitForHttp` | `(url: string, opts?: WaitForHttpOptions) => Promise<boolean>` | Poll `url` until an HTTP response arrives or `timeoutMs` elapses. |
+```ts
+function isPortFree(port: number, host?: string): Promise<boolean>;
+function findFreePort(start: number, host?: string, maxOffset?: number): Promise<number>;
+function waitForHttp(url: string, opts?: WaitForHttpOptions): Promise<boolean>;
+```
 
 ## Implementation
 

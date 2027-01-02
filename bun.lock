@@ -98,6 +98,16 @@
         "@types/node": "^22.0.0",
       },
     },
+    "e2e/live": {
+      "name": "@diffwiki/e2e-live",
+      "version": "0.1.0",
+      "dependencies": {
+        "diffwiki-core": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/node": "^22.0.0",
+      },
+    },
     "e2e/wiki": {
       "name": "@diffwiki/e2e-wiki",
       "version": "0.1.0",
@@ -258,6 +268,8 @@
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.3", "", {}, "sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA=="],
 
     "@diffwiki/e2e-cli": ["@diffwiki/e2e-cli@workspace:e2e/cli"],
+
+    "@diffwiki/e2e-live": ["@diffwiki/e2e-live@workspace:e2e/live"],
 
     "@diffwiki/e2e-wiki": ["@diffwiki/e2e-wiki@workspace:e2e/wiki"],
 

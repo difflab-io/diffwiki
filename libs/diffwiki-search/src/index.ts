@@ -9,8 +9,8 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import {
-  getLogger,
   listWikis,
   parseArticle,
   readConfig,
@@ -178,7 +178,7 @@ export async function checkSearchHealth(): Promise<Diagnostic[]> {
 
 // helpers ---------------------------------------------------------------------
 
-const log = getLogger('search');
+const log = createLibLogger('diffwiki', 'search');
 
 function findProvider(raw?: string): BuiltinSearchProvider | undefined {
   if (!raw) return undefined;

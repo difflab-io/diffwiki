@@ -1,20 +1,36 @@
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { currentBranch } from '@diffwiki/tsutils/server/gitx';
 import type { Logger } from '@logtape/logtape';
 import {
   buildNavTree,
   buildSiteConfig,
   buildWikis,
+  findWiki,
   InvalidTargetError,
   LegacyMigrationRequiredError,
+  listPageHistory,
   openWikiByUrl,
+  readPageAtRef,
+  readPageMetaArtifact,
+  readPageMetaRecords,
+  readPageRevision,
   refreshWiki,
+  resolveHome,
   resolvePage,
+  resolvePublishedRef,
   showSystemEnabled,
   WikiAlreadyAddedError,
   WikiExistsError,
   WikiSourceNotFoundError,
   type LinkGraph,
+  type LocalGraph,
+  type MetaArtifactData,
   type PageData,
+  type PageMetaRecordsResult,
+  type PageRevisionSnapshot,
+  type PageRevisionSummary,
   type SiteConfig,
   type WikiEntry,
   type WikiInfo,
@@ -45,6 +61,14 @@ export interface WikiServiceOptions {
   readonly refreshWiki?: typeof refreshWiki;
   readonly invalidateLinkGraph?: typeof invalidateLinkGraph;
   readonly resolvePage?: typeof resolvePage;
+  readonly findWiki?: typeof findWiki;
+  readonly currentBranch?: typeof currentBranch;
+  readonly resolvePublishedRef?: typeof resolvePublishedRef;
+  readonly readPageAtRef?: typeof readPageAtRef;
+  readonly readPageMetaArtifact?: typeof readPageMetaArtifact;
+  readonly readPageMetaRecords?: typeof readPageMetaRecords;
+  readonly listPageHistory?: typeof listPageHistory;
+  readonly readPageRevision?: typeof readPageRevision;
   readonly buildLinkGraph?: typeof buildLinkGraph;
   readonly localGraph?: typeof localGraph;
   readonly buildSiteConfig?: typeof buildSiteConfig;
@@ -56,57 +80,63 @@ export interface WikiServiceOptions {
 
 /** App-level wiki service owning app state, cache invalidation, error mapping, and logging. */
 export class WikiService {
-  private readonly isStaticFn: () => boolean;
-  private readonly showSystemEnabledFn: typeof showSystemEnabled;
-  private readonly buildWikisFn: typeof buildWikis;
-  private readonly buildNavTreeFn: typeof buildNavTree;
-  private readonly openWikiByUrlFn: typeof openWikiByUrl;
-  private readonly refreshWikiFn: typeof refreshWiki;
-  private readonly invalidateLinkGraphFn: typeof invalidateLinkGraph;
-  private readonly resolvePageFn: typeof resolvePage;
-  private readonly buildLinkGraphFn: typeof buildLinkGraph;
-  private readonly localGraphFn: typeof localGraph;
-  private readonly buildSiteConfigFn: typeof buildSiteConfig;
-  private readonly subscribeWatchFn: typeof subscribe;
+  private readonly deps: Required<Omit<WikiServiceOptions, 'logger'>>;
   private readonly logger: Logger;
+  private navTreeCache = new Map<string, { tree: WikiTree[]; expiresAt: number }>();
+  private navTreeInFlight = new Map<string, Promise<WikiTree[]>>();
 
   constructor(options: WikiServiceOptions = {}) {
-    this.isStaticFn = options.isStatic ?? isStaticBuild;
-    this.showSystemEnabledFn = options.showSystemEnabled ?? showSystemEnabled;
-    this.buildWikisFn = options.buildWikis ?? buildWikis;
-    this.buildNavTreeFn = options.buildNavTree ?? buildNavTree;
-    this.openWikiByUrlFn = options.openWikiByUrl ?? openWikiByUrl;
-    this.refreshWikiFn = options.refreshWiki ?? refreshWiki;
-    this.invalidateLinkGraphFn = options.invalidateLinkGraph ?? invalidateLinkGraph;
-    this.resolvePageFn = options.resolvePage ?? resolvePage;
-    this.buildLinkGraphFn = options.buildLinkGraph ?? buildLinkGraph;
-    this.localGraphFn = options.localGraph ?? localGraph;
-    this.buildSiteConfigFn = options.buildSiteConfig ?? buildSiteConfig;
-    this.subscribeWatchFn = options.subscribeWatch ?? subscribe;
+    this.deps = { ...defaultWikiDeps(), ...stripUndefined(options) };
     this.logger = options.logger ?? createLibLogger('diffwiki', 'wiki');
   }
 
   isStatic(): boolean {
-    return this.isStaticFn();
+    return this.deps.isStatic();
   }
 
   async listWikis(): Promise<WikiInfo[]> {
-    const showSystem = await this.showSystemEnabledFn();
-    const wikis = await this.buildWikisFn({ showSystem });
+    const showSystem = await this.deps.showSystemEnabled();
+    const wikis = await this.deps.buildWikis({ showSystem });
     this.logger.debug('listed wikis', { count: wikis.length, showSystem });
     return wikis;
   }
 
   async getNavTree(): Promise<WikiTree[]> {
-    const showSystem = await this.showSystemEnabledFn();
-    const tree = await this.buildNavTreeFn({ showSystem });
+    const showSystem = await this.deps.showSystemEnabled();
+    const stamp = await readWikisRegistryStamp();
+    const key = `${showSystem}:${stamp}`;
+    const now = Date.now();
+    const hit = this.navTreeCache.get(key);
+    if (hit && hit.expiresAt > now) return hit.tree;
+    let pending = this.navTreeInFlight.get(key);
+    if (!pending) {
+      pending = this.deps
+        .buildNavTree({ showSystem })
+        .then((tree) => {
+          this.navTreeCache.clear();
+          this.navTreeCache.set(key, { tree, expiresAt: Date.now() + NAV_TREE_TTL_MS });
+          return tree;
+        })
+        .finally(() => {
+          this.navTreeInFlight.delete(key);
+        });
+      this.navTreeInFlight.set(key, pending);
+    }
+    const tree = await pending;
     this.logger.debug('built nav tree', { wikis: tree.length, showSystem });
     return tree;
   }
 
+  invalidateNavTree(): void {
+    this.navTreeCache.clear();
+  }
+
   async openRemoteWiki(url: string, subPath?: string): Promise<OpenRemoteWikiResult> {
-    const { wiki, created } = await this.openWikiByUrlFn({ url, subPath });
-    if (created) this.invalidateLinkGraphFn();
+    const { wiki, created } = await this.deps.openWikiByUrl({ url, subPath });
+    if (created) {
+      this.deps.invalidateLinkGraph();
+      this.invalidateNavTree();
+    }
     this.logger.info('opened remote wiki', { slug: wiki.slug, url, created });
     const infos = await this.listWikis();
     const info = infos.find((entry) => entry.slug === wiki.slug) ?? toFallbackWikiInfo(wiki);
@@ -124,8 +154,9 @@ export class WikiService {
   }
 
   async refreshWiki(slug: string): Promise<WikiInfo> {
-    await this.refreshWikiFn(slug);
-    this.invalidateLinkGraphFn();
+    await this.deps.refreshWiki(slug);
+    this.deps.invalidateLinkGraph();
+    this.invalidateNavTree();
     const infos = await this.listWikis();
     const found = infos.find((entry) => entry.slug === slug);
     if (!found) throw new Error(`wiki "${slug}" not found after refresh`);
@@ -134,28 +165,84 @@ export class WikiService {
   }
 
   async readPage(wiki: string, slug: string): Promise<PageData | null> {
-    const page = await this.resolvePageFn(wiki, slug);
+    let page: PageData | null = null;
+    if (!this.isStatic()) {
+      const entry = await this.deps.findWiki(wiki).catch(() => undefined);
+      if (entry) {
+        const branch = await this.deps.currentBranch(entry.repoRoot).catch(() => undefined);
+        if (branch && (branch.startsWith('user/') || branch.startsWith('learning/'))) {
+          const pubRef = await this.deps.resolvePublishedRef(entry).catch(() => undefined);
+          if (pubRef) {
+            page = await this.deps.readPageAtRef(wiki, slug, pubRef).catch(() => null);
+          }
+        }
+      }
+    }
+    if (!page) {
+      page = await this.deps.resolvePage(wiki, slug);
+    }
     this.logger.debug('read page', { wiki, slug, found: page != null });
-    if (page?.kind !== 'doc') return page;
-    const fullGraph = await this.buildLinkGraphFn();
-    return {
-      ...page,
-      graph: this.localGraphFn(fullGraph, `${page.wiki}/${page.slug}`),
-    };
+    return page;
+  }
+
+  async getLocalGraph(wiki: string, slug: string): Promise<LocalGraph> {
+    const fullGraph = await this.deps.buildLinkGraph();
+    return this.deps.localGraph(fullGraph, `${wiki}/${slug}`);
+  }
+
+  async listPageHistory(wiki: string, slug: string, limit?: number): Promise<PageRevisionSummary[]> {
+    const revisions = await this.deps.listPageHistory(wiki, slug, { limit });
+    this.logger.debug('listed page history', { wiki, slug, count: revisions.length });
+    return revisions;
+  }
+
+  async readPageRevision(wiki: string, slug: string, sha: string): Promise<PageRevisionSnapshot | null> {
+    const snapshot = await this.deps.readPageRevision(wiki, slug, sha);
+    this.logger.debug('read page revision', { wiki, slug, sha, found: snapshot != null });
+    return snapshot;
+  }
+
+  async readPageMeta(
+    wiki: string,
+    slug: string,
+    opts?: { ref?: string; allowDiskFallback?: boolean; artifactQuery?: string },
+  ): Promise<PageMetaRecordsResult> {
+    const result = await this.deps.readPageMetaRecords(wiki, slug, opts);
+    this.logger.debug('read page meta records', { wiki, slug, ref: result.ref, count: result.records.length });
+    return result;
+  }
+
+  async readPageMetaArtifact(
+    wiki: string,
+    slug: string,
+    artifactPath: string,
+    opts?: { ref?: string; allowDiskFallback?: boolean },
+  ): Promise<MetaArtifactData | null> {
+    const artifact = await this.deps.readPageMetaArtifact(wiki, slug, artifactPath, opts);
+    this.logger.debug('read page meta artifact', {
+      wiki,
+      slug,
+      artifactPath,
+      found: artifact != null,
+    });
+    return artifact;
   }
 
   async getLinkGraph(): Promise<LinkGraph> {
-    const graph = await this.buildLinkGraphFn();
+    const graph = await this.deps.buildLinkGraph();
     this.logger.debug('built link graph', { nodes: graph.nodes.length, edges: graph.edges.length });
     return graph;
   }
 
   getSite(): Promise<SiteConfig> {
-    return this.buildSiteConfigFn();
+    return this.deps.buildSiteConfig();
   }
 
   subscribeWatch(listener: (change: ArticleChange) => void): () => void {
-    return this.subscribeWatchFn(listener);
+    return this.deps.subscribeWatch((change) => {
+      this.invalidateNavTree();
+      listener(change);
+    });
   }
 }
 
@@ -163,6 +250,50 @@ export class WikiService {
 export const wikiService = new WikiService();
 
 // helpers ---------------------------------------------------------------------
+
+const NAV_TREE_TTL_MS = 5_000;
+
+function defaultWikiDeps(): Required<Omit<WikiServiceOptions, 'logger'>> {
+  return {
+    isStatic: isStaticBuild,
+    showSystemEnabled,
+    buildWikis,
+    buildNavTree,
+    openWikiByUrl,
+    refreshWiki,
+    invalidateLinkGraph,
+    resolvePage,
+    findWiki,
+    currentBranch,
+    resolvePublishedRef,
+    readPageAtRef,
+    readPageMetaArtifact,
+    readPageMetaRecords,
+    listPageHistory,
+    readPageRevision,
+    buildLinkGraph,
+    localGraph,
+    buildSiteConfig,
+    subscribeWatch: subscribe,
+  };
+}
+
+function stripUndefined<T extends object>(obj: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
+
+async function readWikisRegistryStamp(): Promise<string> {
+  try {
+    const s = await stat(path.join(resolveHome(), 'wikis.json'));
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return 'none';
+  }
+}
 
 function isStaticBuild(): boolean {
   return (

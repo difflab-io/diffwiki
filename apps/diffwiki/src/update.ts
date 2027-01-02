@@ -17,10 +17,10 @@ import {
   type ShimEntry,
   type ShimReport,
 } from '@diffwiki/tsinstall';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { runCommand, splitCommand } from '@diffwiki/tsutils/server/processx';
 import {
   detectHomeVersionStatus,
-  getLogger,
   inspectTemplateDrift,
   refreshTemplates,
   resolveHome,
@@ -93,7 +93,7 @@ const DEFAULT_SKILLS_UPDATE_CMD = [
   'difflab-io/diffwiki',
   '--yes',
 ];
-const log = getLogger('update');
+const log = createLibLogger('diffwiki', 'update');
 
 /** Detect how the currently running `diffwiki` CLI was installed. */
 export function detectInstallMethod(execScriptPath = process.argv[1] ?? ''): InstallMethod {

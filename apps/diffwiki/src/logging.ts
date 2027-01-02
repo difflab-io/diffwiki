@@ -9,8 +9,8 @@
 
 import os from 'node:os';
 import path from 'node:path';
+import { resolveLogLevel, type LogLevel } from '@diffwiki/tsutils/logx';
 import { configureStderrAndFileLogging } from '@diffwiki/tsutils/server/logx';
-import { resolveLogLevel, type DiffwikiLogLevel } from 'diffwiki-core';
 
 // api -------------------------------------------------------------------------
 
@@ -22,7 +22,8 @@ export function configureCliLogging(argv: readonly string[] = process.argv): voi
   if (configured) return;
   const level = resolveCliLevel(argv);
   const logFilePath = path.join(diffwikiHome(), 'logs', 'diffwiki.log');
-  configureStderrAndFileLogging({ root: 'diffwiki', level, logFilePath });
+  const format = process.env.DIFFWIKI_LOG_FORMAT === 'jsonl' ? 'jsonl' : 'text';
+  configureStderrAndFileLogging({ root: 'diffwiki', level, logFilePath, format });
   configured = true;
 }
 
@@ -35,9 +36,9 @@ function diffwikiHome(): string {
   return override && override.length > 0 ? override : path.join(os.homedir(), '.diffwiki');
 }
 
-function resolveCliLevel(argv: readonly string[]): DiffwikiLogLevel {
+function resolveCliLevel(argv: readonly string[]): LogLevel {
   if (argv.includes('-v') || argv.includes('--verbose')) return 'debug';
   const flagIdx = argv.indexOf('--log');
   const flagValue = flagIdx !== -1 ? argv[flagIdx + 1] : undefined;
-  return resolveLogLevel(flagValue ? { DIFFWIKI_LOG: flagValue } : process.env);
+  return resolveLogLevel(flagValue ? { DIFFWIKI_LOG: flagValue } : process.env, 'DIFFWIKI_LOG', 'warning');
 }

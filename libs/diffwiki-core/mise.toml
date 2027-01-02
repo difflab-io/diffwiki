@@ -31,13 +31,13 @@ run = "bun run lint:fix"
 description = "Format diffwiki-core files"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --write "libs/diffwiki-core/{src,tests}/**/*.ts"'
+run = 'bunx prettier --write "libs/diffwiki-core/src/**/*.ts"'
 
 [tasks."format:check"]
 description = "Check formatting for diffwiki-core"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --check "libs/diffwiki-core/{src,tests}/**/*.ts"'
+run = 'bunx prettier --check "libs/diffwiki-core/src/**/*.ts"'
 
 [tasks."publish:rc"]
 description = "Publish a release candidate of diffwiki-core to npm"

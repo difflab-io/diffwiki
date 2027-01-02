@@ -29,10 +29,11 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki migrate` | Copy legacy v1 collections into v2 first-class wikis with SHA-256 verification |
    | `diffwiki link <repo>` | Link a wiki to a GitHub repository (`<owner>/<repo>` or URL) |
    | `diffwiki pull` | Pull updates for all remote wikis (or one wiki with `-w <slug>`) |
-   | `diffwiki push` | Push non-draft updates for writable remote wikis (or one wiki with `-w <slug>`) |
-   | `diffwiki sync` | Pull then push across remote wikis (or one wiki with `-w <slug>`) |
-   | `diffwiki status` | Show sync status for all wikis or one wiki (`-w <slug>`) |
-   | `diffwiki article` | Create, update, edit, and remove wiki entries (`[wiki[/subpath]:]slug`) |
+   | `diffwiki push` | Push personal drafts (`user/<username>`) or rolling learning PRs (`--learning <topic>`) |
+   | `diffwiki sync` | Pull then push personal branches across remote wikis (opt-in `--pr`/`--merge`) |
+   | `diffwiki status` | Show sync status, open learning PRs, and overlap warnings (`-w <slug>`) |
+   | `diffwiki article` | Create, edit, remove, and view version history (`article history`) of wiki entries |
+   | `diffwiki draft` | List, create, update, edit, discard, delete, and single-page `publish` drafts (`--personal` or `--learning`/`--pr`/`--branch`) |
    | `diffwiki search query` | Search across wikis (`-w <slugs>`, `--prefix <folder>`) |
    | `diffwiki search index` | Rebuild the search index for index-backed engines (such as `qmd`) |
    | `diffwiki templates list` | List available authoring and metadata shapes |
@@ -58,7 +59,7 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `/dw-remember` | Capture knowledge as a draft in a writable wiki + topic folder | "remember this", "add to the wiki" |
    | `/dw-forget` | Remove articles or unregister wikis through the CLI | "dw forget", "forget this", "remove wiki" |
    | `/dw-recall` | Fetch relevant entries into context | "recall from the wiki", "search the wiki" |
-   | `/dw-sync` | Pull and push remote wikis and join or open PRs | "dw sync", "diffwiki sync", "sync wiki" |
+   | `/dw-sync` | Pull upstream changes, sync personal branches, push rolling learning PRs, and check overlaps | "dw sync", "diffwiki sync", "sync wiki" |
    | `/dw-lint` | Lint entries and offer fixes | "lint the wiki", "check the wiki" |
    | `/dw-learn` | Propose and draft learnings from a session, history, or repo | "dw learn", "capture what we did" |
    | `/dw-dream` | Periodic improve, dedupe, and prune pass | "tidy the wiki", "improve the wiki" |

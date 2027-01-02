@@ -1,8 +1,8 @@
 /**
- * Diagnostics and health checks.
+ * Local installation diagnostics and health checks.
  *
- * `doctor()` inspects the diffwiki home directory, home version / pending
- * migrations, wikis registry, wiki paths & permissions, config, bundled
+ * `doctor()` inspects the local diffwiki home directory, home version /
+ * pending migrations, wikis registry, local wiki paths, config, bundled
  * templates, and optional runtime diagnostics supplied by callers (search
  * engine health, UI server state, conflicting shims).
  *
@@ -11,9 +11,14 @@
 
 import fs from 'node:fs/promises';
 import { readConfig } from './config';
-import { detectHomeVersionStatus, resolveTargetVersion } from './migrate';
-import { resolveHome, wikisRegistryPath } from './paths';
-import { readRegistry } from './registry';
+import {
+  detectHomeVersionStatus,
+  readRegistry,
+  resolveHome,
+  resolveTargetVersion,
+  wikisRegistryPath,
+  type HomeVersionStatus,
+} from './store';
 import { inspectTemplateDrift } from './templates';
 import type { Diagnostic } from './types';
 
@@ -27,7 +32,7 @@ export interface DoctorOptions {
 
 // api -------------------------------------------------------------------------
 
-/** Run all core diagnostics and return the results. */
+/** Run all local core diagnostics and return the results. */
 export async function doctor(opts: DoctorOptions = {}): Promise<Diagnostic[]> {
   const out: Diagnostic[] = [];
   const home = resolveHome();
@@ -42,20 +47,7 @@ export async function doctor(opts: DoctorOptions = {}): Promise<Diagnostic[]> {
     home,
     targetVersion: resolveTargetVersion(opts.cliVersion),
   });
-  if (versionStatus.state === 'migration-required') {
-    out.push({
-      level: 'error',
-      message: `home version ${versionStatus.detectedVersion} requires migration to ${versionStatus.targetVersion} (${versionStatus.pendingMigrations.join(', ')}) — run: diffwiki migrate`,
-    });
-  } else if (versionStatus.state === 'too-new') {
-    out.push({
-      level: 'error',
-      message: `home version ${versionStatus.detectedVersion} is newer than this CLI (${versionStatus.targetVersion}) — run: diffwiki update`,
-    });
-  } else {
-    const label = versionStatus.detectedVersion ?? `fresh (${versionStatus.targetVersion})`;
-    out.push({ level: 'ok', message: `home version current: ${label}` });
-  }
+  appendHomeVersionDiagnostic(out, versionStatus);
 
   out.push(
     (await exists(wikisRegistryPath()))
@@ -63,34 +55,9 @@ export async function doctor(opts: DoctorOptions = {}): Promise<Diagnostic[]> {
       : { level: 'warn', message: `wikis registry missing: ${wikisRegistryPath()}` },
   );
 
-  const config = await readConfig();
   if (versionStatus.state === 'current' || versionStatus.state === 'fresh') {
-    const registry = await readRegistry();
-    for (const w of registry.wikis) {
-      const perm = w.writable ? 'writable' : 'read-only';
-      const src = w.source.remoteUrl ? `${w.source.kind}:${w.source.remoteUrl}` : w.source.kind;
-      out.push(
-        (await exists(w.path))
-          ? { level: 'ok', message: `wiki "${w.slug}" (${perm}, ${src}) -> ${w.path}` }
-          : { level: 'error', message: `wiki "${w.slug}" points to missing path: ${w.path}` },
-      );
-    }
-
-    if (config.defaultWiki) {
-      const found = registry.wikis.some((w) => w.slug === config.defaultWiki);
-      out.push(
-        found
-          ? { level: 'ok', message: `default wiki: ${config.defaultWiki}` }
-          : {
-              level: 'error',
-              message: `default wiki "${config.defaultWiki}" is not registered`,
-            },
-      );
-    } else {
-      out.push({ level: 'warn', message: 'no default wiki set' });
-    }
+    await appendWikiDiagnostics(out);
   }
-
   if (opts.bundledTemplatesDir) {
     await appendTemplateDiagnostics(out, opts.bundledTemplatesDir);
   }
@@ -102,6 +69,51 @@ export async function doctor(opts: DoctorOptions = {}): Promise<Diagnostic[]> {
 }
 
 // helpers ---------------------------------------------------------------------
+
+function appendHomeVersionDiagnostic(out: Diagnostic[], versionStatus: HomeVersionStatus): void {
+  if (versionStatus.state === 'migration-required') {
+    out.push({
+      level: 'error',
+      message: `home version ${versionStatus.detectedVersion} requires migration to ${versionStatus.targetVersion} (${versionStatus.pendingMigrations.join(', ')}) — run: diffwiki migrate`,
+    });
+    return;
+  }
+  if (versionStatus.state === 'too-new') {
+    out.push({
+      level: 'error',
+      message: `home version ${versionStatus.detectedVersion} is newer than this CLI (${versionStatus.targetVersion}) — run: diffwiki update`,
+    });
+    return;
+  }
+  const label = versionStatus.detectedVersion ?? `fresh (${versionStatus.targetVersion})`;
+  out.push({ level: 'ok', message: `home version current: ${label}` });
+}
+
+async function appendWikiDiagnostics(out: Diagnostic[]): Promise<void> {
+  const config = await readConfig();
+  const registry = await readRegistry();
+  for (const w of registry.wikis) {
+    const perm = w.writable ? 'writable' : 'read-only';
+    const src = w.source.remoteUrl ? `${w.source.kind}:${w.source.remoteUrl}` : w.source.kind;
+    const pathOk = await exists(w.path);
+    out.push(
+      pathOk
+        ? { level: 'ok', message: `wiki "${w.slug}" (${perm}, ${src}) -> ${w.path}` }
+        : { level: 'error', message: `wiki "${w.slug}" points to missing path: ${w.path}` },
+    );
+  }
+
+  if (!config.defaultWiki) {
+    out.push({ level: 'warn', message: 'no default wiki set' });
+    return;
+  }
+  const found = registry.wikis.some((w) => w.slug === config.defaultWiki);
+  out.push(
+    found
+      ? { level: 'ok', message: `default wiki: ${config.defaultWiki}` }
+      : { level: 'error', message: `default wiki "${config.defaultWiki}" is not registered` },
+  );
+}
 
 async function exists(target: string): Promise<boolean> {
   try {

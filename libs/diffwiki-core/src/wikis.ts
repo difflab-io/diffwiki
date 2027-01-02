@@ -1,8 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
-import { clearConfigValue, readConfig } from './config';
 import {
+  clearConfigValue,
+  PROJECT_CONFIG_FILE,
+  readConfig,
+  readProjectConfig,
+  readProtectedProjectConfig,
+} from './config';
+import {
+  DiffwikiError,
   DirtyWikiCloneError,
   InvalidTargetError,
   NoDefaultWikiError,
@@ -10,6 +17,7 @@ import {
   WikiExistsError,
   WikiNotFoundError,
   WikiReadOnlyError,
+  WikiSourceNotFoundError,
   WorktreeNotAllowedError,
 } from './errors';
 import {
@@ -24,19 +32,32 @@ import {
   cloneRepo,
   defaultRemoteBranch,
   ensureGitRepo,
+  GitCommandError,
+  gitToplevel,
   isLinkedWorktree,
   isRepoDirtyOrUnpushed,
   pullFastForward,
   remoteOriginUrl,
+  repoId,
   repoRemoteName,
-} from './git';
-import { getLogger } from './logger';
-import { wikiDir, wikiRepoDir } from './paths';
-import { PROJECT_CONFIG_FILE } from './project';
-import { readRegistry, registerWiki, unregisterWiki } from './registry';
-import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
+  upstreamStatus,
+} from '@diffwiki/tsutils/server/gitx';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { ensureWikiMeta } from './meta';
+import {
+  computeWikiId,
+  normalizeSubPath,
+  readRegistry,
+  registerWiki,
+  unregisterWiki,
+  wikiDir,
+  wikiRepoDir,
+} from './store';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { slugify } from '@diffwiki/tsutils/slug';
-import type { Audience, WikiEntry, WikiSource } from './types';
+import type { Audience, ContributionAccessResult, ProjectConfig, WikiEntry, WikiSource } from './types';
+import { evaluateContributionAccess, UserService, type UserServiceApi } from './user';
+import { isManagedWorktreePath } from './drafts/worktrees';
 
 // types -----------------------------------------------------------------------
 
@@ -80,6 +101,12 @@ export interface RefreshWikiOptions {
 export interface CheckWritableOptions {
   forge?: ForgeAdapter;
   runner?: CommandRunner;
+  /** Optional repo root to enforce protected `origin/main:diffwiki.yaml` contributions policy. */
+  repoRoot?: string;
+  /** Optional explicit actor handle for `contributions.contributors` allowlist checks. */
+  actor?: string;
+  /** Optional actor team slugs (e.g. `@difflab-io/core`) for allowlist checks. */
+  actorTeams?: string[];
 }
 
 export interface OpenWikiUrlOptions {
@@ -96,9 +123,33 @@ export interface OpenWikiUrlResult {
   created: boolean;
 }
 
+export interface DiscoveredWikiSource {
+  repoRoot: string;
+  contentPath: string;
+  subPath: string;
+  title?: string;
+  config?: ProjectConfig;
+  detectedVia: 'diffwiki.yaml' | 'docs' | 'subpath';
+}
+
+export interface WikiGitStatus {
+  branch?: string;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+}
+
+export interface CoreWikiServiceDeps extends BaseServiceDeps {
+  readonly user: UserServiceApi;
+  readonly runner: CommandRunner;
+  readonly forge?: ForgeAdapter;
+}
+
+export type CoreWikiServiceApi = ServiceInstance<typeof CoreWikiService>;
+
 // api -------------------------------------------------------------------------
 
-const log = getLogger('wikis');
+const log = createLibLogger('diffwiki', 'wikis');
 
 export async function listWikis(): Promise<WikiEntry[]> {
   return (await readRegistry()).wikis;
@@ -138,32 +189,91 @@ export function assertWikiWritable(entry: Pick<WikiEntry, 'slug' | 'writable'>, 
 
 /**
  * Determine whether the current user can push branches to a wiki's Git source:
- * - Local-only repository (no remoteUrl): writable = true
- * - Remote repository with supported ForgeAdapter: forge.canPush()
+ * - Local-only repository (no remoteUrl): writable = true (unless `diffwiki.yaml` sets `contributions.mode: read-only`)
+ * - Remote repository with supported ForgeAdapter: `forge.canPush()` intersected with protected `origin/main:diffwiki.yaml` policy
  * - Remote repository without a forge adapter: writable = false
  */
 export async function checkWikiWritable(source: WikiSource, opts?: CheckWritableOptions): Promise<boolean> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const protectedConfig = opts?.repoRoot
+    ? await readProtectedProjectConfig(opts.repoRoot, { baseBranch: source.defaultBranch, runner }).catch(
+        () => undefined,
+      )
+    : undefined;
+
   if (!source.remoteUrl) {
-    log.debug('wiki source has no remote URL; marking writable=true');
-    return true;
+    const policy = evaluateContributionAccess(protectedConfig?.contributions, {
+      canPush: true,
+      actor: opts?.actor,
+      actorTeams: opts?.actorTeams,
+    });
+    log.debug(`wiki source has no remote URL; policy mode=${policy.mode}, allowed=${policy.allowed}`);
+    return policy.allowed && !policy.requiresFork;
   }
   if (/^file:\/\//i.test(source.remoteUrl) && !opts?.forge) {
     log.debug(`file:// remote ${source.remoteUrl} has no forge adapter; marking writable=false`);
     return false;
   }
-  const forge = opts?.forge ?? tryResolveForge(source.remoteUrl, opts?.runner ?? defaultCommandRunner);
+  const forge = opts?.forge ?? tryResolveForge(source.remoteUrl, runner);
   if (!forge) {
     log.debug(`no forge adapter for remote ${source.remoteUrl}; marking writable=false`);
     return false;
   }
   try {
     const canPush = await forge.canPush();
-    log.debug(`forge permission check for ${source.remoteUrl}: writable=${canPush}`);
-    return canPush;
+    let actor = opts?.actor;
+    if (!actor && protectedConfig?.contributions?.contributors?.length) {
+      actor = await forge.resolveDefaultUser().catch(() => undefined);
+    }
+    const policy = evaluateContributionAccess(protectedConfig?.contributions, {
+      canPush,
+      actor,
+      actorTeams: opts?.actorTeams,
+    });
+    const writable = canPush && policy.allowed && !policy.requiresFork;
+    log.debug(
+      `forge permission check for ${source.remoteUrl}: canPush=${canPush}, policy=${policy.mode}, writable=${writable}`,
+    );
+    return writable;
   } catch (err) {
     log.debug(`forge permission check failed for ${source.remoteUrl}: ${String(err)}; marking writable=false`);
     return false;
   }
+}
+
+/**
+ * Evaluate full protected `origin/main:diffwiki.yaml` write access for an existing
+ * wiki entry, distinguishing direct contributor writes from `fork-pr` and `read-only`.
+ */
+export async function checkWikiWritePolicy(
+  entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source' | 'writable'>,
+  opts?: CheckWritableOptions,
+): Promise<ContributionAccessResult> {
+  const runner = opts?.runner ?? defaultCommandRunner;
+  const protectedConfig = await readProtectedProjectConfig(entry.repoRoot, {
+    baseBranch: entry.source.defaultBranch,
+    runner,
+  }).catch(() => undefined);
+
+  if (!entry.source.remoteUrl) {
+    return evaluateContributionAccess(protectedConfig?.contributions, {
+      canPush: true,
+      actor: opts?.actor,
+      actorTeams: opts?.actorTeams,
+    });
+  }
+
+  const forge = opts?.forge;
+  const canPush = forge ? await forge.canPush().catch(() => false) : entry.writable;
+  let actor = opts?.actor;
+  if (!actor && forge && protectedConfig?.contributions?.contributors?.length) {
+    actor = await forge.resolveDefaultUser().catch(() => undefined);
+  }
+  return evaluateContributionAccess(protectedConfig?.contributions, {
+    canPush,
+    actor,
+    actorTeams: opts?.actorTeams,
+  });
 }
 
 /**
@@ -211,7 +321,7 @@ export async function openWikiByUrl(opts: OpenWikiUrlOptions): Promise<OpenWikiU
 export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
   const cwd = await fs.realpath(path.resolve(opts.cwd)).catch(() => path.resolve(opts.cwd));
   const root = await ensureGitRepo(cwd);
-  if (await isLinkedWorktree(cwd)) throw new WorktreeNotAllowedError(root);
+  if ((await isLinkedWorktree(cwd)) && !isManagedWorktreePath(cwd)) throw new WorktreeNotAllowedError(root);
 
   const wikiRel = normalizeSubPath(opts.wikiPath ?? 'wiki');
   const absContent = path.resolve(cwd, wikiRel);
@@ -236,7 +346,7 @@ export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
     ...(forgeAdapter ? { forge: forgeAdapter.kind } : {}),
     ...(remoteUrl ? { defaultBranch: await defaultRemoteBranch(root) } : {}),
   };
-  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner });
+  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner, repoRoot: root });
 
   const baseName = opts.slug ?? (await repoRemoteName(root)) ?? path.basename(cwd);
   const slug = await allocateSlug(baseName, opts.slug !== undefined);
@@ -254,7 +364,7 @@ export async function initWiki(opts: InitWikiOptions): Promise<WikiEntry> {
     writableCheckedAt: new Date().toISOString(),
     createdAt: new Date().toISOString(),
   };
-  await registerWiki(entry);
+  await registerWikiWithMeta(entry);
   log.debug(`initialized local wiki "${entry.slug}" at ${entry.path} (writable=${entry.writable})`);
   return entry;
 }
@@ -278,14 +388,18 @@ export async function refreshWiki(slug?: string, opts?: RefreshWikiOptions): Pro
         log.debug(`refresh pull skipped/failed for wiki "${entry.slug}": ${String(err)}`);
       }
     }
-    const writable = await checkWikiWritable(entry.source, { forge: opts?.forge, runner });
+    const writable = await checkWikiWritable(entry.source, {
+      forge: opts?.forge,
+      runner,
+      repoRoot: entry.repoRoot,
+    });
     const next: WikiEntry = {
       ...entry,
       source: { ...entry.source, ...(defaultBranch ? { defaultBranch } : {}) },
       writable,
       writableCheckedAt: new Date().toISOString(),
     };
-    await registerWiki(next);
+    await registerWikiWithMeta(next);
     updated.push(next);
   }
   return updated;
@@ -325,6 +439,84 @@ export async function removeWiki(slug: string, opts?: RemoveWikiOptions): Promis
   return entry;
 }
 
+/**
+ * Discover a wiki inside `repoRoot` (optionally scoped to `requestedSubPath`):
+ * 1. If `requestedSubPath` is provided, inspect `<repoRoot>/<subPath>/diffwiki.yaml`
+ *    else use `<repoRoot>/<subPath>` if it is an existing directory.
+ * 2. Otherwise inspect `<repoRoot>/diffwiki.yaml` (resolving its single `path`),
+ *    else fall back to `<repoRoot>/docs/` if it is an existing directory.
+ * 3. Otherwise throw `WikiSourceNotFoundError`.
+ */
+export async function discoverWikiInRepo(
+  repoRoot: string,
+  requestedSubPath?: string,
+  sourceLabel?: string,
+): Promise<DiscoveredWikiSource> {
+  const absRoot = path.resolve(repoRoot);
+  const label = sourceLabel ?? absRoot;
+
+  if (requestedSubPath && normalizeSubPath(requestedSubPath) !== '.') {
+    return discoverSubPathWiki(absRoot, normalizeSubPath(requestedSubPath), label);
+  }
+
+  const rootConfig = await readProjectConfig(absRoot);
+  if (rootConfig) {
+    const resolved = path.resolve(absRoot, rootConfig.path);
+    assertWithin(absRoot, resolved, rootConfig.path);
+    if (!(await isDirectory(resolved))) throw new WikiSourceNotFoundError(label);
+    const rel = path.relative(absRoot, resolved).split(path.sep).join('/') || '.';
+    return {
+      repoRoot: absRoot,
+      contentPath: resolved,
+      subPath: rel,
+      title: rootConfig.title,
+      config: rootConfig,
+      detectedVia: 'diffwiki.yaml',
+    };
+  }
+
+  const docsDir = path.join(absRoot, 'docs');
+  if (await isDirectory(docsDir)) {
+    return { repoRoot: absRoot, contentPath: docsDir, subPath: 'docs', detectedVia: 'docs' };
+  }
+
+  throw new WikiSourceNotFoundError(label);
+}
+
+/**
+ * Resolve the registered wiki that contains `cwd`: prefers the most specific
+ * matching content path, then falls back to a wiki sharing the same repo root.
+ */
+export async function resolveCwdWiki(cwd: string): Promise<WikiEntry | undefined> {
+  const abs = path.resolve(cwd);
+  const all = (await readRegistry()).wikis;
+  const bestByPath = findLongestMatchingWiki(all, abs, (w) => w.path);
+  if (bestByPath) return bestByPath;
+
+  const top = await gitToplevel(abs);
+  if (top) {
+    const absTop = path.resolve(top);
+    const sameRoot = all.filter((w) => path.resolve(w.repoRoot) === absTop);
+    if (sameRoot.length === 1) return sameRoot[0];
+    const id = await repoId(absTop);
+    if (id) {
+      const sameId = all.filter((w) => w.id.startsWith(`${id}#`));
+      if (sameId.length === 1) return sameId[0];
+    }
+  }
+
+  return findLongestMatchingWiki(all, abs, (w) => w.repoRoot);
+}
+
+/** Branch + upstream status for a wiki from its repository root. */
+export async function wikiGitStatus(entry: WikiEntry): Promise<WikiGitStatus | undefined> {
+  if (!entry.repoRoot) return undefined;
+  const top = await gitToplevel(entry.repoRoot);
+  if (!top) return undefined;
+  const s = await upstreamStatus(entry.repoRoot);
+  return { branch: s.branch, ahead: s.ahead, behind: s.behind, hasUpstream: s.hasUpstream };
+}
+
 /** Resolve a target wiki slug: explicit slug -> cwd wiki -> config.defaultWiki. */
 export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cwd()): Promise<WikiEntry> {
   if (explicitSlug) return requireWiki(explicitSlug);
@@ -335,7 +527,69 @@ export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cw
   return requireWiki(defaultSlug);
 }
 
+export const CoreWikiService = defineService({
+  name: 'wiki',
+  defaults: (): CoreWikiServiceDeps => ({
+    user: UserService.default,
+    runner: defaultCommandRunner,
+  }),
+  create: ({ deps, logger }) => ({
+    list: () => listWikis(),
+    find: (slug: string) => findWiki(slug),
+    findById: (id: string) => findWikiById(id),
+    findByRemote: (remoteUrl: string, subPath?: string) => findWikiByRemote(remoteUrl, subPath),
+    resolveDefault: (explicitSlug?: string) => resolveDefaultWiki(explicitSlug),
+
+    async add(opts: AddWikiOptions) {
+      const entry = await addWiki({ runner: deps.runner, forge: deps.forge, ...opts });
+      logger.debug('wiki.added', { slug: entry.slug, kind: entry.source.kind, writable: entry.writable });
+      return entry;
+    },
+
+    async openByUrl(opts: OpenWikiUrlOptions) {
+      const result = await openWikiByUrl({ runner: deps.runner, forge: deps.forge, ...opts });
+      logger.debug('wiki.opened_by_url', { slug: result.wiki.slug, created: result.created });
+      return result;
+    },
+
+    async init(opts: InitWikiOptions) {
+      const entry = await initWiki({ runner: deps.runner, ...opts });
+      logger.debug('wiki.initialized', { slug: entry.slug, path: entry.path });
+      return entry;
+    },
+
+    async refresh(slug?: string, opts?: RefreshWikiOptions) {
+      const refreshed = await refreshWiki(slug, { runner: deps.runner, forge: deps.forge, ...opts });
+      logger.debug('wiki.refreshed', { slug: slug ?? 'all', count: refreshed.length });
+      return refreshed;
+    },
+
+    async remove(slug: string, opts?: RemoveWikiOptions) {
+      const removed = await removeWiki(slug, { runner: deps.runner, ...opts });
+      logger.debug('wiki.removed', { slug, deleteClone: Boolean(opts?.deleteClone) });
+      return removed;
+    },
+  }),
+});
+
 // helpers ---------------------------------------------------------------------
+
+async function registerWikiWithMeta(entry: WikiEntry): Promise<void> {
+  await registerWiki(entry);
+  if (!entry.writable) return;
+  try {
+    await fs.access(entry.path);
+  } catch {
+    return;
+  }
+  try {
+    await ensureWikiMeta(entry);
+  } catch (err) {
+    throw new DiffwikiError(
+      `Wiki ${entry.slug} registered, but metadata setup failed: ${String(err)}. Repair with: diffwiki meta init ${entry.slug}`,
+    );
+  }
+}
 
 async function requireWiki(slug: string): Promise<WikiEntry> {
   const entry = await findWiki(slug);
@@ -355,7 +609,7 @@ async function isExistingLocalDir(target: string): Promise<boolean> {
 async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<WikiEntry> {
   const absTarget = await fs.realpath(path.resolve(targetDir)).catch(() => path.resolve(targetDir));
   const root = await ensureGitRepo(absTarget);
-  if (await isLinkedWorktree(absTarget)) throw new WorktreeNotAllowedError(root);
+  if ((await isLinkedWorktree(absTarget)) && !isManagedWorktreePath(absTarget)) throw new WorktreeNotAllowedError(root);
 
   const relFromTarget = path.relative(root, absTarget).split(path.sep).join('/');
   const requestedSub = opts.subPath ?? (relFromTarget && relFromTarget !== '.' ? relFromTarget : undefined);
@@ -373,7 +627,7 @@ async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<Wi
     ...(forgeAdapter ? { forge: forgeAdapter.kind } : {}),
     ...(remoteUrl ? { defaultBranch: await defaultRemoteBranch(root) } : {}),
   };
-  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner });
+  const writable = await checkWikiWritable(source, { forge: opts.forge, runner: opts.runner, repoRoot: root });
 
   const defaultBase =
     opts.slug ??
@@ -397,7 +651,7 @@ async function addLocalWiki(targetDir: string, opts: AddWikiOptions): Promise<Wi
     ...(opts.audience ? { audience: opts.audience } : {}),
     createdAt: new Date().toISOString(),
   };
-  await registerWiki(entry);
+  await registerWikiWithMeta(entry);
   log.debug(
     `added local wiki "${entry.slug}" via ${discovered.detectedVia} (${entry.path}, writable=${entry.writable})`,
   );
@@ -422,7 +676,12 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
 
   let cloned = false;
   try {
-    await cloneRepo(parsed.remoteUrl, destRepo, runner);
+    try {
+      await cloneRepo(parsed.remoteUrl, destRepo, runner);
+    } catch (err) {
+      if (err instanceof GitCommandError) throw new DiffwikiError(err.message);
+      throw err;
+    }
     cloned = true;
     const discovered = await discoverWikiInRepo(destRepo, subPath, parsed.remoteUrl);
     const id = await computeWikiId(destRepo, discovered.subPath);
@@ -440,7 +699,7 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
       ...(parsed.forge ? { forge: parsed.forge } : {}),
       defaultBranch,
     };
-    const writable = await checkWikiWritable(source, { forge: opts.forge, runner });
+    const writable = await checkWikiWritable(source, { forge: opts.forge, runner, repoRoot: destRepo });
 
     const entry: WikiEntry = {
       id,
@@ -456,7 +715,7 @@ async function addRemoteWiki(rawUrl: string, opts: AddWikiOptions): Promise<Wiki
       ...(opts.audience ? { audience: opts.audience } : {}),
       createdAt: new Date().toISOString(),
     };
-    await registerWiki(entry);
+    await registerWikiWithMeta(entry);
     log.debug(
       `added remote wiki "${entry.slug}" from ${parsed.remoteUrl} via ${discovered.detectedVia} (writable=${entry.writable})`,
     );
@@ -485,4 +744,59 @@ async function allocateSlug(raw: string, strict: boolean): Promise<string> {
     n += 1;
   }
   return candidate;
+}
+
+async function discoverSubPathWiki(absRoot: string, norm: string, label: string): Promise<DiscoveredWikiSource> {
+  const subDir = path.resolve(absRoot, norm);
+  assertWithin(absRoot, subDir, norm);
+  if (!(await isDirectory(subDir))) throw new WikiSourceNotFoundError(`${label}/${norm}`);
+
+  const subConfig = await readProjectConfig(subDir);
+  if (!subConfig) {
+    return { repoRoot: absRoot, contentPath: subDir, subPath: norm, detectedVia: 'subpath' };
+  }
+
+  const resolved = path.resolve(subDir, subConfig.path);
+  assertWithin(absRoot, resolved, subConfig.path);
+  if (!(await isDirectory(resolved))) throw new WikiSourceNotFoundError(`${label}/${norm}`);
+  const rel = path.relative(absRoot, resolved).split(path.sep).join('/') || '.';
+  return {
+    repoRoot: absRoot,
+    contentPath: resolved,
+    subPath: rel,
+    title: subConfig.title,
+    config: subConfig,
+    detectedVia: 'diffwiki.yaml',
+  };
+}
+
+function findLongestMatchingWiki(
+  all: WikiEntry[],
+  absCwd: string,
+  pickDir: (w: WikiEntry) => string,
+): WikiEntry | undefined {
+  let best: WikiEntry | undefined;
+  let bestLen = -1;
+  for (const w of all) {
+    const base = path.resolve(pickDir(w));
+    if ((absCwd === base || absCwd.startsWith(base + path.sep)) && base.length > bestLen) {
+      best = w;
+      bestLen = base.length;
+    }
+  }
+  return best;
+}
+
+async function isDirectory(target: string): Promise<boolean> {
+  try {
+    return (await fs.stat(target)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function assertWithin(root: string, candidate: string, raw: string): void {
+  if (candidate !== root && !candidate.startsWith(root + path.sep)) {
+    throw new InvalidTargetError(raw, 'wiki path escapes repository root');
+  }
 }

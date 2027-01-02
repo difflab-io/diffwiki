@@ -2,7 +2,7 @@
   "name": "diffwiki-core",
   "version": "0.20.0",
   "description": "Core configuration, registry, and article management for diffwiki",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/difflab-io/diffwiki.git",
@@ -17,6 +17,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js",
+      "require": "./dist/config.cjs"
+    },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "import": "./dist/store.js",
+      "require": "./dist/store.cjs"
     }
   },
   "files": [
@@ -29,8 +39,8 @@
   "scripts": {
     "build": "tsup",
     "test": "vitest run --passWithNoTests",
-    "lint": "eslint src tests --no-error-on-unmatched-pattern && tsc --noEmit",
-    "lint:fix": "eslint src tests --no-error-on-unmatched-pattern --fix"
+    "lint": "eslint src --no-error-on-unmatched-pattern && tsc --noEmit",
+    "lint:fix": "eslint src --no-error-on-unmatched-pattern --fix"
   },
   "dependencies": {
     "@logtape/logtape": "^2.2.4",

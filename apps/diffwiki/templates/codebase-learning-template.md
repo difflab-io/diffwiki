@@ -1,26 +1,42 @@
 ---
 shape: codebase-learning
 category: meta
-purpose: Architecture or implementation pattern mined from a repository via dw-learn repo.
+purpose: Architecture or implementation pattern mined from inspecting a repository.
 ---
 
-<!-- Write terse Simple English. Include exact code or config snippets from the inspected commit without paraphrasing. Use ## Implication for the generalized reusable pattern. -->
+<!--
+SELF-CONTAINED & SCANNABLE CHECKLIST:
+- Include repo, commit/ref, and inspected area in the table so the snippet has full context.
+- Code: `file:lines` header above every fence, real language tag, <=20 lines (use `// ...` or `# ...` for elisions).
+- Summarize first, show exact code second, generalize third.
+- References: real repository/commit/file URLs or published wiki links only. Never link `.meta/local/` or `.meta/attachments/`.
+-->
 
 ## Summary
 
-One to two lines stating the pattern mined from the repository.
+One to two sentences stating the pattern or constraint mined from the repository.
+
+| Field | Value |
+| --- | --- |
+| **Repository** | `<org/repo>` |
+| **Commit** | `<short-sha>` (`<YYYY-MM-DD>`) |
+| **Trigger** | `<why this code was inspected>` |
 
 ## Context
 
-### Inspected code snippet
+### Inspected code
 
-```text
-Exact relevant code or configuration excerpt with file and line locator.
+`path/to/file.ts:10-28`
+
+```ts
+// Exact relevant code or configuration excerpt (<=20 lines)
 ```
+
+*Relevance: One-sentence explanation of why this implementation matters.*
 
 ## Implication
 
-Generalized architecture pattern, trade-offs, and reusable recipe in Simple English. Add `###` subheadings, diagrams, or generalized snippets when helpful.
+Generalized architecture pattern, trade-offs, and reusable recipe in Simple English. Use `###` subheadings, tables, Mermaid diagrams, or short generalized snippets when helpful. Never list updated articles here.
 
 ## References
 

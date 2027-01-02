@@ -1,38 +1,49 @@
 ---
 shape: dream-learning
 category: meta
-purpose: Keep one dream change inspectable through its raw evidence, Before/After patch, and observed result.
+purpose: Self-contained provenance for a maintenance rewrite, consolidation, or deprecation by dw-dream.
 ---
 
-<!-- Write terse Simple English. Quote primary evidence verbatim without paraphrasing. Show exact Before and After patch snippets and link source records under ## References. -->
+<!--
+SELF-CONTAINED & SCANNABLE CHECKLIST:
+- Never write "Not repeated; see linked record." Carry forward the load-bearing quote and snippet inline.
+- Metadata in table (<=5 rows), never jammed into prose.
+- Quote triggering evidence verbatim (`> **User:**` or `**Source:**`).
+- Show causal Before -> Feedback -> After: triggering evidence, focused `diff` snippet (<=20 lines) with file path header, and optional `../artifacts/<file>` screenshots.
+- References: real external URLs, Git-tracked `../artifacts/<file>`, or published wiki article links only. Never link gitignored `.meta/local/` or broken sibling `.meta/` files.
+-->
 
 ## Summary
 
-One to two lines stating the maintenance change and observed result.
+One to two sentences stating the maintenance change and observed result.
+
+| Field | Value |
+| --- | --- |
+| **Action** | `<rewrite | consolidation | deprecation>` |
+| **Trigger** | `<lint failure, user steering, or duplicate articles>` |
+| **Result** | `<observed lint or structural outcome>` |
 
 ## Context
 
 ### Triggering evidence
 
-> Verbatim user request, review quote, or primary record excerpt (never paraphrased).
+> **User:**
+> Verbatim user request, review quote, or primary evidence excerpt (light typo fixes allowed; never paraphrase).
 
-Before:
+### Patch summary
 
-```text
-Exact article or metadata snippet before dw-dream changed it.
-```
+`<article-slug>/index.md`
 
-After:
-
-```text
-Exact snippet after the dw-dream change.
+```diff
+- prior structure or stale guidance
++ updated structure or consolidated guidance
 ```
 
 ## Implication
 
-Conceptual maintenance rule or generalized pattern extracted from this change.
+Conceptual maintenance rule or generalized pattern extracted from this change. Never list updated articles here.
 
 ## References
 
-- [Primary source record](./YYYYMMDD-source-record.md)
-- [Related PR or commit](https://example.com)
+- [Related PR, commit, or upstream doc](https://example.com)
+- [Related wiki article](../../../../<topic>/<slug>/index.md)

@@ -1,36 +1,59 @@
 ---
 shape: pr-learning
 category: meta
-purpose: Human PR or MR review feedback with verbatim reviewer comments and commit Before/After snippets.
+purpose: Human PR, MR, or plan-revision review feedback with causal Before -> Review -> After evidence.
 ---
 
-<!-- Write terse Simple English. Copy human reviewer comments verbatim (exclude AI review comments). Show exact Before and After snippets from PR commits. Use ## Implication for the generalized coding or design recipe. -->
+<!--
+SELF-CONTAINED & SCANNABLE CHECKLIST:
+- Reader was NOT on the PR: follow strict causal order in ## Context:
+  1. What existed (Before): actual concrete code, test, PR body, or plan excerpt under review — never abstract `{{...}}` template placeholders.
+  2. Review thread: verbatim human reviewer comment (exclude AI review comments), one blockquote per turn, bold speaker labels (`**Reviewer (@handle):**`, `**Author (@handle):**`), preserving paragraph breaks and nested bullet indentation (never flatten multi-line comments), <=4 turns.
+  3. What changed (After): focused `diff` or `After` code/screenshot (`![After](../artifacts/after.png)`), <=20 lines (+/-3 lines context).
+- Lightweight visual/text evidence belongs in Git-tracked `../artifacts/<file>` (never gitignored `../attachments/` or `../local/`).
+- References: real PR, commit, `../artifacts/<file>`, or published wiki links only.
+-->
 
 ## Summary
 
-One to two lines stating the review feedback and the resulting engineering rule.
+One to two sentences stating the human review feedback and the resulting engineering rule.
+
+| Field | Value |
+| --- | --- |
+| **Project** | `<org/repo>` |
+| **PR / Revision** | `<PR #N or plan revision>` |
+| **Trigger** | `<one-line review concern or design correction>` |
 
 ## Context
 
-### Review thread
+### Code or plan under review (Before)
 
-> Verbatim human reviewer comment (never paraphrased).
+`path/to/file.ts:18-30`
 
-Before:
-
-```text
-Exact code or test snippet before the PR revision commit.
+```ts
+// Exact snippet the reviewer commented on (<=20 lines)
 ```
 
-After:
+### Review thread
 
-```text
-Exact code or test snippet after addressing the review comment.
+> **Reviewer (@handle):**
+> Verbatim human reviewer comment (light typo fixes and `[...]` trimming allowed; never paraphrase).
+
+> **Author (@handle):**
+> Short verbatim reply only when needed for context.
+
+### Resolution (After)
+
+`path/to/file.ts:18-30`
+
+```diff
+- code before addressing review feedback
++ code after addressing review feedback
 ```
 
 ## Implication
 
-Generalized rule, pattern, or architecture recipe extracted from the review. Add `###` subheadings, diagrams, or generalized code when helpful.
+Generalized rule, pattern, or architecture recipe extracted from the review. Use `###` subheadings, tables, Mermaid diagrams, or short generalized snippets when helpful. Never list updated articles here.
 
 ## References
 

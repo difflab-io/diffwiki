@@ -35,7 +35,7 @@ Return the tightest relevant wiki entries for a query. Read-only. Never mutate.
 
    > Note: the wiki's browser search UI has no LLM, so it can't do this — its
    > results for short queries are weaker than agent-driven recall. See
-   > `docs/search.md`.
+   > `docs/architecture/diffwiki-search.md`.
 
 3. **Return results.**
    - Default: a compact ranked list — `title (wiki) — path` for the top 5–8 hits, each with its one-line snippet if present.
