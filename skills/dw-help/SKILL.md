@@ -25,6 +25,7 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki init` | Initialize a single-path `diffwiki.yaml` in the current Git repo and register it |
    | `diffwiki remove <slug>` | Unregister a wiki (leaves disk files untouched unless `--delete-clone`) |
    | `diffwiki refresh [slug]` | Pull remote updates and re-check push permissions |
+   | `diffwiki rename <slug> --title <name>` | Change a remembered wiki's display name (optional `--sync-config` for `diffwiki.yaml`) |
    | `diffwiki edit [target]` | Open a writable wiki or article in your editor |
    | `diffwiki migrate` | Copy legacy v1 collections into v2 first-class wikis with SHA-256 verification |
    | `diffwiki link <repo>` | Link a wiki to a GitHub repository (`<owner>/<repo>` or URL) |
@@ -40,7 +41,7 @@ Orient the user to what diffwiki can do. Cover both the CLI and the installed ag
    | `diffwiki templates init` | Seed templates to `~/.diffwiki/templates/` |
    | `diffwiki templates refresh` | Refresh unmodified bundled templates while keeping user overrides |
    | `diffwiki update` | Upgrade the CLI, run pending migrations, restart stale UI servers, and refresh templates/skills (`--skip-install`, `--migrate-only`, `--check`) |
-   | `diffwiki meta` | Capture and reindex raw source records under `~/.diffwiki/wikis/<slug>/meta/` |
+   | `diffwiki meta` | Capture and reindex provenance records in colocated `<slug>/.meta/` directories |
    | `diffwiki context` | Manage recall context (`context.wikis` in `diffwiki.yaml`) |
    | `diffwiki lint` | Check entries against template rules (`-w current\|all\|<slugs>`) |
    | `diffwiki config` | Read and write global configuration (`defaultWiki`, `defaultSearch`, `editor`, `showSystem`) |
