@@ -57,7 +57,7 @@ import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diff
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, ContributionAccessResult, ProjectConfig, WikiEntry, WikiSource } from './types';
 import { evaluateContributionAccess, UserService, type UserServiceApi } from './user';
-import { isManagedWorktreePath } from './drafts';
+import { isManagedWorktreePath } from './drafts/worktrees';
 
 // types -----------------------------------------------------------------------
 

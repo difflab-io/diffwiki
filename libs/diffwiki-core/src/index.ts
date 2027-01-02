@@ -16,7 +16,7 @@ import { ArticleService, type ArticleServiceApi } from './articles';
 import { ConfigService, type ConfigServiceApi } from './config';
 import { tryResolveForge, type ForgeAdapter } from './forge';
 import { HistoryService, type HistoryServiceApi } from './history';
-import { CoreDraftService, type CoreDraftServiceApi } from './drafts';
+import { CoreDraftService, type CoreDraftServiceApi } from './drafts/service';
 import { MetaService, type MetaServiceApi } from './meta';
 import { resolveHome, StoreService, type StoreServiceApi } from './store';
 import { SyncService, type SyncServiceApi } from './sync';
