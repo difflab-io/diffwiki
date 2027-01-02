@@ -122,10 +122,23 @@ export async function listPageHistory(
   if (!target) return [];
 
   const limit = Math.max(1, Math.min(200, opts?.limit ?? 50));
+  const fetchLimit = Math.min(250, limit + 30);
   const format = `${COMMIT_SEP}%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%ae${FIELD_SEP}%aI${FIELD_SEP}%s`;
   const res = await runner(
     'git',
-    ['log', '--follow', '--name-only', `--format=${format}`, '-n', String(limit), target.ref, '--', target.indexRel],
+    [
+      '-c',
+      'core.quotepath=false',
+      'log',
+      '--follow',
+      '--name-status',
+      `--format=${format}`,
+      '-n',
+      String(fetchLimit),
+      target.ref,
+      '--',
+      target.indexRel,
+    ],
     { cwd: entry.repoRoot },
   );
   if (res.exitCode !== 0 || !res.stdout.trim()) return [];
@@ -133,6 +146,7 @@ export async function listPageHistory(
   const blocks = res.stdout.split(COMMIT_SEP).filter((b) => b.trim().length > 0);
   const summaries: PageRevisionSummary[] = [];
   for (const block of blocks) {
+    if (summaries.length >= limit) break;
     const item = await parseHistoryCommitBlock(block, entry.repoRoot, target.indexRel, runner);
     if (item) summaries.push(item);
   }
@@ -354,13 +368,14 @@ async function parseHistoryCommitBlock(
   const [sha, shortSha, authorName = '', authorEmail = '', date = '', subject = ''] = header.split(FIELD_SEP);
   if (!sha || !shortSha) return undefined;
 
-  const followedFile =
-    lines
-      .slice(1)
-      .find((l) => l.trim().length > 0)
-      ?.trim() ?? fallbackFile;
-  const historicalDir = dirnamePosix(followedFile);
-  const metaChanged = isDirectoryIndexFile(followedFile)
+  const statusLine = lines.slice(1).find((l) => l.trim().length > 0);
+  const parsed = parseNameStatusLine(statusLine, fallbackFile);
+  if (parsed.status === 'R100' && (await isPureRenameWithoutMetaChanges(repoRoot, sha, parsed, runner))) {
+    return undefined;
+  }
+
+  const historicalDir = dirnamePosix(parsed.filePath);
+  const metaChanged = isDirectoryIndexFile(parsed.filePath)
     ? await listMetaChangesInCommit(repoRoot, sha, historicalDir, runner)
     : [];
   const prNumber = extractPrNumber(subject);
@@ -373,9 +388,44 @@ async function parseHistoryCommitBlock(
     subject,
     ...(prNumber !== undefined ? { prNumber } : {}),
     historicalDir,
-    historicalFile: followedFile,
+    historicalFile: parsed.filePath,
     metaChanged,
   };
+}
+
+function parseNameStatusLine(
+  line: string | undefined,
+  fallbackFile: string,
+): { status: string; oldPath?: string; filePath: string } {
+  if (!line) return { status: 'M', filePath: fallbackFile };
+  const parts = line.split('\t').map((p) => p.trim());
+  if (parts.length >= 3 && /^[RC]\d*$/.test(parts[0] ?? '')) {
+    return { status: parts[0]!, oldPath: parts[1], filePath: parts[2]! };
+  }
+  if (parts.length >= 2 && parts[1]) {
+    return { status: parts[0] ?? 'M', filePath: parts[1] };
+  }
+  return { status: 'M', filePath: parts[0] || fallbackFile };
+}
+
+async function isPureRenameWithoutMetaChanges(
+  repoRoot: string,
+  sha: string,
+  parsed: { oldPath?: string; filePath: string },
+  runner: CommandRunner,
+): Promise<boolean> {
+  if (!isDirectoryIndexFile(parsed.filePath)) return true;
+  const newDir = dirnamePosix(parsed.filePath);
+  const newRecordsRel = newDir === '.' || newDir === '' ? '.meta/records' : `${newDir}/.meta/records`;
+  const newTree = await gitRevParse(repoRoot, `${sha}:${newRecordsRel}`, runner);
+
+  if (!parsed.oldPath || !isDirectoryIndexFile(parsed.oldPath)) {
+    return newTree === undefined;
+  }
+  const oldDir = dirnamePosix(parsed.oldPath);
+  const oldRecordsRel = oldDir === '.' || oldDir === '' ? '.meta/records' : `${oldDir}/.meta/records`;
+  const oldTree = await gitRevParse(repoRoot, `${sha}^:${oldRecordsRel}`, runner);
+  return oldTree === newTree;
 }
 
 async function resolveRevisionTarget(

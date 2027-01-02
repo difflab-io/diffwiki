@@ -61,6 +61,11 @@ export function createDocRoutes(wikiService: WikiService, options: DocRoutesOpti
 
 // helpers ---------------------------------------------------------------------
 
+function immutableCacheHeader(isDiskBacked: boolean): string {
+  if (isDiskBacked || process.env.NODE_ENV === 'development') return 'no-store';
+  return 'public, max-age=31536000, immutable';
+}
+
 async function handleRevisionRoute(
   c: Context<ApiEnv>,
   wikiService: WikiService,
@@ -74,7 +79,7 @@ async function handleRevisionRoute(
   try {
     const snapshot = await wikiService.readPageRevision(wiki, slug, sha);
     if (!snapshot) return c.json({ error: 'Not found' }, 404);
-    c.header('cache-control', snapshot.fromLegacyDisk ? 'no-store' : 'public, max-age=31536000, immutable');
+    c.header('cache-control', immutableCacheHeader(Boolean(snapshot.fromLegacyDisk)));
     return c.json(snapshot);
   } catch (err) {
     if (err instanceof InvalidTargetError) return c.json({ error: err.message }, 400);
@@ -115,7 +120,7 @@ async function handleMetaRoute(
     if (rev) {
       const snapshot = await wikiService.readPageRevision(wiki, slug, rev);
       if (!snapshot) return c.json({ error: 'Not found' }, 404);
-      c.header('cache-control', snapshot.fromLegacyDisk ? 'no-store' : 'public, max-age=31536000, immutable');
+      c.header('cache-control', immutableCacheHeader(Boolean(snapshot.fromLegacyDisk)));
       return c.json({ records: snapshot.metaRecords, ref: snapshot.revision.shortSha });
     }
 
@@ -166,7 +171,7 @@ async function handleMetaArtifactRoute(
             allowDiskFallback: !rev,
           });
     if (!artifact) return c.json({ error: 'Not found' }, 404);
-    const cacheControl = rev && !artifact.fromDisk ? 'public, max-age=31536000, immutable' : 'no-store';
+    const cacheControl = rev ? immutableCacheHeader(Boolean(artifact.fromDisk)) : 'no-store';
     const body = new Uint8Array(artifact.bytes.byteLength);
     body.set(artifact.bytes);
     return new Response(body, {

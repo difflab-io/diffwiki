@@ -99,18 +99,19 @@ describe('given a published article renamed across commits with tracked provenan
     sha3 = await git(repoDir, ['rev-parse', 'HEAD']);
   });
 
-  it('when a reader opens its version history, then commits before and after the rename appear with PR numbers and provenance badges', async () => {
+  it('when a reader opens its version history, then commits with content or provenance changes appear across renames while pure R100 renames are omitted', async () => {
     // Act
     const revisions = await listPageHistory('eng', 'recipes/setup');
 
     // Assert
-    expect(revisions.map((r) => r.sha)).toEqual([sha3, sha2, sha1]);
+    expect(revisions.map((r) => r.sha)).toEqual([sha3, sha1]);
+    expect(revisions.map((r) => r.sha)).not.toContain(sha2);
     expect(revisions[0].prNumber).toBe(15);
     expect(revisions[0].historicalDir).toBe('recipes/setup');
     expect(revisions[0].metaChanged).toEqual([{ path: 'recipes/setup/.meta/records/20261224-update.md', status: 'A' }]);
-    expect(revisions[2].prNumber).toBe(11);
-    expect(revisions[2].historicalDir).toBe('guides/old-setup');
-    expect(revisions[2].metaChanged).toEqual([
+    expect(revisions[1].prNumber).toBe(11);
+    expect(revisions[1].historicalDir).toBe('guides/old-setup');
+    expect(revisions[1].metaChanged).toEqual([
       { path: 'guides/old-setup/.meta/records/20261220-initial.md', status: 'A' },
     ]);
   });
@@ -190,9 +191,10 @@ describe('given an article migrated from a flat markdown file with legacy or unc
     const revisions = await listPageHistory('eng', 'guides/setup');
     const oldestSnap = await readPageRevision('eng', 'guides/setup', flatSha);
 
-    // Assert
-    expect(revisions.map((r) => r.sha)).toEqual([dirSha, flatSha]);
-    expect(revisions[1].historicalFile).toBe('legacy/guide.md');
+    // Assert: pure R100 migration move is omitted from history, leaving the authoring commit
+    expect(revisions.map((r) => r.sha)).toEqual([flatSha]);
+    expect(revisions.map((r) => r.sha)).not.toContain(dirSha);
+    expect(revisions[0].historicalFile).toBe('legacy/guide.md');
     expect(oldestSnap).not.toBeNull();
     expect(oldestSnap!.doc.title).toBe('Legacy Flat Guide');
     expect(oldestSnap!.doc.html).toContain('Pre-migration flat prose.');
@@ -467,8 +469,8 @@ describe('given an article migrated from a flat markdown file with legacy or unc
     const history = await listPageHistory('eng', 'typescript/gitlab-ci');
     const snap = await readPageRevision('eng', 'typescript/gitlab-ci', flatSha);
 
-    // Assert
-    expect(history.map((r) => r.sha)).toContain(flatSha);
+    // Assert: pure R100 migration rename commit is filtered out, leaving the flat authoring commit
+    expect(history.map((r) => r.sha)).toEqual([flatSha]);
     expect(snap).not.toBeNull();
     expect(snap!.doc.title).toBe('GitLab CI');
     expect(snap!.doc.html).toContain('Original flat GitLab CI recipe.');

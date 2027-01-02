@@ -249,7 +249,8 @@ test.describe('given a reader inspecting a page with renamed commit history and 
 
     await expect(page.getByTestId('right-widget-history')).toHaveCount(0);
     await expect(page.getByTestId('history-revision-meta')).toHaveCount(0);
-    await expect(page.getByTestId('history-revision-item')).toHaveCount(3);
+    await expect(page.getByTestId('history-revision-item')).toHaveCount(2);
+    await expect(page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha2}"]`)).toHaveCount(0);
 
     // Select the oldest pre-rename commit (sha1) -> updates URL ?rev=<sha1>
     await page.locator(`[data-testid="history-revision-item"][data-sha="${shas.sha1}"]`).click();
