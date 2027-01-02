@@ -2,10 +2,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { defaultCommandRunner } from './forge';
-import { evaluateContributionAccess, readProtectedProjectConfig } from './project';
-import { UserService } from './services/user';
-import { checkWikiWritable } from './wikis';
+import { defaultCommandRunner } from '@diffwiki/tsutils/server/processx';
+import { readProtectedProjectConfig } from '../config';
+import { checkWikiWritable } from '../wikis';
+import { evaluateContributionAccess, UserService } from './user';
 
 // fixtures --------------------------------------------------------------------
 

@@ -28,7 +28,7 @@ flowchart LR
   Lint["lint.ts"] --> Repo
 
   Repo --> Git["@diffwiki/tsutils/server/gitx"]
-  Repo --> Project["project.ts"]
+  Repo --> Config["config/ (readProjectConfig)"]
   Repo --> Store["store/ (readRegistry)"]
 ```
 

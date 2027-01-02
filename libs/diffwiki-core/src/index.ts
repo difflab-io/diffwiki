@@ -38,7 +38,6 @@ export * from './frontmatter';
 export * from './wikis';
 export * from './articles';
 export * from './repo';
-export * from './project';
 export * from './history';
 export * from './worktrees';
 export * from './learning-pr';

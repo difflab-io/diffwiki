@@ -17,10 +17,15 @@ import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
 import { ConfigService, type ConfigServiceApi } from '../config';
 import { WikiReadOnlyError } from '../errors';
 import { parseGitUrl, tryResolveForge, type ForgeAdapter } from '../forge';
-import { evaluateContributionAccess, type EvaluateContributionAccessOptions } from '../project';
-import type { ContributionAccessResult, ContributionsPolicy, Diagnostic, WikiEntry } from '../types';
+import type { ContributionAccessResult, ContributionMode, ContributionsPolicy, Diagnostic, WikiEntry } from '../types';
 
 // types -----------------------------------------------------------------------
+
+export interface EvaluateContributionAccessOptions {
+  readonly canPush: boolean;
+  readonly actor?: string;
+  readonly actorTeams?: string[];
+}
 
 export type UserIdentitySource = 'explicit' | 'config' | 'forge' | 'git' | 'os';
 
@@ -98,6 +103,62 @@ interface GitHubRulesetSummary {
 }
 
 // api -------------------------------------------------------------------------
+
+/**
+ * Evaluate whether an actor may write directly or via fork-PR under the
+ * repository's protected `origin/main:diffwiki.yaml` contribution policy.
+ */
+export function evaluateContributionAccess(
+  policy: ContributionsPolicy | undefined,
+  opts: EvaluateContributionAccessOptions,
+): ContributionAccessResult {
+  const mode: ContributionMode = policy?.mode ?? 'contributors-only';
+  if (mode === 'read-only') {
+    return {
+      allowed: false,
+      mode,
+      requiresFork: false,
+      reason: 'wiki policy contributions.mode is read-only',
+    };
+  }
+
+  const allowlist = policy?.contributors?.filter((entry) => entry.trim().length > 0) ?? [];
+  const inAllowlist = allowlist.length === 0 || matchesContributorAllowlist(allowlist, opts.actor, opts.actorTeams);
+
+  if (mode === 'contributors-only') {
+    if (!opts.canPush) {
+      return {
+        allowed: false,
+        mode,
+        requiresFork: false,
+        reason: 'push permission on the remote repository is required',
+      };
+    }
+    if (!inAllowlist) {
+      return {
+        allowed: false,
+        mode,
+        requiresFork: false,
+        reason: `actor "${opts.actor ?? 'unknown'}" is not listed in origin/main:diffwiki.yaml contributions.contributors`,
+      };
+    }
+    return { allowed: true, mode, requiresFork: false };
+  }
+
+  // fork-pr mode
+  if (opts.canPush) {
+    if (!inAllowlist) {
+      return {
+        allowed: false,
+        mode,
+        requiresFork: false,
+        reason: `actor "${opts.actor ?? 'unknown'}" is not listed in origin/main:diffwiki.yaml contributions.contributors`,
+      };
+    }
+    return { allowed: true, mode, requiresFork: false };
+  }
+  return { allowed: true, mode, requiresFork: true };
+}
 
 export const UserService = defineService<UserServiceDeps, UserServiceApi>({
   name: 'user',
@@ -257,6 +318,20 @@ export const UserService = defineService<UserServiceDeps, UserServiceApi>({
 });
 
 // helpers ---------------------------------------------------------------------
+
+function normaliseHandle(value: string): string {
+  return value.trim().replace(/^@+/, '').toLowerCase();
+}
+
+function matchesContributorAllowlist(allowlist: string[], actor?: string, actorTeams?: string[]): boolean {
+  const candidates = new Set<string>();
+  if (actor && actor.trim()) candidates.add(normaliseHandle(actor));
+  for (const team of actorTeams ?? []) {
+    if (team.trim()) candidates.add(normaliseHandle(team));
+  }
+  if (candidates.size === 0) return false;
+  return allowlist.some((entry) => candidates.has(normaliseHandle(entry)));
+}
 
 async function appendPolicyDiagnostic(
   out: Diagnostic[],

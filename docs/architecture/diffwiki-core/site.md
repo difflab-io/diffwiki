@@ -32,7 +32,8 @@ flowchart LR
   Site --> Render["render.ts"]
   Site --> Git["@diffwiki/tsutils/server/gitx (fileTimestamps)"]
   Site --> Repo["repo.ts (wikiGitStatus)"]
-  Site --> Project["project.ts (readSiteConfig)"]
+  Site --> Config["config/ (readProjectConfig, readSiteConfig)"]
+  Site --> Store["store/ (resolveTargetVersion)"]
   Site --> Wikis["wikis.ts"]
   Browse --> FM["frontmatter.ts"]
   Browse --> Wikis
@@ -71,6 +72,8 @@ function buildWikis(opts?: { showSystem?: boolean; include?: ReadonlySet<string>
 function buildNavTree(opts?: { showSystem?: boolean; include?: ReadonlySet<string> }): Promise<WikiTree[]>;
 function resolvePage(wiki: string, slug: string, opts?: { localGraph?: LocalGraph }): Promise<PageData | null>;
 function buildSiteConfig(): Promise<SiteConfig>;
+function resolveProjectWiki(dir: string): Promise<WikiEntry | undefined>;
+function seedProjectHome(dir: string): Promise<{ home: string; wiki: WikiEntry }>;
 function resolveWikiSelection(opts: WikiSelection): WikiSelectionResult;
 ```
 

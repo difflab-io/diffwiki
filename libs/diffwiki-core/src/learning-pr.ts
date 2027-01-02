@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, slugifyPath } from '@diffwiki/tsutils/slug';
-import { readConfig } from './config';
+import { readConfig, readProtectedProjectConfig } from './config';
 import {
   ArticleNotFoundError,
   DiffwikiError,
@@ -21,7 +21,6 @@ import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { gitRevParse, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { mirrorSavedArticle } from './meta';
-import { readProtectedProjectConfig } from './project';
 import type {
   Audience,
   DiscardResult,

@@ -58,9 +58,9 @@ flowchart TD
   end
 
   subgraph CoreSubmodules["Config, Store & DI Services"]
-    configMod["config/ (ConfigService, schema, io)"]
+    configMod["config/ (ConfigService, schema, io, repo-config)"]
     storeMod["store/ (StoreService, paths, home, registry, migrate)"]
-    userSvc["services/user.ts (UserService)"]
+    userSvc["services/user.ts (UserService + evaluateContributionAccess)"]
     articleSvc["services/article.ts (ArticleService)"]
     metaSvc["services/meta.ts (MetaService)"]
     domainSvcs["services/{wiki,history,draft,publish,sync,index}.ts"]
@@ -69,7 +69,6 @@ flowchart TD
   subgraph WikisPolicy["Wikis, Discovery & Ops"]
     wikis["wikis.ts"]
     repo["repo.ts"]
-    project["project.ts"]
     doctor["doctor.ts"]
   end
 
@@ -80,7 +79,7 @@ flowchart TD
   publish --> forge
   publish --> gitx
   publish --> render
-  publish --> project
+  publish --> configMod
   publish --> wikis
   publish --> frontmatter
 
@@ -88,10 +87,9 @@ flowchart TD
   learningPr --> forge
   learningPr --> gitx
   learningPr --> meta
-  learningPr --> project
+  learningPr --> configMod
   learningPr --> wikis
   learningPr --> frontmatter
-  learningPr --> configMod
 
   sync --> learningPr
   sync --> forge
@@ -120,7 +118,8 @@ flowchart TD
   site --> render
   site --> gitx
   site --> repo
-  site --> project
+  site --> configMod
+  site --> storeMod
   site --> wikis
 
   browse --> frontmatter
@@ -140,7 +139,7 @@ flowchart TD
 
   wikis --> repo
   wikis --> storeMod
-  wikis --> project
+  wikis --> userSvc
   wikis --> forge
   wikis --> gitx
   wikis --> worktrees
@@ -148,14 +147,10 @@ flowchart TD
   wikis --> meta
 
   repo --> gitx
-  repo --> project
+  repo --> configMod
   repo --> storeMod
-  project --> gitx
-  project --> forge
-  project --> storeMod
   storeMod --> configMod
   userSvc --> configMod
-  userSvc --> project
   userSvc --> forge
   articleSvc --> articles
   articleSvc --> browse
@@ -225,10 +220,9 @@ Package subpaths (`libs/diffwiki-core/package.json`, Node only):
 - [`articles.ts`, `frontmatter.ts` & `edit.ts`](articles.md) — directory article CRUD, YAML frontmatter patching, and editor resolution.
 - [`lint.ts`](lint.md) — article formatting and token-budget validation.
 
-##### Wikis, Discovery & Policy
+##### Wikis, Discovery & Ops
 - [`wikis.ts`](wikis.md) — wiki registration, URL opening, refresh, safe removal, and write guards.
 - [`repo.ts`](repo.md) — `diffwiki.yaml` vs `docs/` discovery, `<repoId>:<subPath>` identity, and CWD resolution.
-- [`project.ts`](project.md) — `diffwiki.yaml` parsing, protected `origin/main` reads, and `contributions` policy evaluation.
 - [`doctor.ts`](doctor.md) — local-only home, registry, path, and template health diagnostics.
 
 ## Implementation

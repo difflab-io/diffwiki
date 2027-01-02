@@ -17,12 +17,10 @@ import {
   readProjectConfig,
   readProtectedProjectConfig,
   readSiteConfig,
-  resolveProjectWiki,
-  seedProjectHome,
   setContextWikis,
   type ReadProtectedConfigOptions,
-} from '../project';
-import type { Config, ProjectConfig, ProjectContext, SiteConfig, WikiEntry } from '../types';
+} from './repo-config';
+import type { Config, ProjectConfig, ProjectContext, SiteConfig } from '../types';
 
 // types -----------------------------------------------------------------------
 
@@ -47,9 +45,7 @@ export interface ConfigServiceApi {
   readContext(dir: string): Promise<ProjectContext | undefined>;
   readContextWikis(dir: string): Promise<string[]>;
   setContextWikis(dir: string, wikis: string[], paths?: string[]): Promise<string>;
-  resolveProjectWiki(dir: string): Promise<WikiEntry | undefined>;
   readSiteConfig(dir: string): Promise<SiteConfig>;
-  seedProjectHome(dir: string): Promise<{ home: string; wiki: WikiEntry }>;
 }
 
 // api -------------------------------------------------------------------------
@@ -104,9 +100,7 @@ export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>(
     readContext: (dir) => readContext(dir),
     readContextWikis: (dir) => readContextWikis(dir),
     setContextWikis: (dir, wikis, paths) => setContextWikis(dir, wikis, paths),
-    resolveProjectWiki: (dir) => resolveProjectWiki(dir),
     readSiteConfig: (dir) => readSiteConfig(dir),
-    seedProjectHome: (dir) => seedProjectHome(dir),
   }),
 });
 

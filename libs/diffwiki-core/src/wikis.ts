@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
-import { clearConfigValue, readConfig } from './config';
+import { clearConfigValue, PROJECT_CONFIG_FILE, readConfig, readProtectedProjectConfig } from './config';
 import {
   DiffwikiError,
   DirtyWikiCloneError,
@@ -34,8 +34,8 @@ import {
 } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { ensureWikiMeta } from './meta';
-import { evaluateContributionAccess, PROJECT_CONFIG_FILE, readProtectedProjectConfig } from './project';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
+import { evaluateContributionAccess } from './services/user';
 import { readRegistry, registerWiki, unregisterWiki, wikiDir, wikiRepoDir } from './store';
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';

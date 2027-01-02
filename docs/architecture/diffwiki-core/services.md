@@ -109,6 +109,11 @@ interface UserWikiAbilities extends ContributionAccessResult {
   readonly canPublish: boolean;
 }
 
+function evaluateContributionAccess(
+  policy: ContributionsPolicy | undefined,
+  opts: EvaluateContributionAccessOptions,
+): ContributionAccessResult;
+
 interface UserServiceApi {
   resolveIdentity(opts?: ResolveUserIdentityOptions): Promise<UserIdentity>;
   evaluateAccess(policy: ContributionsPolicy | undefined, opts: EvaluateContributionAccessOptions): ContributionAccessResult;

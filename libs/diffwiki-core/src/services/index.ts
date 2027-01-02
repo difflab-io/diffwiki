@@ -52,7 +52,9 @@ export interface CoreServices {
 // api -------------------------------------------------------------------------
 
 export {
+  evaluateContributionAccess,
   UserService,
+  type EvaluateContributionAccessOptions,
   type EvaluateUserAbilitiesOptions,
   type InspectRepositoryPoliciesOptions,
   type ResolveUserIdentityOptions,

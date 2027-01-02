@@ -7,7 +7,7 @@ import { defaultRemoteBranch, gitToplevel, remoteOriginUrl } from '@diffwiki/tsu
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import { resolveHome } from '../paths';
-import { PROJECT_CONFIG_FILE } from '../../project';
+import { PROJECT_CONFIG_FILE } from '../../config';
 import { computeWikiId, normalizeSubPath } from '../../repo';
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, Config, MigrationResult, WikiEntry, WikiRegistry, WikiSource } from '../../types';

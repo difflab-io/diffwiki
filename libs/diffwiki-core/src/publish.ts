@@ -9,7 +9,7 @@ import { parseArticle, patchArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { listDrafts, resolveDraftRef } from './learning-pr';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { readProtectedProjectConfig } from './project';
+import { readProtectedProjectConfig } from './config';
 import { extractArticleLinks } from './render';
 import type { DraftSelector, PublishPageResult, WikiEntry } from './types';
 import { assertWikiWritable, checkWikiWritePolicy, findWiki } from './wikis';

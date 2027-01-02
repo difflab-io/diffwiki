@@ -30,7 +30,7 @@ flowchart LR
   Pub --> Forge["forge.ts"]
   Pub --> Git["@diffwiki/tsutils/server/gitx"]
   Pub --> Render["render.ts (extractArticleLinks)"]
-  Pub --> Project["project.ts"]
+  Pub --> Config["config/ (readProtectedProjectConfig)"]
   Pub --> Wikis["wikis.ts"]
   Pub --> FM["frontmatter.ts"]
 ```

@@ -1,20 +1,16 @@
+/**
+ * Repository `diffwiki.yaml` configuration I/O, protected `origin/<base>`
+ * policy reads, recall context (`context.wikis`), and site config helpers.
+ *
+ * @module
+ */
+
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import { defaultRemoteBranch } from '@diffwiki/tsutils/server/gitx';
+import { defaultCommandRunner, type CommandRunner } from '@diffwiki/tsutils/server/processx';
 import { parse as parseYaml, parseDocument } from 'yaml';
-import { WikiSourceNotFoundError } from './errors';
-import { defaultCommandRunner, type CommandRunner } from './forge';
-import {
-  defaultRemoteBranch,
-  gitToplevel,
-  remoteOriginUrl,
-  repoId,
-  repoRemoteName,
-} from '@diffwiki/tsutils/server/gitx';
-import { slugify } from '@diffwiki/tsutils/slug';
-import { resolveTargetVersion } from './store';
 import type {
-  ContributionAccessResult,
   ContributionMode,
   ContributionsPolicy,
   HomeCard,
@@ -24,20 +20,14 @@ import type {
   SiteConfig,
   SiteCopyright,
   SiteHome,
-  WikiEntry,
-} from './types';
+} from '../types';
+import { CONTRIBUTION_MODES } from './schema';
 
 // types -----------------------------------------------------------------------
 
 export interface ReadProtectedConfigOptions {
   baseBranch?: string;
   runner?: CommandRunner;
-}
-
-export interface EvaluateContributionAccessOptions {
-  canPush: boolean;
-  actor?: string;
-  actorTeams?: string[];
 }
 
 // api -------------------------------------------------------------------------
@@ -87,62 +77,6 @@ export async function readProtectedProjectConfig(
   return readProjectConfig(repoRoot);
 }
 
-/**
- * Evaluate whether an actor may write directly or via fork-PR under the
- * repository's protected `origin/main:diffwiki.yaml` contribution policy.
- */
-export function evaluateContributionAccess(
-  policy: ContributionsPolicy | undefined,
-  opts: EvaluateContributionAccessOptions,
-): ContributionAccessResult {
-  const mode: ContributionMode = policy?.mode ?? 'contributors-only';
-  if (mode === 'read-only') {
-    return {
-      allowed: false,
-      mode,
-      requiresFork: false,
-      reason: 'wiki policy contributions.mode is read-only',
-    };
-  }
-
-  const allowlist = policy?.contributors?.filter((entry) => entry.trim().length > 0) ?? [];
-  const inAllowlist = allowlist.length === 0 || matchesContributorAllowlist(allowlist, opts.actor, opts.actorTeams);
-
-  if (mode === 'contributors-only') {
-    if (!opts.canPush) {
-      return {
-        allowed: false,
-        mode,
-        requiresFork: false,
-        reason: 'push permission on the remote repository is required',
-      };
-    }
-    if (!inAllowlist) {
-      return {
-        allowed: false,
-        mode,
-        requiresFork: false,
-        reason: `actor "${opts.actor ?? 'unknown'}" is not listed in origin/main:diffwiki.yaml contributions.contributors`,
-      };
-    }
-    return { allowed: true, mode, requiresFork: false };
-  }
-
-  // fork-pr mode
-  if (opts.canPush) {
-    if (!inAllowlist) {
-      return {
-        allowed: false,
-        mode,
-        requiresFork: false,
-        reason: `actor "${opts.actor ?? 'unknown'}" is not listed in origin/main:diffwiki.yaml contributions.contributors`,
-      };
-    }
-    return { allowed: true, mode, requiresFork: false };
-  }
-  return { allowed: true, mode, requiresFork: true };
-}
-
 /** The `context` block from `diffwiki.yaml`, or undefined when absent. */
 export async function readContext(dir: string): Promise<ProjectContext | undefined> {
   return (await readProjectConfig(dir))?.context;
@@ -176,92 +110,12 @@ export async function setContextWikis(dir: string, wikis: string[], paths?: stri
   return file;
 }
 
-/**
- * Resolve `diffwiki.yaml` in `dir` into a single `WikiEntry` for `site preview`
- * and `site export --project`. Returns undefined when `diffwiki.yaml` is absent.
- */
-export async function resolveProjectWiki(dir: string): Promise<WikiEntry | undefined> {
-  const config = await readProjectConfig(dir);
-  if (!config) return undefined;
-  const absDir = path.resolve(dir);
-  const contentPath = path.resolve(absDir, config.path);
-  const repoRoot = (await gitToplevel(absDir)) ?? absDir;
-  const subPath = path.relative(repoRoot, contentPath).split(path.sep).join('/') || '.';
-  const rawName = (await repoRemoteName(repoRoot)) ?? path.basename(absDir);
-  const slug = slugify(rawName) || 'wiki';
-  const remoteUrl = await remoteOriginUrl(repoRoot);
-  const baseId = (await repoId(repoRoot)) ?? `path:${repoRoot}`;
-  return {
-    id: `${baseId}#${subPath}`,
-    slug,
-    ...(config.title ? { title: config.title } : {}),
-    source: {
-      kind: remoteUrl ? 'remote' : 'local',
-      ...(remoteUrl ? { remoteUrl } : {}),
-    },
-    path: contentPath,
-    repoRoot,
-    subPath,
-    managed: false,
-    writable: true,
-    createdAt: new Date().toISOString(),
-  };
-}
-
 /** The site block from `diffwiki.yaml`, or `{}` when absent. */
 export async function readSiteConfig(dir: string): Promise<SiteConfig> {
   return (await readProjectConfig(dir))?.site ?? {};
 }
 
-/**
- * Create a throwaway DIFFWIKI_HOME seeded with a `wikis.json` (version 2) built
- * from the project's single-path `diffwiki.yaml` (or `docs/` fallback).
- * Callers own cleanup (`fs.rm(home, ...)`).
- */
-export async function seedProjectHome(dir: string): Promise<{ home: string; wiki: WikiEntry }> {
-  const absDir = path.resolve(dir);
-  let wiki = await resolveProjectWiki(absDir);
-  if (!wiki) {
-    const docsDir = path.join(absDir, 'docs');
-    const hasDocs = await isDirectory(docsDir);
-    if (!hasDocs) {
-      throw new WikiSourceNotFoundError(absDir);
-    }
-    const repoRoot = (await gitToplevel(absDir)) ?? absDir;
-    const subPath = path.relative(repoRoot, docsDir).split(path.sep).join('/') || 'docs';
-    const rawName = (await repoRemoteName(repoRoot)) ?? path.basename(absDir);
-    const slug = slugify(rawName) || 'wiki';
-    const remoteUrl = await remoteOriginUrl(repoRoot);
-    const baseId = (await repoId(repoRoot)) ?? `path:${repoRoot}`;
-    wiki = {
-      id: `${baseId}#${subPath}`,
-      slug,
-      source: { kind: remoteUrl ? 'remote' : 'local', ...(remoteUrl ? { remoteUrl } : {}) },
-      path: docsDir,
-      repoRoot,
-      subPath,
-      managed: false,
-      writable: true,
-      createdAt: new Date().toISOString(),
-    };
-  }
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-project-'));
-  await fs.writeFile(
-    path.join(home, 'wikis.json'),
-    `${JSON.stringify({ version: 2, wikis: [wiki] }, null, 2)}\n`,
-    'utf8',
-  );
-  await fs.writeFile(
-    path.join(home, 'config.json'),
-    `${JSON.stringify({ defaultWiki: wiki.slug, version: resolveTargetVersion() }, null, 2)}\n`,
-    'utf8',
-  );
-  return { home, wiki };
-}
-
 // helpers ---------------------------------------------------------------------
-
-const CONTRIBUTION_MODES = new Set<ContributionMode>(['contributors-only', 'fork-pr', 'read-only']);
 
 function parseProjectConfigYaml(raw: string): ProjectConfig {
   const parsed = (parseYaml(raw) ?? {}) as Record<string, unknown>;
@@ -313,20 +167,6 @@ function normaliseLearning(raw: unknown): LearningPolicy | undefined {
     }
   }
   return { branchPrefix, topics };
-}
-
-function normaliseHandle(value: string): string {
-  return value.trim().replace(/^@+/, '').toLowerCase();
-}
-
-function matchesContributorAllowlist(allowlist: string[], actor?: string, actorTeams?: string[]): boolean {
-  const candidates = new Set<string>();
-  if (actor && actor.trim()) candidates.add(normaliseHandle(actor));
-  for (const team of actorTeams ?? []) {
-    if (team.trim()) candidates.add(normaliseHandle(team));
-  }
-  if (candidates.size === 0) return false;
-  return allowlist.some((entry) => candidates.has(normaliseHandle(entry)));
 }
 
 async function detectProtectedBaseBranch(repoRoot: string, runner: CommandRunner): Promise<string | undefined> {
@@ -400,12 +240,4 @@ function normaliseContext(raw: unknown): ProjectContext | undefined {
     ? r.paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
     : undefined;
   return { wikis, ...(paths && paths.length > 0 ? { paths } : {}) };
-}
-
-async function isDirectory(target: string): Promise<boolean> {
-  try {
-    return (await fs.stat(target)).isDirectory();
-  } catch {
-    return false;
-  }
 }

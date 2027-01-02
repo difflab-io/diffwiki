@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readProjectConfig, readSiteConfig, resolveProjectWiki, seedProjectHome } from '../src/project';
+import { readProjectConfig, readSiteConfig } from '../src/config';
+import { resolveProjectWiki, seedProjectHome } from '../src/site';
 
 describe('project config (single-path diffwiki.yaml)', () => {
   let dir: string;

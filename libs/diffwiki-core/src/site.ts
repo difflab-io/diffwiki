@@ -1,9 +1,14 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileTimestamps, gitToplevel, remoteOriginUrl, repoId, repoRemoteName } from '@diffwiki/tsutils/server/gitx';
+import { slugify } from '@diffwiki/tsutils/slug';
 import { listArticleTree, readArticle, wikiMeta } from './browse';
-import { ArticleNotFoundError, WikiNotFoundError } from './errors';
-import { fileTimestamps } from '@diffwiki/tsutils/server/gitx';
-import { readSiteConfig } from './project';
+import { readProjectConfig, readSiteConfig } from './config';
+import { ArticleNotFoundError, WikiNotFoundError, WikiSourceNotFoundError } from './errors';
 import { renderArticle } from './render';
 import { wikiGitStatus } from './repo';
+import { resolveTargetVersion } from './store';
 import type {
   ArticleNode,
   ListingEntry,
@@ -137,6 +142,83 @@ export async function buildSiteConfig(): Promise<SiteConfig> {
   }
 }
 
+/**
+ * Resolve `diffwiki.yaml` in `dir` into a single `WikiEntry` for `site preview`
+ * and `site export --project`. Returns undefined when `diffwiki.yaml` is absent.
+ */
+export async function resolveProjectWiki(dir: string): Promise<WikiEntry | undefined> {
+  const config = await readProjectConfig(dir);
+  if (!config) return undefined;
+  const absDir = path.resolve(dir);
+  const contentPath = path.resolve(absDir, config.path);
+  const repoRoot = (await gitToplevel(absDir)) ?? absDir;
+  const subPath = path.relative(repoRoot, contentPath).split(path.sep).join('/') || '.';
+  const rawName = (await repoRemoteName(repoRoot)) ?? path.basename(absDir);
+  const slug = slugify(rawName) || 'wiki';
+  const remoteUrl = await remoteOriginUrl(repoRoot);
+  const baseId = (await repoId(repoRoot)) ?? `path:${repoRoot}`;
+  return {
+    id: `${baseId}#${subPath}`,
+    slug,
+    ...(config.title ? { title: config.title } : {}),
+    source: {
+      kind: remoteUrl ? 'remote' : 'local',
+      ...(remoteUrl ? { remoteUrl } : {}),
+    },
+    path: contentPath,
+    repoRoot,
+    subPath,
+    managed: false,
+    writable: true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Create a throwaway DIFFWIKI_HOME seeded with a `wikis.json` (version 2) built
+ * from the repo's single-path `diffwiki.yaml` (or `docs/` fallback).
+ * Callers own cleanup (`fs.rm(home, ...)`).
+ */
+export async function seedProjectHome(dir: string): Promise<{ home: string; wiki: WikiEntry }> {
+  const absDir = path.resolve(dir);
+  let wiki = await resolveProjectWiki(absDir);
+  if (!wiki) {
+    const docsDir = path.join(absDir, 'docs');
+    if (!(await isDirectory(docsDir))) {
+      throw new WikiSourceNotFoundError(absDir);
+    }
+    const repoRoot = (await gitToplevel(absDir)) ?? absDir;
+    const subPath = path.relative(repoRoot, docsDir).split(path.sep).join('/') || 'docs';
+    const rawName = (await repoRemoteName(repoRoot)) ?? path.basename(absDir);
+    const slug = slugify(rawName) || 'wiki';
+    const remoteUrl = await remoteOriginUrl(repoRoot);
+    const baseId = (await repoId(repoRoot)) ?? `path:${repoRoot}`;
+    wiki = {
+      id: `${baseId}#${subPath}`,
+      slug,
+      source: { kind: remoteUrl ? 'remote' : 'local', ...(remoteUrl ? { remoteUrl } : {}) },
+      path: docsDir,
+      repoRoot,
+      subPath,
+      managed: false,
+      writable: true,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'diffwiki-project-'));
+  await fs.writeFile(
+    path.join(home, 'wikis.json'),
+    `${JSON.stringify({ version: 2, wikis: [wiki] }, null, 2)}\n`,
+    'utf8',
+  );
+  await fs.writeFile(
+    path.join(home, 'config.json'),
+    `${JSON.stringify({ defaultWiki: wiki.slug, version: resolveTargetVersion() }, null, 2)}\n`,
+    'utf8',
+  );
+  return { home, wiki };
+}
+
 // helpers ---------------------------------------------------------------------
 
 const isStatic = (): boolean => process.env.DIFFWIKI_STATIC === '1';
@@ -176,4 +258,12 @@ function findNode(nodes: ArticleNode[], slug: string): ArticleNode | undefined {
     }
   }
   return undefined;
+}
+
+async function isDirectory(target: string): Promise<boolean> {
+  try {
+    return (await fs.stat(target)).isDirectory();
+  } catch {
+    return false;
+  }
 }

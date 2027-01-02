@@ -29,10 +29,9 @@ flowchart LR
   LPR --> Forge["forge.ts"]
   LPR --> Git["@diffwiki/tsutils/server/gitx"]
   LPR --> Meta["meta.ts"]
-  LPR --> Project["project.ts"]
+  LPR --> Config["config/ (readConfig, readProtectedProjectConfig)"]
   LPR --> Wikis["wikis.ts"]
   LPR --> FM["frontmatter.ts"]
-  LPR --> Config["config/"]
 ```
 
 ### Data and Control Flow

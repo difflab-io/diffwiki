@@ -14,7 +14,7 @@
 
 ### Non-Functional
 
-- Acyclic layering: `config/` depends only on `@diffwiki/tsutils`, `errors.ts`, `types.ts`, and `project.ts` (never on `store/`).
+- Acyclic layering: `config/` depends only on `@diffwiki/tsutils`, `errors.ts`, and `types.ts` (never on `store/` or `services/`).
 - Atomicity: every write goes through `@diffwiki/tsutils/server/fsx` `atomicWriteFile()`.
 
 ## Design
@@ -23,13 +23,15 @@
 
 ```mermaid
 flowchart LR
-  Callers["CLI, store/, services/, project.ts, templates.ts, doctor.ts"] --> ConfigIndex["config/index.ts"]
+  Callers["CLI, store/, services/, repo.ts, site.ts, templates.ts, doctor.ts"] --> ConfigIndex["config/index.ts"]
   ConfigIndex --> Schema["config/schema.ts (parseHomeConfig, validateProjectConfig)"]
   ConfigIndex --> IO["config/io.ts (readConfig, writeConfig, setConfigValue)"]
+  ConfigIndex --> RepoCfg["config/repo-config.ts (diffwiki.yaml, protected reads, context.wikis)"]
   ConfigIndex --> Service["config/service.ts (ConfigService)"]
   Service --> IO
-  Service --> Project["project.ts (diffwiki.yaml reads)"]
+  Service --> RepoCfg
   IO --> Fsx["@diffwiki/tsutils/server/fsx (atomicWriteFile)"]
+  RepoCfg --> Gitx["@diffwiki/tsutils/server/gitx + server/processx"]
   Service --> TsService["@diffwiki/tsutils/service (defineService)"]
 ```
 
@@ -83,6 +85,24 @@ function getConfigValue(key: string, home?: string): Promise<string | undefined>
 function showSystemEnabled(home?: string): Promise<boolean>;
 ```
 
+#### Repository `diffwiki.yaml` & Context (`config/repo-config.ts`)
+
+```ts
+const PROJECT_CONFIG_FILE = 'diffwiki.yaml';
+
+interface ReadProtectedConfigOptions {
+  baseBranch?: string;
+  runner?: CommandRunner;
+}
+
+function readProjectConfig(dir: string): Promise<ProjectConfig | undefined>;
+function readProtectedProjectConfig(repoRoot: string, opts?: ReadProtectedConfigOptions): Promise<ProjectConfig | undefined>;
+function readContext(dir: string): Promise<ProjectContext | undefined>;
+function readContextWikis(dir: string): Promise<string[]>;
+function setContextWikis(dir: string, wikis: string[], paths?: string[]): Promise<string>;
+function readSiteConfig(dir: string): Promise<SiteConfig>;
+```
+
 #### `ConfigService` (`config/service.ts`)
 
 ```ts
@@ -107,9 +127,7 @@ interface ConfigServiceApi {
   readContext(dir: string): Promise<ProjectContext | undefined>;
   readContextWikis(dir: string): Promise<string[]>;
   setContextWikis(dir: string, wikis: string[], paths?: string[]): Promise<string>;
-  resolveProjectWiki(dir: string): Promise<WikiEntry | undefined>;
   readSiteConfig(dir: string): Promise<SiteConfig>;
-  seedProjectHome(dir: string): Promise<{ home: string; wiki: WikiEntry }>;
 }
 
 const ConfigService: ServiceFactory<ConfigServiceDeps, ConfigServiceApi>;
@@ -124,6 +142,5 @@ const ConfigService: ServiceFactory<ConfigServiceDeps, ConfigServiceApi>;
 
 - [Core Overview](index.md)
 - [`store/`](store.md)
-- [`project.ts`](project.md)
 - [`services/`](services.md)
 - Source: `libs/diffwiki-core/src/config/`

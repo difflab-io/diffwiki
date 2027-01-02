@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { InvalidTargetError, WikiSourceNotFoundError } from './errors';
 import { gitToplevel, repoId, upstreamStatus } from '@diffwiki/tsutils/server/gitx';
-import { readProjectConfig } from './project';
+import { readProjectConfig } from './config';
 import { readRegistry } from './store';
 import type { ProjectConfig, WikiEntry } from './types';
 
