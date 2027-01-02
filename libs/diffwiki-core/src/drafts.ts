@@ -128,7 +128,7 @@ export type CoreDraftServiceApi = ServiceInstance<typeof CoreDraftService>;
 
 // api -------------------------------------------------------------------------
 
-const log = createLibLogger('diffwiki', 'learning-pr');
+const log = createLibLogger('diffwiki', 'drafts');
 const MAX_FF_PUSH_RETRIES = 3;
 
 /** Resolve a `DraftSelector` (`personal` default, `learning`, `pr`, or `branch`) to a concrete Git branch and optional PR. */

@@ -22,7 +22,7 @@
 
 ```mermaid
 flowchart LR
-  Callers["wikis.ts, sync.ts, learning-pr.ts, publish.ts, user.ts, worktrees.ts, history.ts"] --> Forge["forge.ts"]
+  Callers["wikis.ts, sync.ts, drafts.ts, publish.ts, user.ts, worktrees.ts, history.ts"] --> Forge["forge.ts"]
   Forge --> GH["GitHubForge (gh CLI / gh api)"]
   Forge --> Runner["@diffwiki/tsutils/server/processx (CommandRunner)"]
 ```
@@ -83,5 +83,5 @@ function tryResolveForge(remoteUrl?: string, opts?: { runner?: CommandRunner }):
 
 - [Core Overview](index.md)
 - [`sync.ts`](sync.md)
-- [`learning-pr.ts`](learning-pr.md)
+- [`drafts.ts`](drafts.md)
 - Source: `libs/diffwiki-core/src/forge.ts`

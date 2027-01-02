@@ -49,7 +49,7 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
 
 - [`diffwiki-core`](architecture/diffwiki-core/index.md) — core domain library overview and per-module docs:
   - Config, store & user: [`config/`](architecture/diffwiki-core/config.md), [`store/`](architecture/diffwiki-core/store.md), [`user.ts` (`UserService`)](architecture/diffwiki-core/user.md)
-  - Sync & publishing: [`publish.ts`](architecture/diffwiki-core/publish.md), [`learning-pr.ts`](architecture/diffwiki-core/learning-pr.md), [`sync.ts`](architecture/diffwiki-core/sync.md), [`worktrees.ts`](architecture/diffwiki-core/worktrees.md), [`forge.ts`](architecture/diffwiki-core/forge.md)
+  - Sync & publishing: [`publish.ts`](architecture/diffwiki-core/publish.md), [`drafts.ts`](architecture/diffwiki-core/drafts.md), [`sync.ts`](architecture/diffwiki-core/sync.md), [`worktrees.ts`](architecture/diffwiki-core/worktrees.md), [`forge.ts`](architecture/diffwiki-core/forge.md)
   - History & metadata: [`history.ts`](architecture/diffwiki-core/history.md), [`meta.ts` & `templates.ts`](architecture/diffwiki-core/meta.md)
   - Content & rendering: [`render.ts`](architecture/diffwiki-core/render.md), [`site.ts` & `browse.ts`](architecture/diffwiki-core/site.md), [`articles.ts` & `frontmatter.ts`](architecture/diffwiki-core/articles.md), [`lint.ts`](architecture/diffwiki-core/lint.md)
   - Wikis, discovery & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`repo.ts`](architecture/diffwiki-core/repo.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md)

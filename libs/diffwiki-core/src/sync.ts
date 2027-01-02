@@ -24,7 +24,7 @@ import { parseArticle } from './frontmatter';
 import { defaultRemoteBranch, GitCommandError, pullFastForward } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
-import { listDrafts } from './learning-pr';
+import { listDrafts } from './drafts';
 import { registerWiki } from './store';
 import type { LearningPrInfo, OverlapInfo, WikiEntry } from './types';
 import { UserService, type UserServiceApi } from './user';

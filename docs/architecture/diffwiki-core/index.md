@@ -34,7 +34,7 @@ Every production module in `libs/diffwiki-core/src/` has its own component box b
 flowchart TD
   subgraph SyncPub["Sync, Drafts & Publishing"]
     publish["publish.ts (PublishService)"]
-    learningPr["learning-pr.ts (CoreDraftService)"]
+    learningPr["drafts.ts (CoreDraftService)"]
     sync["sync.ts (SyncService)"]
     worktrees["worktrees.ts"]
     forge["forge.ts"]
@@ -228,7 +228,7 @@ function createCoreServices(options?: CoreServicesOptions): CoreServices;
 
 ##### Sync, Drafts & Publishing
 - [`publish.ts`](publish.md) — single-page `publish/<slug>` tree extraction, PR merge, and draft reconciliation.
-- [`learning-pr.ts`](learning-pr.md) — `DraftSelector` resolution, rolling `learning/<topic>` PRs, `baseSha` concurrency, and discard.
+- [`drafts.ts`](drafts.md) — `CoreDraftService`, `DraftSelector` resolution, rolling `learning/<topic>` PRs, `baseSha` concurrency, and discard.
 - [`sync.ts`](sync.md) — personal-branch `link`, `pull`, `push`, `sync`, and `status` across one or all wikis.
 - [`worktrees.ts`](worktrees.md) — managed linked worktrees under `wikis/<slug>/worktrees/`.
 - [`forge.ts`](forge.md) — `ForgeAdapter`, `GitHubForge`, Git URL parsing, and `CommandRunner`.

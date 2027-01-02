@@ -107,7 +107,7 @@ function resolveDefaultWiki(explicitSlug?: string): Promise<WikiEntry>;
 
 ## Implementation
 
-- Internal Diffwiki worktrees (`isManagedWorktreePath`) bypass the user-worktree guard so `learning-pr.ts` and `publish.ts` can operate inside `wikis/<slug>/worktrees/`.
+- Internal Diffwiki worktrees (`isManagedWorktreePath`) bypass the user-worktree guard so `drafts.ts` and `publish.ts` can operate inside `wikis/<slug>/worktrees/`.
 - `resolveDefaultWiki()` falls back in order: explicit slug → current working directory wiki (`resolveCwdWiki`) → `config.defaultWiki` → throws `NoDefaultWikiError`.
 
 ## References

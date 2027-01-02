@@ -25,7 +25,7 @@
 
 ```mermaid
 flowchart LR
-  Callers["CLI cmd/meta.ts, articles.ts, learning-pr.ts, wikis.ts"] --> Meta["meta.ts"]
+  Callers["CLI cmd/meta.ts, articles.ts, drafts.ts, wikis.ts"] --> Meta["meta.ts"]
   Doctor["doctor.ts + cmd/templates.ts"] --> Tpl["templates.ts"]
   Meta --> Wikis["wikis.ts"]
   Tpl --> Config["config/"]

@@ -7,7 +7,7 @@ import { AmbiguousDraftError, DiffwikiError, InvalidTargetError, WikiNotFoundErr
 import { defaultCommandRunner, resolveForge, tryResolveForge, type CommandRunner, type ForgeAdapter } from './forge';
 import { parseArticle, patchArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
-import { listDrafts, resolveDraftRef } from './learning-pr';
+import { listDrafts, resolveDraftRef } from './drafts';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { readProtectedProjectConfig } from './config';

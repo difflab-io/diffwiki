@@ -24,7 +24,7 @@
 ```mermaid
 flowchart LR
   CLI["apps/diffwiki cmd/sync.ts"] --> Sync["sync.ts"]
-  Sync --> LPR["learning-pr.ts (listDrafts)"]
+  Sync --> LPR["drafts.ts (listDrafts)"]
   Sync --> Forge["forge.ts"]
   Sync --> Git["@diffwiki/tsutils/server/gitx"]
   Sync --> Wikis["wikis.ts (assertWikiWritable)"]
@@ -85,6 +85,6 @@ function allWikisSyncStatus(opts?: SyncStatusOptions): Promise<SyncStatusResult[
 ## References
 
 - [Core Overview](index.md)
-- [`learning-pr.ts`](learning-pr.md)
+- [`drafts.ts`](drafts.md)
 - [`publish.ts`](publish.md)
 - Source: `libs/diffwiki-core/src/sync.ts`

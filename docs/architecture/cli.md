@@ -140,7 +140,7 @@ Delegates to `diffwiki-core` (`wikis.ts`, `migrate.ts`).
 diffwiki draft list | create | update | edit | discard | delete | publish
 ```
 
-Parses mutually exclusive `--personal` / `--learning` / `--pr` / `--branch` via `parseDraftSelector()` and delegates to `learning-pr.ts` and `publish.ts`.
+Parses mutually exclusive `--personal` / `--learning` / `--pr` / `--branch` via `parseDraftSelector()` and delegates to `drafts.ts` and `publish.ts`.
 
 ##### Articles & Tags (`article.ts`, `tags.ts`)
 
@@ -157,7 +157,7 @@ Delegates to `articles.ts` and `history.ts`.
 diffwiki link | pull | push | sync | status
 ```
 
-Delegates to `sync.ts` and `learning-pr.ts` (`pushLearningTopic`).
+Delegates to `sync.ts` and `drafts.ts` (`pushLearningTopic`).
 
 ##### Metadata, Templates & Quality (`meta.ts`, `templates.ts`, `lint.ts`, `context.ts`, `config.ts`)
 

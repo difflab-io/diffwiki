@@ -1,8 +1,8 @@
-# `learning-pr.ts`: software architecture
+# `drafts.ts`: software architecture
 
 ## Overview
 
-`libs/diffwiki-core/src/learning-pr.ts` owns draft targeting (`DraftSelector`), cross-branch draft listing with overlap detection, optimistic-concurrency draft writes (`baseSha`), append-only rolling `learning/<topic>` PR pushes with `Diffwiki-Source`/`Diffwiki-Session` trailers, and draft discard/deletion with automatic empty-PR closing.
+`libs/diffwiki-core/src/drafts.ts` provides `CoreDraftService` (`defineService()`) and owns draft targeting (`DraftSelector`), cross-branch draft listing with overlap detection, optimistic-concurrency draft writes (`baseSha`), append-only rolling `learning/<topic>` PR pushes with `Diffwiki-Source`/`Diffwiki-Session` trailers, and draft discard/deletion with automatic empty-PR closing.
 
 ## Requirement
 
@@ -24,7 +24,7 @@
 
 ```mermaid
 flowchart LR
-  Callers["CLI cmd/draft.ts & cmd/sync.ts / apps/wiki DraftService / publish.ts / sync.ts"] --> LPR["learning-pr.ts"]
+  Callers["CLI cmd/draft.ts & cmd/sync.ts / apps/wiki DraftService / publish.ts / sync.ts"] --> LPR["drafts.ts (CoreDraftService)"]
   LPR --> WT["worktrees.ts"]
   LPR --> Forge["forge.ts"]
   LPR --> Git["@diffwiki/tsutils/server/gitx"]
@@ -94,11 +94,11 @@ function discardDraftArticle(wiki: string, slug: string, opts?: DiscardDraftArti
 
 ## Implementation
 
-- Helper functions keep every function in `learning-pr.ts` within ESLint cyclomatic complexity `<= 15`.
+- Helper functions keep every function in `drafts.ts` within ESLint cyclomatic complexity `<= 15`.
 
 ## References
 
 - [Core Overview](index.md)
 - [`worktrees.ts`](worktrees.md)
 - [`publish.ts`](publish.md)
-- Source: `libs/diffwiki-core/src/learning-pr.ts`
+- Source: `libs/diffwiki-core/src/drafts.ts`

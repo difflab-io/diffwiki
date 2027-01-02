@@ -23,7 +23,7 @@
 
 ```mermaid
 flowchart LR
-  LPR["learning-pr.ts"] --> WT["worktrees.ts"]
+  LPR["drafts.ts"] --> WT["worktrees.ts"]
   Pub["publish.ts"] --> WT
   Wikis["wikis.ts (isManagedWorktreePath)"] --> WT
   CLI["apps/diffwiki cmd/draft.ts (draft edit)"] --> WT
@@ -77,6 +77,6 @@ function pruneManagedWorktree(entry: WikiEntry, branch: string, opts?: PruneWork
 ## References
 
 - [Core Overview](index.md)
-- [`learning-pr.ts`](learning-pr.md)
+- [`drafts.ts`](drafts.md)
 - [`publish.ts`](publish.md)
 - Source: `libs/diffwiki-core/src/worktrees.ts`

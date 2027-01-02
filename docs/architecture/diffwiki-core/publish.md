@@ -25,7 +25,7 @@
 ```mermaid
 flowchart LR
   Callers["CLI cmd/draft.ts / apps/wiki DraftService"] --> Pub["publish.ts (publishPage)"]
-  Pub --> LPR["learning-pr.ts"]
+  Pub --> LPR["drafts.ts"]
   Pub --> WT["worktrees.ts"]
   Pub --> Forge["forge.ts"]
   Pub --> Git["@diffwiki/tsutils/server/gitx"]
@@ -111,6 +111,6 @@ function publishPage(wiki: string, slug: string, opts?: PublishPageOptions): Pro
 ## References
 
 - [Core Overview](index.md)
-- [`learning-pr.ts`](learning-pr.md)
+- [`drafts.ts`](drafts.md)
 - [`worktrees.ts`](worktrees.md)
 - Source: `libs/diffwiki-core/src/publish.ts`

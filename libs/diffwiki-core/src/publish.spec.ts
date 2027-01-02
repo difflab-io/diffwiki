@@ -10,7 +10,7 @@ import {
   type ForgeChangeRequest,
   type ForgeChangeRequestSummary,
 } from './forge';
-import { listDrafts, writeDraftArticle } from './learning-pr';
+import { listDrafts, writeDraftArticle } from './drafts';
 import { publishPage } from './publish';
 import { addWiki } from './wikis';
 import type { WikiEntry } from './types';
