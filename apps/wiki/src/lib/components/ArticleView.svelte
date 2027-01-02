@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, untrack, type Component } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { Badge, Button, Notice } from '@cloudvoyant/helical-svelte';
@@ -25,7 +25,14 @@
     workspace,
     type DraftLensValue,
   } from '$lib/page-workspace.svelte';
-  import type { DraftPageSnapshot, PageData, PageMetaRecordsResult, PublishPageResult } from '$lib/types';
+  import type {
+    DraftPageSnapshot,
+    DraftSelector,
+    PageData,
+    PageMetaRecordsResult,
+    PublishPageResult,
+    SaveDraftResponse,
+  } from '$lib/types';
   import ArticleBody from './ArticleBody.svelte';
   import AudienceBadge from './AudienceBadge.svelte';
   import DirListing from './DirListing.svelte';
@@ -37,11 +44,24 @@
 
   let currentPage = $state<PageData | null>(null);
   let draftSnap = $state<DraftPageSnapshot | null>(null);
+  let editSnapshot = $state<DraftPageSnapshot | null>(null);
+  let editSelector = $state<DraftSelector>({ scope: 'personal' });
+  let loadingEditor = $state(false);
+  let EditorComponent = $state<Component<{
+    wiki: string;
+    slug: string;
+    snapshot: DraftPageSnapshot;
+    selector: DraftSelector;
+    onsaved: (res: SaveDraftResponse) => void | Promise<void>;
+    oncancel: () => void;
+    onreload: () => Promise<DraftPageSnapshot | null>;
+  }> | null>(null);
   let actionError = $state<string | null>(null);
   let statusBanner = $state<string | null>(null);
   let revError = $state<string | null>(null);
   let metaResult = $state<PageMetaRecordsResult | null>(null);
   let loadingMeta = $state(false);
+  let lastDocKey = $state<string | null>(null);
 
   const urlLens = $derived<DraftLensValue>(IS_STATIC ? 'published' : lensFromParams(page.url.searchParams));
   const urlRev = $derived<string | null>(IS_STATIC ? null : page.url.searchParams.get('rev'));
@@ -90,20 +110,33 @@
     const incoming = pageData;
     untrack(() => {
       currentPage = incoming;
-      draftSnap = null;
-      actionError = null;
-      statusBanner = null;
       if (incoming.kind !== 'doc') {
+        lastDocKey = null;
+        draftSnap = null;
+        editSnapshot = null;
+        actionError = null;
+        statusBanner = null;
         workspace.clear();
         return;
       }
+      const nextKey = `${incoming.wiki}/${incoming.slug}`;
+      const routeChanged = nextKey !== lastDocKey;
+      lastDocKey = nextKey;
       workspace.register(
         { wiki: incoming.wiki, slug: incoming.slug },
-        { selectLens, selectRevision, clearRevision, toggleMeta, handleDiscard, handlePublish },
+        { selectLens, selectRevision, clearRevision, toggleMeta, enterEdit, cancelEdit, handleDiscard, handlePublish },
       );
-      workspace.activeLens = 'published';
-      workspace.activeRev = null;
-      workspace.revisionSnapshot = null;
+      if (routeChanged) {
+        draftSnap = null;
+        editSnapshot = null;
+        actionError = null;
+        statusBanner = null;
+        workspace.activeLens = 'published';
+        workspace.activeRev = null;
+        workspace.revisionSnapshot = null;
+        workspace.editing = false;
+        workspace.dirty = false;
+      }
     });
     if (IS_STATIC || incoming.kind !== 'doc') {
       workspace.writable = false;
@@ -270,6 +303,74 @@
     await navigate(hrefWithMeta(page.url, next));
   }
 
+  async function enterEdit(): Promise<void> {
+    if (IS_STATIC || pageData.kind !== 'doc' || !workspace.writable || loadingEditor) return;
+    loadingEditor = true;
+    actionError = null;
+    statusBanner = null;
+    try {
+      const target: DraftSelector = workspace.activeLens === 'published' ? { scope: 'personal' } : workspace.activeLens;
+      const [mod, snap] = await Promise.all([
+        EditorComponent ? Promise.resolve({ default: EditorComponent }) : import('./ArticleEditor.svelte'),
+        loadDraftPage(pageData.wiki, pageData.slug, target),
+      ]);
+      if (!snap) {
+        actionError = 'Could not load article Markdown for editing.';
+        return;
+      }
+      EditorComponent = mod.default;
+      editSelector = target;
+      editSnapshot = snap;
+      workspace.editing = true;
+    } catch (err: unknown) {
+      actionError = err instanceof Error ? err.message : String(err);
+    } finally {
+      loadingEditor = false;
+    }
+  }
+
+  function cancelEdit(): void {
+    workspace.editing = false;
+    workspace.dirty = false;
+    editSnapshot = null;
+  }
+
+  async function handleEditorReload(): Promise<DraftPageSnapshot | null> {
+    if (pageData.kind !== 'doc') return null;
+    const fresh = await loadDraftPage(pageData.wiki, pageData.slug, editSelector);
+    if (fresh) {
+      editSnapshot = fresh;
+      if (workspace.activeLens !== 'published') draftSnap = fresh;
+    }
+    return fresh;
+  }
+
+  async function handleEditorSaved(res: SaveDraftResponse): Promise<void> {
+    if (pageData.kind !== 'doc') return;
+    const nextSnap: DraftPageSnapshot = {
+      page: res.doc ?? basePage,
+      rawMarkdown: res.rawMarkdown,
+      body: res.body,
+      title: res.title,
+      tags: res.tags,
+      audience: res.audience,
+      status: res.status,
+      format: res.format,
+      branch: res.branch,
+      scope: res.scope,
+      prNumber: res.prNumber,
+      baseSha: res.baseSha,
+    };
+    draftSnap = nextSnap;
+    editSnapshot = null;
+    workspace.editing = false;
+    workspace.dirty = false;
+    workspace.activeLens = editSelector;
+    workspace.drafts = await loadDrafts(pageData.wiki);
+    statusBanner = `Saved draft on ${res.branch}.`;
+    await navigate(hrefWithLens(page.url, editSelector));
+  }
+
   async function returnToPublished(): Promise<void> {
     if (pageData.kind !== 'doc') return;
     workspace.drafts = await loadDrafts(pageData.wiki);
@@ -402,7 +503,17 @@
       {/if}
     {/if}
 
-    {#if workspace.metaOpen}
+    {#if workspace.editing && editSnapshot && EditorComponent}
+      <EditorComponent
+        wiki={view.wiki}
+        slug={view.slug}
+        snapshot={editSnapshot}
+        selector={editSelector}
+        onsaved={handleEditorSaved}
+        oncancel={cancelEdit}
+        onreload={handleEditorReload}
+      />
+    {:else if workspace.metaOpen}
       <div data-testid="meta-record-view">
         <Button
           variant="text"

@@ -10,6 +10,8 @@ export interface PageWorkspaceActions {
   selectRevision: (sha: string) => void | Promise<void>;
   clearRevision: () => void | Promise<void>;
   toggleMeta: (open?: boolean) => void | Promise<void>;
+  enterEdit: () => void | Promise<void>;
+  cancelEdit: () => void | Promise<void>;
   handleDiscard: () => void | Promise<void>;
   handlePublish: () => void | Promise<void>;
 }
@@ -35,6 +37,9 @@ class PageWorkspace {
   historyError = $state<string | null>(null);
   discarding = $state(false);
   publishing = $state(false);
+  editing = $state(false);
+  dirty = $state(false);
+  saving = $state(false);
   rightSidebarOpen = $state(false);
   activeWidget = $state<SidebarWidget>('history');
   actions = $state<PageWorkspaceActions | null>(null);
@@ -56,6 +61,9 @@ class PageWorkspace {
       this.historyError = null;
       this.revisionSnapshot = null;
       this.metaOpen = false;
+      this.editing = false;
+      this.dirty = false;
+      this.saving = false;
       this.rightSidebarOpen = false;
     }
   }
@@ -74,6 +82,9 @@ class PageWorkspace {
     this.historyError = null;
     this.discarding = false;
     this.publishing = false;
+    this.editing = false;
+    this.dirty = false;
+    this.saving = false;
     this.rightSidebarOpen = false;
   }
 
@@ -81,6 +92,8 @@ class PageWorkspace {
   selectRevision = (sha: string): void => void this.actions?.selectRevision(sha);
   clearRevision = (): void => void this.actions?.clearRevision();
   toggleMeta = (open?: boolean): void => void this.actions?.toggleMeta(open);
+  enterEdit = (): void => void this.actions?.enterEdit();
+  cancelEdit = (): void => void this.actions?.cancelEdit();
   handleDiscard = (): void => void this.actions?.handleDiscard();
   handlePublish = (): void => void this.actions?.handlePublish();
 

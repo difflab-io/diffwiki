@@ -255,7 +255,12 @@ async function syncLocalBaseRef(repoRoot: string, baseBranch: string, runner: Co
   const newOriginBaseSha = await gitRevParse(repoRoot, `refs/remotes/origin/${baseBranch}`, runner);
   if (!newOriginBaseSha) return;
   const cur = await currentShortBranch(repoRoot, runner);
-  if (cur !== baseBranch) {
+  if (cur === baseBranch) {
+    const status = await runGit(repoRoot, ['status', '--porcelain'], runner);
+    if (status.exitCode === 0 && !status.stdout.trim()) {
+      await runGit(repoRoot, ['merge', '--ff-only', `refs/remotes/origin/${baseBranch}`], runner);
+    }
+  } else {
     await runGit(repoRoot, ['update-ref', `refs/heads/${baseBranch}`, newOriginBaseSha], runner);
   }
 }

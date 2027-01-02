@@ -767,7 +767,15 @@ async function buildNextDraftMarkdown(
 ): Promise<string> {
   if (!opts.create) {
     const existing = await fs.readFile(articleFile, 'utf8').catch(() => undefined);
-    if (existing !== undefined) return patchArticle(existing, buildPatchFields(opts), opts.body);
+    if (existing !== undefined) {
+      const nextBody =
+        opts.body !== undefined
+          ? /\r?\n---[ \t]*\r?\n\r?\n/.test(existing) && !/^\r?\n/.test(opts.body)
+            ? `\n${opts.body}`
+            : opts.body
+          : undefined;
+      return patchArticle(existing, buildPatchFields(opts), nextBody);
+    }
   }
   const title = opts.title?.trim() || leafTitle(cleanSlug);
   const body = opts.body ?? `# ${title}\n`;

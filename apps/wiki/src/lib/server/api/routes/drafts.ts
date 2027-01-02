@@ -4,7 +4,9 @@ import {
   InvalidTargetError,
   WikiNotFoundError,
   WikiReadOnlyError,
+  type Audience,
   type DraftSelector,
+  type PublishStatus,
 } from 'diffwiki-core';
 import { Hono, type Context } from 'hono';
 import type { DraftService } from '../services';
@@ -66,6 +68,8 @@ export function createDraftRoutes(draftService: DraftService, options: DraftRout
       title?: string;
       body?: string;
       tags?: string[];
+      audience?: Audience;
+      status?: PublishStatus;
       selector?: DraftSelector;
       baseSha?: string;
       message?: string;
@@ -78,6 +82,12 @@ export function createDraftRoutes(draftService: DraftService, options: DraftRout
     if (typeof body?.body !== 'string') {
       return c.json({ error: 'Expected string "body" in request payload' }, 400);
     }
+    const audience =
+      body.audience === 'public' || body.audience === 'private' || body.audience === 'system'
+        ? body.audience
+        : undefined;
+    const status =
+      body.status === 'published' || body.status === 'draft' || body.status === 'deprecated' ? body.status : undefined;
     try {
       const actor = await options.resolveActor?.(c);
       const saved = await draftService.saveDraft(
@@ -87,6 +97,8 @@ export function createDraftRoutes(draftService: DraftService, options: DraftRout
           title: body.title,
           body: body.body,
           tags: body.tags,
+          audience,
+          status,
           selector: body.selector,
           baseSha: body.baseSha,
           message: body.message,

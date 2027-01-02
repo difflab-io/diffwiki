@@ -101,6 +101,10 @@ export interface DraftPageSnapshot {
   rawMarkdown: string;
   body: string;
   title: string;
+  tags: string[];
+  audience: Audience;
+  status: PublishStatus;
+  format: 'md' | 'mdx';
   branch: string;
   scope: 'personal' | 'learning' | 'branch';
   prNumber?: number;
@@ -115,4 +119,11 @@ export interface SaveDraftResponse {
   commitSha?: string;
   baseSha?: string;
   doc: PageData | null;
+  rawMarkdown: string;
+  body: string;
+  title: string;
+  tags: string[];
+  audience: Audience;
+  status: PublishStatus;
+  format: 'md' | 'mdx';
 }

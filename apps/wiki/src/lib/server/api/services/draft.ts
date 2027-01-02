@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
+import { currentBranch, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import type { Logger } from '@logtape/logtape';
 import {
   discardDraftArticle,
@@ -16,6 +16,7 @@ import {
   resolvePage,
   WikiNotFoundError,
   writeDraftArticle,
+  type Audience,
   type DiscardResult,
   type DocData,
   type DraftListResult,
@@ -25,6 +26,7 @@ import {
   type PageData,
   type PageMetaRecordsResult,
   type PublishPageResult,
+  type PublishStatus,
   type WikiEntry,
 } from 'diffwiki-core';
 import { invalidateLinkGraph } from 'diffwiki-graph/server';
@@ -39,6 +41,10 @@ export interface DraftPageSnapshot {
   rawMarkdown: string;
   body: string;
   title: string;
+  tags: string[];
+  audience: Audience;
+  status: PublishStatus;
+  format: 'md' | 'mdx';
   branch: string;
   scope: 'personal' | 'learning' | 'branch';
   prNumber?: number;
@@ -49,6 +55,8 @@ export interface SaveDraftInput {
   title?: string;
   body: string;
   tags?: string[];
+  audience?: Audience;
+  status?: PublishStatus;
   selector?: DraftSelector;
   baseSha?: string;
   message?: string;
@@ -62,6 +70,13 @@ export interface SaveDraftResponse {
   commitSha?: string;
   baseSha?: string;
   doc: PageData | null;
+  rawMarkdown: string;
+  body: string;
+  title: string;
+  tags: string[];
+  audience: Audience;
+  status: PublishStatus;
+  format: 'md' | 'mdx';
 }
 
 export interface DraftServiceOptions {
@@ -80,6 +95,7 @@ export interface DraftServiceOptions {
   readonly invalidateTimestampCache?: typeof invalidateTimestampCache;
   readonly gitRevParse?: typeof gitRevParse;
   readonly gitShow?: typeof gitShow;
+  readonly currentBranch?: typeof currentBranch;
   readonly forgeFactory?: (wiki: WikiEntry, actor?: ActorContext) => ForgeAdapter | undefined;
   readonly logger?: Logger;
 }
@@ -103,6 +119,7 @@ export class DraftService {
   private readonly invalidateTimestampCacheFn: typeof invalidateTimestampCache;
   private readonly gitRevParseFn: typeof gitRevParse;
   private readonly gitShowFn: typeof gitShow;
+  private readonly currentBranchFn: typeof currentBranch;
   private readonly forgeFactory?: (wiki: WikiEntry, actor?: ActorContext) => ForgeAdapter | undefined;
   private readonly logger: Logger;
   private listCache = new Map<string, { value: DraftListResult; expiresAt: number }>();
@@ -124,6 +141,7 @@ export class DraftService {
     this.invalidateTimestampCacheFn = options.invalidateTimestampCache ?? invalidateTimestampCache;
     this.gitRevParseFn = options.gitRevParse ?? gitRevParse;
     this.gitShowFn = options.gitShow ?? gitShow;
+    this.currentBranchFn = options.currentBranch ?? currentBranch;
     this.forgeFactory = options.forgeFactory;
     this.logger = options.logger ?? createLibLogger('diffwiki', 'drafts');
   }
@@ -190,10 +208,12 @@ export class DraftService {
     const entry = await this.requireEntry(wiki);
     const forge = this.forgeFactory?.(entry, actor);
     const resolved = await this.resolveDraftRefFn(wiki, selector, { forge });
+    const cleanSlug = normalizeRouteSlug(slug);
 
     const remoteRef = `refs/remotes/origin/${resolved.branch}`;
     const localRef = `refs/heads/${resolved.branch}`;
-    const targetRef = (await this.gitRevParseFn(entry.repoRoot, localRef))
+    const hasLocalRef = Boolean(await this.gitRevParseFn(entry.repoRoot, localRef));
+    const targetRef = hasLocalRef
       ? localRef
       : (await this.gitRevParseFn(entry.repoRoot, remoteRef))
         ? remoteRef
@@ -202,31 +222,57 @@ export class DraftService {
     const baseSha = await this.gitRevParseFn(entry.repoRoot, targetRef);
     let page: PageData | null = null;
     let rawMarkdown = '';
+    let format: 'md' | 'mdx' = 'md';
 
     if (resolved.scope === 'personal') {
-      // Personal edits may exist uncommitted in the working tree; prefer disk when present.
-      const diskPath = await findDiskArticlePath(entry.path, slug);
-      if (diskPath) {
-        rawMarkdown = await fs.readFile(diskPath, 'utf8');
-        page = await this.resolvePageFn(wiki, slug);
+      const checkedOut = await this.currentBranchFn(entry.repoRoot).catch(() => undefined);
+      const canUseDisk = !hasLocalRef || checkedOut === resolved.branch;
+      if (canUseDisk) {
+        const diskPath = await findDiskArticlePath(entry.path, cleanSlug);
+        if (diskPath) {
+          rawMarkdown = await fs.readFile(diskPath, 'utf8');
+          format = diskPath.endsWith('.mdx') ? 'mdx' : 'md';
+          page = await this.resolvePageFn(wiki, cleanSlug);
+        }
       }
     }
 
     if (!page) {
-      page = await this.readPageAtRefFn(wiki, slug, targetRef);
+      page = await this.readPageAtRefFn(wiki, cleanSlug, targetRef);
       if (page?.kind === 'doc') {
-        rawMarkdown =
-          (await readRefArticleMarkdown(entry.repoRoot, targetRef, entry.subPath, slug, this.gitShowFn)) ?? '';
+        const refRead = await readRefArticleMarkdown(
+          entry.repoRoot,
+          targetRef,
+          entry.subPath,
+          cleanSlug,
+          this.gitShowFn,
+        );
+        if (refRead) {
+          rawMarkdown = refRead.text;
+          format = refRead.format;
+        }
       }
     }
 
     if (!page) return null;
-    const parsed = rawMarkdown ? parseArticle(rawMarkdown) : { title: page.title, body: '' };
+    const parsed = rawMarkdown
+      ? parseArticle(rawMarkdown)
+      : {
+          title: page.title,
+          tags: page.kind === 'doc' ? page.tags : [],
+          audience: (page.kind === 'doc' ? page.audience : undefined) ?? ('public' as Audience),
+          status: (page.kind === 'doc' ? page.status : undefined) ?? ('published' as PublishStatus),
+          body: '',
+        };
     return {
       page,
       rawMarkdown,
       body: parsed.body,
       title: parsed.title || page.title,
+      tags: parsed.tags,
+      audience: parsed.audience,
+      status: parsed.status,
+      format,
       branch: resolved.branch,
       scope: resolved.scope,
       ...(resolved.prNumber !== undefined ? { prNumber: resolved.prNumber } : {}),
@@ -284,11 +330,14 @@ export class DraftService {
   async saveDraft(wiki: string, slug: string, input: SaveDraftInput, actor?: ActorContext): Promise<SaveDraftResponse> {
     const entry = await this.requireEntry(wiki);
     const forge = this.forgeFactory?.(entry, actor);
-    const written = await this.writeDraftArticleFn(wiki, slug, {
+    const cleanSlug = normalizeRouteSlug(slug);
+    const written = await this.writeDraftArticleFn(wiki, slug || 'index.md', {
       selector: input.selector ?? { scope: 'personal' },
       title: input.title,
       body: input.body,
       tags: input.tags,
+      audience: input.audience,
+      status: input.status,
       baseSha: input.baseSha,
       message: input.message,
       commit: true,
@@ -302,12 +351,41 @@ export class DraftService {
     this.invalidateDraftList(wiki);
 
     const doc = written.baseSha
-      ? await this.readPageAtRefFn(wiki, slug, written.baseSha).catch(() => null)
-      : await this.resolvePageFn(wiki, slug).catch(() => null);
+      ? await this.readPageAtRefFn(wiki, cleanSlug, written.baseSha).catch(() => null)
+      : await this.resolvePageFn(wiki, cleanSlug).catch(() => null);
+
+    let rawMarkdown = '';
+    let format: 'md' | 'mdx' = written.path.endsWith('.mdx') ? 'mdx' : 'md';
+    try {
+      rawMarkdown = await fs.readFile(written.path, 'utf8');
+    } catch {
+      if (written.baseSha) {
+        const refRead = await readRefArticleMarkdown(
+          entry.repoRoot,
+          written.baseSha,
+          entry.subPath,
+          cleanSlug,
+          this.gitShowFn,
+        );
+        if (refRead) {
+          rawMarkdown = refRead.text;
+          format = refRead.format;
+        }
+      }
+    }
+    const parsed = rawMarkdown
+      ? parseArticle(rawMarkdown)
+      : {
+          title: written.title,
+          tags: input.tags ?? [],
+          audience: input.audience ?? ('public' as Audience),
+          status: input.status ?? ('published' as PublishStatus),
+          body: input.body,
+        };
 
     this.logger.info('saved draft article', {
       wiki,
-      slug,
+      slug: cleanSlug,
       branch: written.branch,
       commitSha: written.commitSha,
       prNumber: written.prNumber,
@@ -321,6 +399,13 @@ export class DraftService {
       ...(written.commitSha ? { commitSha: written.commitSha } : {}),
       ...(written.baseSha ? { baseSha: written.baseSha } : {}),
       doc,
+      rawMarkdown,
+      body: parsed.body,
+      title: parsed.title || written.title,
+      tags: parsed.tags,
+      audience: parsed.audience,
+      status: parsed.status,
+      format,
     };
   }
 
@@ -414,18 +499,24 @@ async function findDiskArticlePath(wikiRoot: string, slug: string): Promise<stri
   return undefined;
 }
 
+function normalizeRouteSlug(slug: string): string {
+  const trimmed = slug.replace(/^\/+|\/+$/g, '');
+  if (/^(?:index|readme)\.mdx?$/i.test(trimmed)) return '';
+  return trimmed;
+}
+
 async function readRefArticleMarkdown(
   repoRoot: string,
   ref: string,
   subPath: string,
   slug: string,
   showFn: typeof gitShow = gitShow,
-): Promise<string | undefined> {
+): Promise<{ text: string; format: 'md' | 'mdx' } | undefined> {
   const prefix = subPath === '.' ? '' : subPath;
   for (const name of ['index.mdx', 'index.md', 'README.mdx', 'README.md']) {
     const repoRel = [prefix, slug, name].filter(Boolean).join('/');
     const text = await showFn(repoRoot, ref, repoRel);
-    if (text !== undefined) return text;
+    if (text !== undefined) return { text, format: name.endsWith('.mdx') ? 'mdx' : 'md' };
   }
   return undefined;
 }

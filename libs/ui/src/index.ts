@@ -15,3 +15,13 @@ export type {
   ForceGraphProps,
   ForceGraphReorientTarget,
 } from './force-graph/types';
+export { default as HtmdEditor } from './editor/HtmdEditor.svelte';
+export {
+  createHtmdExtensions,
+  HtmdReferenceDefinition,
+  HtmdUnparsedBlock,
+  parseHtmd,
+  serializeHtmd,
+  type HtmdExtensionOptions,
+} from './editor/htmd';
+export type { HtmdEditorMode, HtmdEditorProps, HtmdParseResult } from './editor/types';
