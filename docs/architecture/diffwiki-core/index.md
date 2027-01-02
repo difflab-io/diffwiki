@@ -59,9 +59,8 @@ flowchart TD
     userMod["user.ts (UserService)"]
   end
 
-  subgraph WikisOps["Wikis, Discovery & Ops"]
+  subgraph WikisOps["Wikis & Ops"]
     wikis["wikis.ts (CoreWikiService)"]
-    repo["repo.ts"]
     doctor["doctor.ts"]
   end
 
@@ -98,7 +97,6 @@ flowchart TD
   site --> browse
   site --> render
   site --> gitx
-  site --> repo
   site --> configMod
   site --> storeMod
   site --> wikis
@@ -110,13 +108,10 @@ flowchart TD
   articles --> frontmatter
   articles --> meta
   articles --> configMod
-  articles --> repo
   articles --> storeMod
   lint --> frontmatter
-  lint --> repo
   lint --> wikis
 
-  wikis --> repo
   wikis --> storeMod
   wikis --> userMod
   wikis --> forge
@@ -125,9 +120,6 @@ flowchart TD
   wikis --> configMod
   wikis --> meta
 
-  repo --> gitx
-  repo --> configMod
-  repo --> storeMod
   storeMod --> configMod
   userMod --> configMod
   userMod --> forge
@@ -227,9 +219,8 @@ function createCoreServices(options?: CoreServicesOptions): CoreServices;
 - [`articles.ts` & `frontmatter.ts`](articles.md) — `ArticleService`, directory article CRUD, YAML frontmatter patching, and CLI editor resolution.
 - [`lint.ts`](lint.md) — article formatting and token-budget validation.
 
-##### Wikis, Discovery & Ops
-- [`wikis.ts`](wikis.md) — wiki registration, URL opening, refresh, safe removal, and write guards.
-- [`repo.ts`](repo.md) — `diffwiki.yaml` vs `docs/` discovery, `<repoId>:<subPath>` identity, and CWD resolution.
+##### Wikis & Ops
+- [`wikis.ts`](wikis.md) — `CoreWikiService`, wiki discovery (`diffwiki.yaml` vs `docs/`), CWD resolution, Git status, registration, URL opening, refresh, safe removal, and write guards.
 - [`doctor.ts`](doctor.md) — local-only home, registry, path, and template health diagnostics.
 
 ## Implementation

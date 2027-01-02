@@ -103,7 +103,6 @@ export * from './meta';
 export * from './frontmatter';
 export * from './wikis';
 export * from './articles';
-export * from './repo';
 export * from './history';
 export * from './drafts';
 export * from './forge';

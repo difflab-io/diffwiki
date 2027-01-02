@@ -7,7 +7,6 @@ import { listArticleTree, readArticle, wikiMeta } from './browse';
 import { readProjectConfig, readSiteConfig } from './config';
 import { ArticleNotFoundError, WikiNotFoundError, WikiSourceNotFoundError } from './errors';
 import { renderArticle } from './render';
-import { wikiGitStatus } from './repo';
 import { resolveTargetVersion } from './store';
 import type {
   ArticleNode,
@@ -20,7 +19,7 @@ import type {
   WikiInfo,
   WikiTree,
 } from './types';
-import { listWikis } from './wikis';
+import { listWikis, wikiGitStatus } from './wikis';
 
 // types -----------------------------------------------------------------------
 

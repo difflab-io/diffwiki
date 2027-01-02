@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
-import { clearConfigValue, PROJECT_CONFIG_FILE, readConfig, readProtectedProjectConfig } from './config';
+import {
+  clearConfigValue,
+  PROJECT_CONFIG_FILE,
+  readConfig,
+  readProjectConfig,
+  readProtectedProjectConfig,
+} from './config';
 import {
   DiffwikiError,
   DirtyWikiCloneError,
@@ -11,6 +17,7 @@ import {
   WikiExistsError,
   WikiNotFoundError,
   WikiReadOnlyError,
+  WikiSourceNotFoundError,
   WorktreeNotAllowedError,
 } from './errors';
 import {
@@ -26,19 +33,29 @@ import {
   defaultRemoteBranch,
   ensureGitRepo,
   GitCommandError,
+  gitToplevel,
   isLinkedWorktree,
   isRepoDirtyOrUnpushed,
   pullFastForward,
   remoteOriginUrl,
+  repoId,
   repoRemoteName,
+  upstreamStatus,
 } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { ensureWikiMeta } from './meta';
-import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
-import { readRegistry, registerWiki, unregisterWiki, wikiDir, wikiRepoDir } from './store';
+import {
+  computeWikiId,
+  normalizeSubPath,
+  readRegistry,
+  registerWiki,
+  unregisterWiki,
+  wikiDir,
+  wikiRepoDir,
+} from './store';
 import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { slugify } from '@diffwiki/tsutils/slug';
-import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';
+import type { Audience, ContributionAccessResult, ProjectConfig, WikiEntry, WikiSource } from './types';
 import { evaluateContributionAccess, UserService, type UserServiceApi } from './user';
 import { isManagedWorktreePath } from './drafts';
 
@@ -104,6 +121,22 @@ export interface OpenWikiUrlOptions {
 export interface OpenWikiUrlResult {
   wiki: WikiEntry;
   created: boolean;
+}
+
+export interface DiscoveredWikiSource {
+  repoRoot: string;
+  contentPath: string;
+  subPath: string;
+  title?: string;
+  config?: ProjectConfig;
+  detectedVia: 'diffwiki.yaml' | 'docs' | 'subpath';
+}
+
+export interface WikiGitStatus {
+  branch?: string;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
 }
 
 export interface CoreWikiServiceDeps extends BaseServiceDeps {
@@ -406,6 +439,84 @@ export async function removeWiki(slug: string, opts?: RemoveWikiOptions): Promis
   return entry;
 }
 
+/**
+ * Discover a wiki inside `repoRoot` (optionally scoped to `requestedSubPath`):
+ * 1. If `requestedSubPath` is provided, inspect `<repoRoot>/<subPath>/diffwiki.yaml`
+ *    else use `<repoRoot>/<subPath>` if it is an existing directory.
+ * 2. Otherwise inspect `<repoRoot>/diffwiki.yaml` (resolving its single `path`),
+ *    else fall back to `<repoRoot>/docs/` if it is an existing directory.
+ * 3. Otherwise throw `WikiSourceNotFoundError`.
+ */
+export async function discoverWikiInRepo(
+  repoRoot: string,
+  requestedSubPath?: string,
+  sourceLabel?: string,
+): Promise<DiscoveredWikiSource> {
+  const absRoot = path.resolve(repoRoot);
+  const label = sourceLabel ?? absRoot;
+
+  if (requestedSubPath && normalizeSubPath(requestedSubPath) !== '.') {
+    return discoverSubPathWiki(absRoot, normalizeSubPath(requestedSubPath), label);
+  }
+
+  const rootConfig = await readProjectConfig(absRoot);
+  if (rootConfig) {
+    const resolved = path.resolve(absRoot, rootConfig.path);
+    assertWithin(absRoot, resolved, rootConfig.path);
+    if (!(await isDirectory(resolved))) throw new WikiSourceNotFoundError(label);
+    const rel = path.relative(absRoot, resolved).split(path.sep).join('/') || '.';
+    return {
+      repoRoot: absRoot,
+      contentPath: resolved,
+      subPath: rel,
+      title: rootConfig.title,
+      config: rootConfig,
+      detectedVia: 'diffwiki.yaml',
+    };
+  }
+
+  const docsDir = path.join(absRoot, 'docs');
+  if (await isDirectory(docsDir)) {
+    return { repoRoot: absRoot, contentPath: docsDir, subPath: 'docs', detectedVia: 'docs' };
+  }
+
+  throw new WikiSourceNotFoundError(label);
+}
+
+/**
+ * Resolve the registered wiki that contains `cwd`: prefers the most specific
+ * matching content path, then falls back to a wiki sharing the same repo root.
+ */
+export async function resolveCwdWiki(cwd: string): Promise<WikiEntry | undefined> {
+  const abs = path.resolve(cwd);
+  const all = (await readRegistry()).wikis;
+  const bestByPath = findLongestMatchingWiki(all, abs, (w) => w.path);
+  if (bestByPath) return bestByPath;
+
+  const top = await gitToplevel(abs);
+  if (top) {
+    const absTop = path.resolve(top);
+    const sameRoot = all.filter((w) => path.resolve(w.repoRoot) === absTop);
+    if (sameRoot.length === 1) return sameRoot[0];
+    const id = await repoId(absTop);
+    if (id) {
+      const sameId = all.filter((w) => w.id.startsWith(`${id}#`));
+      if (sameId.length === 1) return sameId[0];
+    }
+  }
+
+  return findLongestMatchingWiki(all, abs, (w) => w.repoRoot);
+}
+
+/** Branch + upstream status for a wiki from its repository root. */
+export async function wikiGitStatus(entry: WikiEntry): Promise<WikiGitStatus | undefined> {
+  if (!entry.repoRoot) return undefined;
+  const top = await gitToplevel(entry.repoRoot);
+  if (!top) return undefined;
+  const s = await upstreamStatus(entry.repoRoot);
+  return { branch: s.branch, ahead: s.ahead, behind: s.behind, hasUpstream: s.hasUpstream };
+}
+
 /** Resolve a target wiki slug: explicit slug -> cwd wiki -> config.defaultWiki. */
 export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cwd()): Promise<WikiEntry> {
   if (explicitSlug) return requireWiki(explicitSlug);
@@ -633,4 +744,59 @@ async function allocateSlug(raw: string, strict: boolean): Promise<string> {
     n += 1;
   }
   return candidate;
+}
+
+async function discoverSubPathWiki(absRoot: string, norm: string, label: string): Promise<DiscoveredWikiSource> {
+  const subDir = path.resolve(absRoot, norm);
+  assertWithin(absRoot, subDir, norm);
+  if (!(await isDirectory(subDir))) throw new WikiSourceNotFoundError(`${label}/${norm}`);
+
+  const subConfig = await readProjectConfig(subDir);
+  if (!subConfig) {
+    return { repoRoot: absRoot, contentPath: subDir, subPath: norm, detectedVia: 'subpath' };
+  }
+
+  const resolved = path.resolve(subDir, subConfig.path);
+  assertWithin(absRoot, resolved, subConfig.path);
+  if (!(await isDirectory(resolved))) throw new WikiSourceNotFoundError(`${label}/${norm}`);
+  const rel = path.relative(absRoot, resolved).split(path.sep).join('/') || '.';
+  return {
+    repoRoot: absRoot,
+    contentPath: resolved,
+    subPath: rel,
+    title: subConfig.title,
+    config: subConfig,
+    detectedVia: 'diffwiki.yaml',
+  };
+}
+
+function findLongestMatchingWiki(
+  all: WikiEntry[],
+  absCwd: string,
+  pickDir: (w: WikiEntry) => string,
+): WikiEntry | undefined {
+  let best: WikiEntry | undefined;
+  let bestLen = -1;
+  for (const w of all) {
+    const base = path.resolve(pickDir(w));
+    if ((absCwd === base || absCwd.startsWith(base + path.sep)) && base.length > bestLen) {
+      best = w;
+      bestLen = base.length;
+    }
+  }
+  return best;
+}
+
+async function isDirectory(target: string): Promise<boolean> {
+  try {
+    return (await fs.stat(target)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function assertWithin(root: string, candidate: string, raw: string): void {
+  if (candidate !== root && !candidate.startsWith(root + path.sep)) {
+    throw new InvalidTargetError(raw, 'wiki path escapes repository root');
+  }
 }

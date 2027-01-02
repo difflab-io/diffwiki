@@ -52,7 +52,7 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
   - Sync & publishing: [`drafts/`](architecture/diffwiki-core/drafts.md), [`sync.ts`](architecture/diffwiki-core/sync.md), [`forge.ts`](architecture/diffwiki-core/forge.md)
   - History & metadata: [`history.ts`](architecture/diffwiki-core/history.md), [`meta.ts` & `templates.ts`](architecture/diffwiki-core/meta.md)
   - Content & rendering: [`render.ts`](architecture/diffwiki-core/render.md), [`site.ts` & `browse.ts`](architecture/diffwiki-core/site.md), [`articles.ts` & `frontmatter.ts`](architecture/diffwiki-core/articles.md), [`lint.ts`](architecture/diffwiki-core/lint.md)
-  - Wikis, discovery & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`repo.ts`](architecture/diffwiki-core/repo.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md)
+  - Wikis & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md)
 - [`diffwiki-search`](architecture/diffwiki-search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
 - [`diffwiki-graph`](architecture/diffwiki-graph/index.md) — server graph construction & precomputed layouts, plus client projection and UI.
 - [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `DiffwikiMark`, `CyclingText`).

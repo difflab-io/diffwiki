@@ -127,6 +127,8 @@ function readRegistry(home?: string): Promise<WikiRegistry>;
 function writeRegistry(registry: WikiRegistry, home?: string): Promise<void>;
 function registerWiki(entry: WikiEntry, home?: string): Promise<void>;
 function unregisterWiki(slug: string, home?: string): Promise<void>;
+function normalizeSubPath(raw?: string): string;
+function computeWikiId(repoRoot: string, subPath: string): Promise<string>;
 function resolveTargetVersion(cliVersion?: string): string;
 function detectHomeVersionStatus(opts?: DetectHomeVersionOptions): Promise<HomeVersionStatus>;
 function assertHomeCurrent(opts?: DetectHomeVersionOptions): Promise<HomeVersionStatus>;

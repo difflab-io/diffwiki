@@ -25,11 +25,10 @@
 flowchart LR
   CLI["cmd/article.ts, cmd/tags.ts, cmd/wiki.ts"] --> Articles["articles.ts (ArticleService)"]
   Articles --> Browse["browse.ts"]
-  Articles --> Wikis["wikis.ts (assertWikiWritable)"]
+  Articles --> Wikis["wikis.ts (assertWikiWritable, resolveCwdWiki)"]
   Articles --> FM["frontmatter.ts"]
   Articles --> Meta["meta.ts (ensureArticleMeta)"]
   Articles --> Config["config/"]
-  Articles --> Repo["repo.ts"]
   Articles --> Store["store/"]
 ```
 

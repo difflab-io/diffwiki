@@ -8,7 +8,7 @@ import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import { resolveHome } from '../paths';
 import { PROJECT_CONFIG_FILE } from '../../config';
-import { computeWikiId, normalizeSubPath } from '../../repo';
+import { computeWikiId, normalizeSubPath } from '../registry';
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, Config, MigrationResult, WikiEntry, WikiRegistry, WikiSource } from '../../types';
 import { checkWikiWritable } from '../../wikis';

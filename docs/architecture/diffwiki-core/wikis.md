@@ -2,12 +2,13 @@
 
 ## Overview
 
-`libs/diffwiki-core/src/wikis.ts` owns the lifecycle of remembered wikis: adding local or remote Git repositories, idempotent URL opening for the web UI, initializing single-path `diffwiki.yaml` repos, refreshing upstream updates and cached write permissions, safe unregistration / clone deletion, and write authorization checks.
+`libs/diffwiki-core/src/wikis.ts` owns the lifecycle and discovery of remembered wikis: discovering wiki content roots inside Git repositories (`diffwiki.yaml` first, `docs/` fallback), resolving the active wiki for a working directory (`resolveCwdWiki`) and its Git branch/upstream status (`wikiGitStatus`), adding local or remote Git repositories, idempotent URL opening for the web UI, initializing single-path `diffwiki.yaml` repos, refreshing upstream updates and cached write permissions, safe unregistration / clone deletion, and write authorization checks.
 
 ## Requirement
 
 ### Functional
 
+- Discover single-path `diffwiki.yaml` (`path` defaults to `.`) before falling back to `docs/`, throwing `WikiSourceNotFoundError` when neither exists, and resolve the registered wiki matching a working directory (`resolveCwdWiki`) plus local Git branch/upstream status (`wikiGitStatus`).
 - Register local Git directories and remote Git URLs (`https://...` or `<owner>/<repo>`) into `~/.diffwiki/wikis.json`.
 - Reject duplicate `<repoId>:<subPath>` registrations (`WikiAlreadyAddedError`) and user-created linked Git worktrees (`WorktreeNotAllowedError`).
 - Combine live/cached forge push permissions with protected `origin/<defaultBranch>:diffwiki.yaml` contribution policy to compute `writable`.
@@ -26,8 +27,7 @@
 ```mermaid
 flowchart LR
   Callers["CLI cmd/wiki.ts / apps/wiki WikiService / core modules"] --> Wikis["wikis.ts"]
-  Wikis --> Repo["repo.ts"]
-  Wikis --> Registry["store/ (registry, paths)"]
+  Wikis --> Registry["store/ (registry, computeWikiId, normalizeSubPath, paths)"]
   Wikis --> User["user.ts (UserService / evaluateContributionAccess)"]
   Wikis --> Forge["forge.ts"]
   Wikis --> Git["@diffwiki/tsutils/server/gitx"]
@@ -41,7 +41,7 @@ flowchart LR
 flowchart LR
   Add["addWiki / openWikiByUrl"] --> Worktree{"User linked worktree?"}
   Worktree -->|"yes"| ErrWT["Throw WorktreeNotAllowedError"]
-  Worktree -->|"no"| Discover["repo.ts: discoverWikiInRepo()"]
+  Worktree -->|"no"| Discover["discoverWikiInRepo() + store/: computeWikiId()"]
   Discover --> Perm["forge.ts: canPush() + config/: readProtectedProjectConfig()"]
   Perm --> Policy["user.ts: evaluateContributionAccess()"]
   Policy --> Save["store/: registerWiki() + meta.ts: ensureWikiMeta()"]
@@ -85,6 +85,22 @@ interface CheckWritableOptions {
   actor?: string;
   actorTeams?: readonly string[];
 }
+
+interface DiscoveredWikiSource {
+  repoRoot: string;
+  contentPath: string;
+  subPath: string;
+  title?: string;
+  config?: ProjectConfig;
+  detectedVia: 'diffwiki.yaml' | 'docs' | 'subpath';
+}
+
+interface WikiGitStatus {
+  branch?: string;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+}
 ```
 
 #### Public Functions
@@ -94,6 +110,9 @@ function listWikis(): Promise<WikiEntry[]>;
 function findWiki(slug: string): Promise<WikiEntry | undefined>;
 function findWikiById(id: string): Promise<WikiEntry | undefined>;
 function findWikiByRemote(remoteUrl: string, subPath?: string): Promise<WikiEntry | undefined>;
+function discoverWikiInRepo(repoRoot: string, requestedSubPath?: string, sourceLabel?: string): Promise<DiscoveredWikiSource>;
+function resolveCwdWiki(cwd: string): Promise<WikiEntry | undefined>;
+function wikiGitStatus(entry: WikiEntry): Promise<WikiGitStatus | undefined>;
 function checkWikiWritable(source: WikiSource, opts?: CheckWritableOptions): Promise<boolean>;
 function checkWikiWritePolicy(entry: WikiEntry, opts?: CheckWritableOptions): Promise<ContributionAccessResult>;
 function assertWikiWritable(entry: WikiEntry, action: string, opts?: CheckWritableOptions): Promise<void>;
@@ -113,7 +132,6 @@ function resolveDefaultWiki(explicitSlug?: string): Promise<WikiEntry>;
 ## References
 
 - [Core Overview](index.md)
-- [`repo.ts`](repo.md)
 - [`store/`](store.md)
 - [`config/`](config.md)
 - [`user.ts`](user.md)

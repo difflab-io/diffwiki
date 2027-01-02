@@ -23,7 +23,7 @@
 
 ```mermaid
 flowchart LR
-  Callers["CLI, store/, services/, repo.ts, site.ts, templates.ts, doctor.ts"] --> ConfigIndex["config/index.ts"]
+  Callers["CLI, store/, wikis.ts, drafts/, site.ts, templates.ts, doctor.ts"] --> ConfigIndex["config/index.ts"]
   ConfigIndex --> Schema["config/schema.ts (parseHomeConfig, validateProjectConfig)"]
   ConfigIndex --> IO["config/io.ts (readConfig, writeConfig, setConfigValue)"]
   ConfigIndex --> RepoCfg["config/repo-config.ts (diffwiki.yaml, protected reads, context.wikis)"]

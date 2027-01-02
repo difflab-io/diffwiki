@@ -7,10 +7,9 @@ import { readConfig, getConfigValue } from './config';
 import { ArticleNotFoundError, InvalidTargetError, NoDefaultWikiError, WikiNotFoundError } from './errors';
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { mirrorSavedArticle, validateMetaArticlePath } from './meta';
-import { resolveCwdWiki } from './repo';
 import { wikisDir } from './store';
 import type { Article, Audience, PublishStatus, WikiEntry } from './types';
-import { assertWikiWritable, findWiki } from './wikis';
+import { assertWikiWritable, findWiki, resolveCwdWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
 

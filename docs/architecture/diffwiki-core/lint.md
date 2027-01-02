@@ -24,8 +24,7 @@
 flowchart LR
   CLI["apps/diffwiki cmd/lint.ts"] --> Lint["lint.ts"]
   Lint --> FM["frontmatter.ts"]
-  Lint --> Repo["repo.ts"]
-  Lint --> Wikis["wikis.ts"]
+  Lint --> Wikis["wikis.ts (listWikis, resolveCwdWiki)"]
 ```
 
 ### Interfaces and Contracts
