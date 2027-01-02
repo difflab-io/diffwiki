@@ -8,6 +8,9 @@
     "smoke": "playwright test --grep @smoke",
     "lint": "eslint . --no-error-on-unmatched-pattern && tsc --noEmit"
   },
+  "dependencies": {
+    "diffwiki-core": "workspace:*"
+  },
   "devDependencies": {
     "@playwright/test": "^1.57.0",
     "@types/node": "^22.10.2"

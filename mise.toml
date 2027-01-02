@@ -535,6 +535,20 @@ run = 'echo "Completed @smoke E2E specs."'
 
 [tasks."e2e:live"]
 description = "Run live GitHub E2E specs against DIFFWIKI_E2E_REPO (default difflab-io/diffwiki-e2e)"
-env = { DIFFWIKI_LIVE_E2E = "1" }
-depends = ["//e2e/live:test"]
-run = 'echo "Completed live GitHub E2E specs. Inspect retained outputs under e2e/outputs/live/."'
+depends = ["//apps/diffwiki:build", "//apps/wiki:build", "//libs/diffwiki-core:build"]
+run = '''
+set -euo pipefail
+REPO="${DIFFWIKI_E2E_REPO:-difflab-io/diffwiki-e2e}"
+if ! command -v gh >/dev/null 2>&1; then
+  echo "gh CLI is required for live GitHub E2E." >&2
+  exit 1
+fi
+CAN_PUSH="$(gh api "repos/${REPO}" --jq '.permissions.push' 2>/dev/null || echo false)"
+if [ "$CAN_PUSH" != "true" ]; then
+  echo "Missing push access to ${REPO}." >&2
+  exit 1
+fi
+mise run //e2e/cli:test:live
+mise run //e2e/wiki:test:live
+echo "Completed live GitHub E2E specs. Inspect retained outputs under e2e/outputs/live/."
+'''

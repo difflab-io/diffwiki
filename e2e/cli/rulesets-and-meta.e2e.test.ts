@@ -3,23 +3,21 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addWiki, createMetaRecord, UserService, type WikiEntry } from 'diffwiki-core';
 import {
-  cleanupLiveRunContext,
-  createLiveRunContext,
+  cleanupGitHubRunContext,
+  createGitHubRunContext,
   runCmd,
   runCmdChecked,
   writeLiveArtifact,
-  type LiveRunContext,
-} from './helpers';
+  type GitHubRunContext,
+} from '../shared/github-fixture.mjs';
 
 // fixtures --------------------------------------------------------------------
 
-let ctx: LiveRunContext;
+let ctx: GitHubRunContext;
 let entry: WikiEntry;
-const prevHome = process.env.DIFFWIKI_HOME;
 
 beforeAll(async () => {
-  ctx = await createLiveRunContext('phase1');
-  process.env.DIFFWIKI_HOME = ctx.homeDir;
+  ctx = await createGitHubRunContext('phase1');
   entry = await addWiki({ target: ctx.repo, slug: 'live-e2e' });
   await runCmdChecked('git', ['config', 'user.name', 'diffwiki-e2e'], { cwd: entry.repoRoot });
   await runCmdChecked('git', ['config', 'user.email', 'diffwiki-e2e@users.noreply.github.com'], {
@@ -28,14 +26,12 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  if (prevHome === undefined) delete process.env.DIFFWIKI_HOME;
-  else process.env.DIFFWIKI_HOME = prevHome;
-  if (ctx) await cleanupLiveRunContext(ctx);
+  if (ctx) await cleanupGitHubRunContext(ctx);
 }, 60_000);
 
 // e2e -------------------------------------------------------------------------
 
-describe('given a live GitHub wiki repository protected by branch rulesets', () => {
+describe('given a GitHub wiki repository protected by branch rulesets', () => {
   it('when pushing an article with tracked learning records and local raw attachments, then the GitHub PR includes tracked records and excludes raw captures', async () => {
     // Arrange
     const branch = `learning/${ctx.runId}-meta`;
@@ -88,7 +84,7 @@ describe('given a live GitHub wiki repository protected by branch rulesets', () 
         '--title',
         `e2e(${ctx.runId}): DIFF-403 meta split`,
         '--body',
-        'Automated live verification PR (closed in afterAll).',
+        'Automated verification PR (closed in afterAll).',
       ],
       { cwd: entry.repoRoot },
     );
@@ -113,7 +109,7 @@ describe('given a live GitHub wiki repository protected by branch rulesets', () 
 
     await writeLiveArtifact(
       'phase1-meta-pr.json',
-      `${JSON.stringify({ runId: ctx.runId, pr: prJson, trackedRec: path.relative(entry.repoRoot, trackedRec.path), localRec: path.relative(entry.repoRoot, localRec.path) }, null, 2)}\n`,
+      `${JSON.stringify({ mode: ctx.isLive ? 'live' : 'recorded', runId: ctx.runId, pr: prJson, trackedRec: path.relative(entry.repoRoot, trackedRec.path), localRec: path.relative(entry.repoRoot, localRec.path) }, null, 2)}\n`,
     );
 
     // Assert
@@ -144,7 +140,7 @@ describe('given a live GitHub wiki repository protected by branch rulesets', () 
 
     await writeLiveArtifact(
       'phase1-ruleset-learning-reject.txt',
-      `branch: ${branch}\nexitCode: ${forcePush.code}\nstdout:\n${forcePush.stdout}\nstderr:\n${forcePush.stderr}\n`,
+      `mode: ${ctx.isLive ? 'live' : 'recorded'}\nbranch: ${branch}\nexitCode: ${forcePush.code}\nstdout:\n${forcePush.stdout}\nstderr:\n${forcePush.stderr}\n`,
     );
 
     // Assert
@@ -172,7 +168,7 @@ describe('given a live GitHub wiki repository protected by branch rulesets', () 
 
     await writeLiveArtifact(
       'phase1-ruleset-user-rebase.txt',
-      `branch: ${branch}\nexitCode: ${pushRes.code}\nstdout:\n${pushRes.stdout}\nstderr:\n${pushRes.stderr}\n`,
+      `mode: ${ctx.isLive ? 'live' : 'recorded'}\nbranch: ${branch}\nexitCode: ${pushRes.code}\nstdout:\n${pushRes.stdout}\nstderr:\n${pushRes.stderr}\n`,
     );
 
     // Assert

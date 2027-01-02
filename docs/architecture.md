@@ -31,10 +31,10 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
 - **`libs/diffwiki-graph`** — knowledge-graph construction, publishable static-export filtering, deterministic precomputed `d3-force` layouts (`diffwiki-graph/server`), and browser-safe neighbourhood slicing & O(E) projection (`diffwiki-graph/client`).
 - **`libs/tsutils`** (`@diffwiki/tsutils`) — private generic TypeScript utilities (`fsx`, `processx`, `semver`, `migrations`, `logx`, `slug`).
 - **`libs/tsinstall`** (`@diffwiki/tsinstall`) — private CLI installer, shim detection, and package-manager update helpers.
-- **`libs/ui`** (`@diffwiki/ui`) — pure Svelte 5 UI primitives (`NavTree`, `ForceGraph`, `DiffwikiMark`, etc.) kept free of domain, router, and transport imports; reuses `@cloudvoyant/helical-ui` / `@cloudvoyant/helical-svelte`.
-- **`apps/diffwiki`** — Commander CLI exposing wiki, `draft`, `article`, `tags`, `link`/`pull`/`push`/`sync`/`status`, `search`, `lint`, `meta`, `context`, `templates`, `config`, `site`, `ui`, `migrate`, `update`, and `doctor` commands.
-- **`apps/wiki`** (`diffwiki-app`) — SvelteKit 2 + Svelte 5 SSR & static-export web application with a composable Hono `/api/*` server (`createApiApp`) supporting hosted DI hooks.
-- **`e2e/`** (`e2e/cli/`, `e2e/wiki/`, `e2e/live/`) — CLI, Playwright Chromium browser, and live GitHub end-to-end verification suites.
+- **`libs/ui`** (`@diffwiki/ui`) — pure Svelte 5 UI primitives (`NavTree`, `ForceGraph`, `HtmdEditor`, `DiffwikiMark`, etc.) kept free of domain, router, and transport imports; reuses `@cloudvoyant/helical-ui` / `@cloudvoyant/helical-svelte`.
+- **`apps/diffwiki`** — Commander CLI exposing wiki (`list`, `add`, `init`, `rename`, `remove`, `refresh`, `edit`), `draft`, `article`, `tags`, `link`/`pull`/`push`/`sync`/`status`, `search`, `lint`, `meta`, `context`, `templates`, `config`, `site`, `ui`, `migrate`, `update`, and `doctor` commands.
+- **`apps/wiki`** (`diffwiki-app`) — SvelteKit 2 + Svelte 5 SSR & static-export web application with HTMD graphical in-browser editing, wiki display-name renaming, and a composable Hono `/api/*` server (`createApiApp`) supporting hosted DI hooks.
+- **`e2e/`** (`e2e/cli/`, `e2e/wiki/`, shared fixtures in `e2e/shared/`) — CLI and Playwright Chromium browser end-to-end suites, running GitHub sync & ruleset scenarios deterministically from committed recordings in CI and live against `difflab-io/diffwiki-e2e` via `mise run e2e:live`.
 
 ## Component Architecture Docs
 
@@ -55,7 +55,7 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
   - Wikis & ops: [`wikis.ts`](architecture/diffwiki-core/wikis.md), [`doctor.ts`](architecture/diffwiki-core/doctor.md)
 - [`diffwiki-search`](architecture/diffwiki-search.md) — `defineSearchProvider()`, native BM25, `ripgrep`, `qmd`, and `search-index.json`.
 - [`diffwiki-graph`](architecture/diffwiki-graph/index.md) — server graph construction & precomputed layouts, plus client projection and UI.
-- [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `DiffwikiMark`, `CyclingText`).
+- [`ui`](architecture/ui.md) (`@diffwiki/ui`) — pure Svelte 5 presentational primitives (`NavTree`, `Breadcrumbs`, `TableOfContents`, `ForceGraph`, `HtmdEditor`, `DiffwikiMark`, `CyclingText`).
 - [`tsutils`](architecture/tsutils.md) (`@diffwiki/tsutils`) — generic isomorphic, server, and client TypeScript utilities.
 - [`tsinstall`](architecture/tsinstall.md) (`@diffwiki/tsinstall`) — CLI installer and shim management.
 
