@@ -37,7 +37,7 @@ import {
 import { compareSemver, maxSemver, parseSemver, type ParsedSemver } from '@diffwiki/tsutils/semver';
 import { readConfig, writeConfig } from '../config';
 import { HomeVersionTooNewError, LegacyMigrationRequiredError } from '../errors';
-import { getLogger } from '../logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { articleDirsAndColocatedMetaMigration } from './migrations/article-dirs-and-colocated-meta';
 import { firstClassWikisMigration } from './migrations/first-class-wikis';
 import { resolveHome, wikisRegistryPath } from './paths';
@@ -106,7 +106,7 @@ export {
   verifyCopies,
 };
 
-const log = getLogger('migrate');
+const log = createLibLogger('diffwiki', 'migrate');
 
 /** Diffwiki migration context token built on `@diffwiki/tsutils/migrations`. */
 export const diffwikiMigrationContext = defineMigrationContext((home: string, base): MigrationContext => ({

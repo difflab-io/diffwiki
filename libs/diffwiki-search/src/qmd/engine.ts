@@ -8,14 +8,8 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import {
-  getLogger,
-  resolveHome,
-  type Diagnostic,
-  type QueryHit,
-  type QueryOptions,
-  type WikiEntry,
-} from 'diffwiki-core';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { resolveHome, type Diagnostic, type QueryHit, type QueryOptions, type WikiEntry } from 'diffwiki-core';
 import { defineSearchProvider } from '../provider';
 import {
   collectionAdd,
@@ -53,7 +47,7 @@ export interface QmdEngineDeps {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger(['search', 'qmd']);
+const log = createLibLogger('diffwiki', ['search', 'qmd']);
 
 export const realStatMtime: StatMtimeFn = async (filePath) => {
   try {

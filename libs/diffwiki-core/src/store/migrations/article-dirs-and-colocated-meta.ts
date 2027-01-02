@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ChecksumVerificationError, TargetConflictError, pathExists } from '@diffwiki/tsutils/server/fsx';
 import { defaultCommandRunner, type CommandRunner } from '../../forge';
-import { getLogger } from '../../logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { ensureWikiMeta, reindexMeta } from '../../meta';
 import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import type { WikiEntry, WikiRegistry } from '../../types';
@@ -67,7 +67,7 @@ interface RollbackJournal {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('migrate');
+const log = createLibLogger('diffwiki', 'migrate');
 
 export const ARTICLE_DIRS_MIGRATION_ID = 'article-dirs-and-colocated-meta';
 export const ARTICLE_DIRS_FROM_VERSION = '0.24.0';

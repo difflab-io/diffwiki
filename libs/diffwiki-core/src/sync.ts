@@ -22,7 +22,7 @@ import {
 } from './forge';
 import { parseArticle } from './frontmatter';
 import { defaultRemoteBranch, GitCommandError, pullFastForward } from '@diffwiki/tsutils/server/gitx';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { listDrafts } from './learning-pr';
 import { registerWiki } from './store';
 import type { LearningPrInfo, OverlapInfo, WikiEntry } from './types';
@@ -173,7 +173,7 @@ export interface BatchSyncResult {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('sync');
+const log = createLibLogger('diffwiki', 'sync');
 
 export const SYNC_GITIGNORE_ENTRIES = [
   '**/.meta/attachments/',

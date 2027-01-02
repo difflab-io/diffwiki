@@ -4,7 +4,7 @@ import { atomicWriteFile, ChecksumVerificationError } from '@diffwiki/tsutils/se
 import { stringify as stringifyYaml } from 'yaml';
 import { defaultCommandRunner, tryResolveForge, type CommandRunner, type ForgeAdapter } from '../../forge';
 import { defaultRemoteBranch, gitToplevel, remoteOriginUrl } from '@diffwiki/tsutils/server/gitx';
-import { getLogger } from '../../logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { CopiedFile, Migration, MigrationContext } from '../migrate';
 import { resolveHome } from '../paths';
 import { PROJECT_CONFIG_FILE } from '../../project';
@@ -52,7 +52,7 @@ interface ExternalWikiPlan {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('migrate');
+const log = createLibLogger('diffwiki', 'migrate');
 
 export const FIRST_CLASS_WIKIS_MIGRATION_ID = 'first-class-wikis';
 export const FIRST_CLASS_WIKIS_TO_VERSION = '0.24.0';

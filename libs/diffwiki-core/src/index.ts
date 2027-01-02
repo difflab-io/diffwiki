@@ -55,10 +55,6 @@ export { doctor, type DoctorOptions } from './doctor';
 export { lintArticle, lintWikis } from './lint';
 export type { LintLevel, LintFinding, LintFileResult, LintResult } from './lint';
 
-// Logging (LogTape wrappers; core NEVER configures — apps do)
-export { getLogger, resolveLogLevel } from './logger';
-export type { DiffwikiLogLevel } from './logger';
-
 // Content rendering and browsing
 export * from './browse';
 export * from './render';

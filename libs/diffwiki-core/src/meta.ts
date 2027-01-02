@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { parseDocument, stringify } from 'yaml';
 import { slugify } from '@diffwiki/tsutils/slug';
 import { DiffwikiError, InvalidTargetError, WikiNotFoundError } from './errors';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { WikiEntry } from './types';
 import { findWiki, listWikis } from './wikis';
 
@@ -80,7 +80,7 @@ export function isLocalMetaKind(kind: string): boolean {
   return (LOCAL_META_KINDS as readonly string[]).includes(kind);
 }
 
-const log = getLogger('meta');
+const log = createLibLogger('diffwiki', 'meta');
 
 /** Exact article index path relative to a wiki root; rejects traversal and dot-prefixed segments. */
 export function validateMetaArticlePath(file: string): string {

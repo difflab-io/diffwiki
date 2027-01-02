@@ -7,7 +7,7 @@ import { InvalidTargetError, WikiNotFoundError } from './errors';
 import { defaultCommandRunner, type CommandRunner } from './forge';
 import { parseArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow } from '@diffwiki/tsutils/server/gitx';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { renderArticle } from './render';
 import type {
   ListingEntry,
@@ -67,7 +67,7 @@ export interface PageMetaRecordsResult {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('history');
+const log = createLibLogger('diffwiki', 'history');
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const INDEX_RE = /^(index|readme)\.mdx?$/i;
 const COMMIT_SEP = '\x1e';

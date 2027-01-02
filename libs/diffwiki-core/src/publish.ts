@@ -8,7 +8,7 @@ import { defaultCommandRunner, resolveForge, tryResolveForge, type CommandRunner
 import { parseArticle, patchArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { listDrafts, resolveDraftRef } from './learning-pr';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { readProtectedProjectConfig } from './project';
 import { extractArticleLinks } from './render';
 import type { DraftSelector, PublishPageResult, WikiEntry } from './types';
@@ -28,7 +28,7 @@ export interface PublishPageOptions {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('publish');
+const log = createLibLogger('diffwiki', 'publish');
 const INDEX_RE = /^(index|readme)\.mdx?$/i;
 const IGNORED_META_RE = /(?:^|\/)\.meta\/(?:attachments|local)(?:\/|$)/;
 const MAX_RECONCILE_RETRIES = 3;

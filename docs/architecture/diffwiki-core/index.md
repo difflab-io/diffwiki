@@ -20,7 +20,7 @@ Non-goals: search backends live in `libs/diffwiki-search`, link-graph algorithms
 ### Non-Functional
 
 - Reliability: protect shared `learning/*` branches against force-pushes, guard concurrent draft writes with `baseSha` optimistic concurrency, and verify migration copies with SHA-256 digests.
-- Isolation: keep library logging passive through LogTape (`getLogger`) so host applications configure sinks and keep CLI stdout clean.
+- Isolation: keep library logging passive via injected LogTape loggers (`@diffwiki/tsutils/service` and `@diffwiki/tsutils/logx`) so host applications configure sinks and keep CLI stdout clean.
 - Security: read contribution allowlists exclusively from protected `origin/<defaultBranch>:diffwiki.yaml`, block path traversal and symlinks in `.meta/`, and keep raw transcripts excluded from Git history.
 - Packaging: publish self-contained ESM, CJS, and `.d.ts` outputs under Apache-2.0 with private `@diffwiki/tsutils` bundled via `tsup` `noExternal`.
 
@@ -73,12 +73,7 @@ flowchart TD
     doctor["doctor.ts"]
   end
 
-  subgraph Foundations["Shared Foundations"]
-    errors["errors.ts"]
-    types["types.ts"]
-    logger["logger.ts"]
-    gitx["@diffwiki/tsutils/server/gitx"]
-  end
+  gitx["@diffwiki/tsutils/server/gitx"]
 
   publish --> learningPr
   publish --> worktrees
@@ -230,12 +225,11 @@ Package subpaths (`libs/diffwiki-core/package.json`, Node only):
 - [`articles.ts`, `frontmatter.ts` & `edit.ts`](articles.md) — directory article CRUD, YAML frontmatter patching, and editor resolution.
 - [`lint.ts`](lint.md) — article formatting and token-budget validation.
 
-##### Wikis, Discovery, Policy & Foundations
+##### Wikis, Discovery & Policy
 - [`wikis.ts`](wikis.md) — wiki registration, URL opening, refresh, safe removal, and write guards.
 - [`repo.ts`](repo.md) — `diffwiki.yaml` vs `docs/` discovery, `<repoId>:<subPath>` identity, and CWD resolution.
 - [`project.ts`](project.md) — `diffwiki.yaml` parsing, protected `origin/main` reads, and `contributions` policy evaluation.
 - [`doctor.ts`](doctor.md) — local-only home, registry, path, and template health diagnostics.
-- [`errors.ts`, `types.ts` & `logger.ts`](foundations.md) — typed `DiffwikiError` hierarchy, domain contracts, and passive LogTape logging.
 
 ## Implementation
 

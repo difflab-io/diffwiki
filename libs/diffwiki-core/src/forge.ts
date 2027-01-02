@@ -1,6 +1,6 @@
 import { defaultCommandRunner, type CommandOutput, type CommandRunner } from '@diffwiki/tsutils/server/processx';
 import { DiffwikiError, ForgeUnavailableError, InvalidTargetError, UnsupportedForgeError } from './errors';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 
 // types -----------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ export interface ParseGitUrlOptions {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('forge');
+const log = createLibLogger('diffwiki', 'forge');
 
 export { defaultCommandRunner };
 

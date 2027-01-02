@@ -32,7 +32,7 @@ import {
   remoteOriginUrl,
   repoRemoteName,
 } from '@diffwiki/tsutils/server/gitx';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { ensureWikiMeta } from './meta';
 import { evaluateContributionAccess, PROJECT_CONFIG_FILE, readProtectedProjectConfig } from './project';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
@@ -107,7 +107,7 @@ export interface OpenWikiUrlResult {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('wikis');
+const log = createLibLogger('diffwiki', 'wikis');
 
 export async function listWikis(): Promise<WikiEntry[]> {
   return (await readRegistry()).wikis;

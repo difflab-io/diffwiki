@@ -19,7 +19,7 @@ import {
 } from './forge';
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { gitRevParse, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { mirrorSavedArticle } from './meta';
 import { readProtectedProjectConfig } from './project';
 import type {
@@ -119,7 +119,7 @@ export interface DiscardDraftArticleOptions {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('learning-pr');
+const log = createLibLogger('diffwiki', 'learning-pr');
 const MAX_FF_PUSH_RETRIES = 3;
 
 /** Resolve a `DraftSelector` (`personal` default, `learning`, `pr`, or `branch`) to a concrete Git branch and optional PR. */

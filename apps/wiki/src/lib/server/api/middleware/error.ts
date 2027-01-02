@@ -1,11 +1,12 @@
-import { getLogger, HomeVersionTooNewError, LegacyMigrationRequiredError, WikiNotFoundError } from 'diffwiki-core';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { HomeVersionTooNewError, LegacyMigrationRequiredError, WikiNotFoundError } from 'diffwiki-core';
 import type { Context, ErrorHandler } from 'hono';
 import type { HealthService } from '../services';
 import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('api');
+const log = createLibLogger('diffwiki', 'api');
 
 /**
  * Centralized Hono error handler translating domain and home-version errors

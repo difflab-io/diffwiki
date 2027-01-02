@@ -1,10 +1,10 @@
-import { getLogger } from 'diffwiki-core';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import type { Context, Next } from 'hono';
 import type { ApiEnv } from '../types';
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('api');
+const log = createLibLogger('diffwiki', 'api');
 
 /** Emit structured timing and status logs for every `/api/*` request. */
 export async function loggingMiddleware(c: Context<ApiEnv>, next: Next): Promise<void> {

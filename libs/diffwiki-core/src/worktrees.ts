@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DiffwikiError } from './errors';
 import { defaultCommandRunner, type CommandRunner } from './forge';
 import { gitRevParse } from '@diffwiki/tsutils/server/gitx';
-import { getLogger } from './logger';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { resolveHome, wikiWorktreeDir, wikiWorktreesDir } from './store';
 import type { WikiEntry } from './types';
 
@@ -21,7 +21,7 @@ export interface PruneWorktreeOptions {
 
 // api -------------------------------------------------------------------------
 
-const log = getLogger('worktrees');
+const log = createLibLogger('diffwiki', 'worktrees');
 
 /** True when `targetDir` is located inside diffwiki's managed `wikis/<slug>/worktrees/` directory. */
 export function isManagedWorktreePath(targetDir: string, home = resolveHome()): boolean {
