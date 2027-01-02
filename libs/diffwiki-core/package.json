@@ -27,11 +27,6 @@
       "types": "./dist/store.d.ts",
       "import": "./dist/store.js",
       "require": "./dist/store.cjs"
-    },
-    "./services": {
-      "types": "./dist/services.d.ts",
-      "import": "./dist/services.js",
-      "require": "./dist/services.cjs"
     }
   },
   "files": [

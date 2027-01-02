@@ -8,6 +8,7 @@ import { defaultCommandRunner, type CommandRunner } from './forge';
 import { parseArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
 import { renderArticle } from './render';
 import type {
   ListingEntry,
@@ -63,6 +64,30 @@ export interface PageMetaRecordsResult {
   records: MetaRecordSnapshot[];
   ref?: string;
   fromDisk?: boolean;
+}
+
+export interface HistoryServiceDeps extends BaseServiceDeps {
+  readonly runner: CommandRunner;
+}
+
+export interface HistoryServiceApi {
+  invalidateCache(): void;
+  resolvePublishedRef(entry: Pick<WikiEntry, 'repoRoot' | 'source'>): Promise<string | undefined>;
+  listHistory(wiki: string, slug: string, opts?: ListPageHistoryOptions): Promise<PageRevisionSummary[]>;
+  readRevision(
+    wiki: string,
+    slug: string,
+    sha: string,
+    opts?: ReadPageRevisionOptions,
+  ): Promise<PageRevisionSnapshot | null>;
+  readMetaRecords(wiki: string, slug: string, opts?: ReadPageMetaOptions): Promise<PageMetaRecordsResult>;
+  readMetaArtifact(
+    wiki: string,
+    slug: string,
+    artifactPath: string,
+    opts?: ReadPageMetaArtifactOptions,
+  ): Promise<MetaArtifactData | null>;
+  readAtRef(wiki: string, slug: string, ref: string, opts?: ReadPageAtRefOptions): Promise<PageData | null>;
 }
 
 // api -------------------------------------------------------------------------
@@ -245,6 +270,69 @@ export async function readPageAtRef(
   }
   return readListingPageAtRef(entry, cleanSlug, resolvedSha, runner);
 }
+
+export const HistoryService = defineService<HistoryServiceDeps, HistoryServiceApi>({
+  name: 'history',
+  defaults: () => ({
+    runner: defaultCommandRunner,
+  }),
+  create: ({ deps, logger }) => ({
+    invalidateCache() {
+      invalidateHistoryCache();
+      logger.debug('history.cache.invalidated');
+    },
+
+    resolvePublishedRef: (entry) => resolvePublishedRef(entry, deps.runner),
+
+    async listHistory(wiki, slug, opts) {
+      const revisions = await listPageHistory(wiki, slug, { runner: deps.runner, ...opts });
+      logger.debug('history.listed', { wiki, slug, count: revisions.length });
+      return revisions;
+    },
+
+    async readRevision(wiki, slug, sha, opts) {
+      const snap = await readPageRevision(wiki, slug, sha, { runner: deps.runner, ...opts });
+      logger.debug('history.revision.read', {
+        wiki,
+        slug,
+        sha,
+        found: snap !== null,
+        metaCount: snap?.metaRecords.length ?? 0,
+      });
+      return snap;
+    },
+
+    async readMetaRecords(wiki, slug, opts) {
+      const res = await readPageMetaRecords(wiki, slug, { runner: deps.runner, ...opts });
+      logger.debug('history.meta.read', {
+        wiki,
+        slug,
+        ref: res.ref,
+        count: res.records.length,
+        fromDisk: res.fromDisk,
+      });
+      return res;
+    },
+
+    async readMetaArtifact(wiki, slug, artifactPath, opts) {
+      const artifact = await readPageMetaArtifact(wiki, slug, artifactPath, { runner: deps.runner, ...opts });
+      logger.debug('history.artifact.read', {
+        wiki,
+        slug,
+        artifactPath,
+        found: artifact !== null,
+        bytes: artifact?.bytes.byteLength ?? 0,
+      });
+      return artifact;
+    },
+
+    async readAtRef(wiki, slug, ref, opts) {
+      const page = await readPageAtRef(wiki, slug, ref, { runner: deps.runner, ...opts });
+      logger.debug('history.page_at_ref.read', { wiki, slug, ref, found: page !== null });
+      return page;
+    },
+  }),
+});
 
 // helpers ---------------------------------------------------------------------
 

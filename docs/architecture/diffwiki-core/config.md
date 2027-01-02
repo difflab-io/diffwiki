@@ -142,5 +142,5 @@ const ConfigService: ServiceFactory<ConfigServiceDeps, ConfigServiceApi>;
 
 - [Core Overview](index.md)
 - [`store/`](store.md)
-- [`services/`](services.md)
+- [`user.ts`](user.md)
 - Source: `libs/diffwiki-core/src/config/`

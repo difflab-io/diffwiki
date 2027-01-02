@@ -33,16 +33,16 @@ Every production module in `libs/diffwiki-core/src/` has its own component box b
 ```mermaid
 flowchart TD
   subgraph SyncPub["Sync, Drafts & Publishing"]
-    publish["publish.ts"]
-    learningPr["learning-pr.ts"]
-    sync["sync.ts"]
+    publish["publish.ts (PublishService)"]
+    learningPr["learning-pr.ts (CoreDraftService)"]
+    sync["sync.ts (SyncService)"]
     worktrees["worktrees.ts"]
     forge["forge.ts"]
   end
 
   subgraph HistoryMeta["History & Metadata"]
-    history["history.ts"]
-    meta["meta.ts"]
+    history["history.ts (HistoryService)"]
+    meta["meta.ts (MetaService)"]
     templates["templates.ts"]
   end
 
@@ -50,24 +50,19 @@ flowchart TD
     site["site.ts"]
     browse["browse.ts"]
     render["render.ts"]
-    articles["articles.ts"]
+    articles["articles.ts (ArticleService)"]
     frontmatter["frontmatter.ts"]
     lint["lint.ts"]
-    edit["edit.ts"]
-    select["select.ts"]
   end
 
-  subgraph CoreSubmodules["Config, Store & DI Services"]
-    configMod["config/ (ConfigService, schema, io, repo-config)"]
-    storeMod["store/ (StoreService, paths, home, registry, migrate)"]
-    userSvc["services/user.ts (UserService + evaluateContributionAccess)"]
-    articleSvc["services/article.ts (ArticleService)"]
-    metaSvc["services/meta.ts (MetaService)"]
-    domainSvcs["services/{wiki,history,draft,publish,sync,index}.ts"]
+  subgraph StateIdentity["Config, Store & User"]
+    configMod["config/ (ConfigService)"]
+    storeMod["store/ (StoreService)"]
+    userMod["user.ts (UserService)"]
   end
 
-  subgraph WikisPolicy["Wikis, Discovery & Ops"]
-    wikis["wikis.ts"]
+  subgraph WikisOps["Wikis, Discovery & Ops"]
+    wikis["wikis.ts (CoreWikiService)"]
     repo["repo.ts"]
     doctor["doctor.ts"]
   end
@@ -124,22 +119,20 @@ flowchart TD
 
   browse --> frontmatter
   browse --> wikis
+  articles --> browse
   articles --> wikis
   articles --> frontmatter
   articles --> meta
   articles --> configMod
+  articles --> repo
+  articles --> storeMod
   lint --> frontmatter
   lint --> repo
   lint --> wikis
-  edit --> browse
-  edit --> configMod
-  edit --> repo
-  edit --> wikis
-  edit --> storeMod
 
   wikis --> repo
   wikis --> storeMod
-  wikis --> userSvc
+  wikis --> userMod
   wikis --> forge
   wikis --> gitx
   wikis --> worktrees
@@ -150,21 +143,8 @@ flowchart TD
   repo --> configMod
   repo --> storeMod
   storeMod --> configMod
-  userSvc --> configMod
-  userSvc --> forge
-  articleSvc --> articles
-  articleSvc --> browse
-  metaSvc --> meta
-  domainSvcs --> userSvc
-  domainSvcs --> articleSvc
-  domainSvcs --> metaSvc
-  domainSvcs --> storeMod
-  domainSvcs --> configMod
-  domainSvcs --> wikis
-  domainSvcs --> history
-  domainSvcs --> learningPr
-  domainSvcs --> publish
-  domainSvcs --> sync
+  userMod --> configMod
+  userMod --> forge
   doctor --> configMod
   doctor --> storeMod
   doctor --> templates
@@ -190,17 +170,61 @@ sequenceDiagram
 
 Package subpaths (`libs/diffwiki-core/package.json`, Node only):
 
-- `diffwiki-core` (`src/index.ts`) — full domain barrel including services, config, and store exports.
-- `diffwiki-core/config` (`src/config/index.ts`) — `ConfigService` and configuration schema validators.
-- `diffwiki-core/store` (`src/store/index.ts`) — `StoreService`, home paths, and registry schemas.
-- `diffwiki-core/services` (`src/services/index.ts`) — `createCoreServices()`, `UserService`, `CoreWikiService`, `HistoryService`, `CoreDraftService`, `PublishService`, and `SyncService`.
+- `diffwiki-core` (`src/index.ts`) — full domain barrel including `createCoreServices()` and every co-located `defineService()` domain service.
+- `diffwiki-core/config` (`src/config/index.ts`) — `ConfigService`, `config.json` / `diffwiki.yaml` I/O, and schema validators.
+- `diffwiki-core/store` (`src/store/index.ts`) — `StoreService`, `~/.diffwiki` layout paths, bootstrap, `wikis.json` registry, and store migrations.
+
+#### Composing Services (`createCoreServices`)
+
+```ts
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { createCoreServices } from 'diffwiki-core';
+
+const core = createCoreServices({
+  logger: createLibLogger('diffwiki', 'e2e'),
+  forgeFactory: (remoteUrl) => myHostedForge(remoteUrl),
+});
+
+const identity = await core.user.resolveIdentity({ repoRoot });
+const drafts = await core.drafts.list('eng', { fetch: true });
+```
+
+```ts
+interface CoreServicesOptions {
+  readonly resolveHome?: () => string;
+  readonly runner?: CommandRunner;
+  readonly forge?: ForgeAdapter;
+  readonly forgeFactory?: (remoteUrl: string, runner: CommandRunner) => ForgeAdapter | null;
+  readonly logger?: Logger;
+  readonly config?: ConfigServiceApi;
+  readonly store?: StoreServiceApi;
+  readonly user?: UserServiceApi;
+  readonly articles?: ArticleServiceApi;
+  readonly meta?: MetaServiceApi;
+}
+
+interface CoreServices {
+  readonly config: ConfigServiceApi;
+  readonly store: StoreServiceApi;
+  readonly user: UserServiceApi;
+  readonly articles: ArticleServiceApi;
+  readonly meta: MetaServiceApi;
+  readonly wikis: CoreWikiServiceApi;
+  readonly history: HistoryServiceApi;
+  readonly drafts: CoreDraftServiceApi;
+  readonly publish: PublishServiceApi;
+  readonly sync: SyncServiceApi;
+}
+
+function createCoreServices(options?: CoreServicesOptions): CoreServices;
+```
 
 #### Module Architecture Docs
 
-##### Config, Store & DI Services
-- [`config/`](config.md) — `ConfigService`, `config.json` atomic I/O, and `diffwiki.yaml` schema validation.
+##### Config, Store & User
+- [`config/`](config.md) — `ConfigService`, `config.json` atomic I/O, `diffwiki.yaml` reads/context, and schema validation.
 - [`store/`](store.md) — `StoreService`, `~/.diffwiki` path layout, home bootstrap, `wikis.json` v2 registry, and SemVer store migrations.
-- [`services/`](services.md) — `createCoreServices()` DI container, `UserService`, `ArticleService`, `MetaService`, and domain services.
+- [`user.ts`](user.md) — `UserService` (Git/forge identities, wiki abilities, repository policy checks) and `evaluateContributionAccess()`.
 
 ##### Sync, Drafts & Publishing
 - [`publish.ts`](publish.md) — single-page `publish/<slug>` tree extraction, PR merge, and draft reconciliation.
@@ -216,8 +240,8 @@ Package subpaths (`libs/diffwiki-core/package.json`, Node only):
 
 ##### Content, Rendering & Site
 - [`render.ts`](render.md) — eval-free Shiki Markdown rendering, `/meta` link & `../artifacts/` rewriting, and `extractArticleLinks`.
-- [`site.ts`, `browse.ts` & `select.ts`](site.md) — navigation trees, `resolvePage()`, and static-export wiki selection.
-- [`articles.ts`, `frontmatter.ts` & `edit.ts`](articles.md) — directory article CRUD, YAML frontmatter patching, and editor resolution.
+- [`site.ts` & `browse.ts`](site.md) — navigation trees, `resolvePage()`, ephemeral preview seeding, and static-export wiki selection.
+- [`articles.ts` & `frontmatter.ts`](articles.md) — `ArticleService`, directory article CRUD, YAML frontmatter patching, and CLI editor resolution.
 - [`lint.ts`](lint.md) — article formatting and token-budget validation.
 
 ##### Wikis, Discovery & Ops

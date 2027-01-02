@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveWikiSelection } from '../src/select';
+import { resolveWikiSelection } from '../src/site';
 
 const all = ['docs-public', 'docs-internal', 'knowledge-base', 'devtools'];
 

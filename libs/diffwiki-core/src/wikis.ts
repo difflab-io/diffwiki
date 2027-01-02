@@ -35,10 +35,11 @@ import {
 import { createLibLogger } from '@diffwiki/tsutils/logx';
 import { ensureWikiMeta } from './meta';
 import { computeWikiId, discoverWikiInRepo, normalizeSubPath, resolveCwdWiki } from './repo';
-import { evaluateContributionAccess } from './services/user';
 import { readRegistry, registerWiki, unregisterWiki, wikiDir, wikiRepoDir } from './store';
+import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';
+import { evaluateContributionAccess, UserService, type UserServiceApi } from './user';
 import { isManagedWorktreePath } from './worktrees';
 
 // types -----------------------------------------------------------------------
@@ -103,6 +104,25 @@ export interface OpenWikiUrlOptions {
 export interface OpenWikiUrlResult {
   wiki: WikiEntry;
   created: boolean;
+}
+
+export interface CoreWikiServiceDeps extends BaseServiceDeps {
+  readonly user: UserServiceApi;
+  readonly runner: CommandRunner;
+  readonly forge?: ForgeAdapter;
+}
+
+export interface CoreWikiServiceApi {
+  list(): Promise<WikiEntry[]>;
+  find(slug: string): Promise<WikiEntry | undefined>;
+  findById(id: string): Promise<WikiEntry | undefined>;
+  findByRemote(remoteUrl: string, subPath?: string): Promise<WikiEntry | undefined>;
+  resolveDefault(explicitSlug?: string): Promise<WikiEntry>;
+  add(opts: AddWikiOptions): Promise<WikiEntry>;
+  openByUrl(opts: OpenWikiUrlOptions): Promise<OpenWikiUrlResult>;
+  init(opts: InitWikiOptions): Promise<WikiEntry>;
+  refresh(slug?: string, opts?: RefreshWikiOptions): Promise<WikiEntry[]>;
+  remove(slug: string, opts?: RemoveWikiOptions): Promise<WikiEntry>;
 }
 
 // api -------------------------------------------------------------------------
@@ -406,6 +426,51 @@ export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cw
   if (!defaultSlug) throw new NoDefaultWikiError();
   return requireWiki(defaultSlug);
 }
+
+export const CoreWikiService = defineService<CoreWikiServiceDeps, CoreWikiServiceApi>({
+  name: 'wiki',
+  defaults: () => ({
+    user: UserService.default,
+    runner: defaultCommandRunner,
+  }),
+  create: ({ deps, logger }) => ({
+    list: () => listWikis(),
+    find: (slug) => findWiki(slug),
+    findById: (id) => findWikiById(id),
+    findByRemote: (remoteUrl, subPath) => findWikiByRemote(remoteUrl, subPath),
+    resolveDefault: (explicitSlug) => resolveDefaultWiki(explicitSlug),
+
+    async add(opts) {
+      const entry = await addWiki({ runner: deps.runner, forge: deps.forge, ...opts });
+      logger.debug('wiki.added', { slug: entry.slug, kind: entry.source.kind, writable: entry.writable });
+      return entry;
+    },
+
+    async openByUrl(opts) {
+      const result = await openWikiByUrl({ runner: deps.runner, forge: deps.forge, ...opts });
+      logger.debug('wiki.opened_by_url', { slug: result.wiki.slug, created: result.created });
+      return result;
+    },
+
+    async init(opts) {
+      const entry = await initWiki({ runner: deps.runner, ...opts });
+      logger.debug('wiki.initialized', { slug: entry.slug, path: entry.path });
+      return entry;
+    },
+
+    async refresh(slug, opts) {
+      const refreshed = await refreshWiki(slug, { runner: deps.runner, forge: deps.forge, ...opts });
+      logger.debug('wiki.refreshed', { slug: slug ?? 'all', count: refreshed.length });
+      return refreshed;
+    },
+
+    async remove(slug, opts) {
+      const removed = await removeWiki(slug, { runner: deps.runner, ...opts });
+      logger.debug('wiki.removed', { slug, deleteClone: Boolean(opts?.deleteClone) });
+      return removed;
+    },
+  }),
+});
 
 // helpers ---------------------------------------------------------------------
 

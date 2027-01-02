@@ -1,8 +1,8 @@
-# `articles.ts`, `frontmatter.ts` & `edit.ts`: software architecture
+# `articles.ts` & `frontmatter.ts`: software architecture
 
 ## Overview
 
-`articles.ts` manages directory-backed article creation (`<slug>/index.md`), body/frontmatter updates, tag operations, and non-destructive removal (`index.md` only, preserving `.meta/`). `frontmatter.ts` parses, serializes, and patches YAML frontmatter while keeping unknown fields intact. `edit.ts` resolves CLI editor targets and editor argv commands.
+`articles.ts` provides `ArticleService` (`defineService()`) along with directory-backed article creation (`<slug>/index.md`), body/frontmatter updates, tag operations, non-destructive removal (`index.md` only, preserving `.meta/`), and CLI editor target/command resolution (`resolveEditTarget`, `resolveEditorCommand`). `frontmatter.ts` parses, serializes, and patches YAML frontmatter while keeping unknown fields intact.
 
 ## Requirement
 
@@ -23,15 +23,14 @@
 
 ```mermaid
 flowchart LR
-  CLI["cmd/article.ts, cmd/tags.ts, cmd/wiki.ts"] --> Articles["articles.ts"]
-  CLI --> Edit["edit.ts"]
+  CLI["cmd/article.ts, cmd/tags.ts, cmd/wiki.ts"] --> Articles["articles.ts (ArticleService)"]
+  Articles --> Browse["browse.ts"]
   Articles --> Wikis["wikis.ts (assertWikiWritable)"]
   Articles --> FM["frontmatter.ts"]
   Articles --> Meta["meta.ts (ensureArticleMeta)"]
   Articles --> Config["config/"]
-  Edit --> Browse["browse.ts"]
-  Edit --> Config
-  Edit --> Wikis
+  Articles --> Repo["repo.ts"]
+  Articles --> Store["store/"]
 ```
 
 ### Interfaces and Contracts
@@ -71,9 +70,12 @@ function removeTags(target: string, tags: string[]): Promise<Article>;
 function setTags(target: string, tags: string[]): Promise<Article>;
 function setArticleMeta(target: string, patch: Partial<ArticleUpdates>): Promise<Article>;
 function removeArticle(target: string): Promise<string>;
+const ArticleService: ServiceFactory<ArticleServiceDeps, ArticleServiceApi>;
+function resolveEditTarget(target: string | undefined, cwd: string): Promise<EditTarget>;
+function resolveEditorCommand(editorFlag?: string): Promise<string[] | undefined>;
 ```
 
-#### `frontmatter.ts` & `edit.ts`
+#### `frontmatter.ts`
 
 ```ts
 function stripFrontmatter(raw: string): string;
@@ -81,9 +83,6 @@ function parseFrontmatter(raw: string): Record<string, unknown>;
 function parseArticle(raw: string): ParsedArticle;
 function serializeArticle(article: SerializableArticle): string;
 function patchArticle(raw: string, patch: Partial<SerializableArticle>): string;
-
-function resolveEditTarget(target?: string): Promise<EditTarget>;
-function resolveEditorCommand(editorFlag?: string): Promise<string[] | undefined>;
 ```
 
 ## Implementation
@@ -94,4 +93,4 @@ function resolveEditorCommand(editorFlag?: string): Promise<string[] | undefined
 
 - [Core Overview](index.md)
 - [`meta.ts` & `templates.ts`](meta.md)
-- Source: `libs/diffwiki-core/src/{articles,frontmatter,edit}.ts`
+- Source: `libs/diffwiki-core/src/{articles,frontmatter}.ts`

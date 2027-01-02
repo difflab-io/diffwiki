@@ -14,10 +14,10 @@ import path from 'node:path';
 import { readLocalGitUserProfile } from '@diffwiki/tsutils/server/gitx';
 import { defaultCommandRunner, type CommandRunner } from '@diffwiki/tsutils/server/processx';
 import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
-import { ConfigService, type ConfigServiceApi } from '../config';
-import { WikiReadOnlyError } from '../errors';
-import { parseGitUrl, tryResolveForge, type ForgeAdapter } from '../forge';
-import type { ContributionAccessResult, ContributionMode, ContributionsPolicy, Diagnostic, WikiEntry } from '../types';
+import { ConfigService, type ConfigServiceApi } from './config';
+import { WikiReadOnlyError } from './errors';
+import { parseGitUrl, tryResolveForge, type ForgeAdapter } from './forge';
+import type { ContributionAccessResult, ContributionMode, ContributionsPolicy, Diagnostic, WikiEntry } from './types';
 
 // types -----------------------------------------------------------------------
 

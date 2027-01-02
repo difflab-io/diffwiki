@@ -1,11 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { readConfig } from './config';
+import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { slugifyPath } from '@diffwiki/tsutils/slug';
+import { buildArticleTree, listArticleTree, readArticle, wikiMeta } from './browse';
+import { readConfig, getConfigValue } from './config';
 import { ArticleNotFoundError, InvalidTargetError, NoDefaultWikiError, WikiNotFoundError } from './errors';
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { mirrorSavedArticle, validateMetaArticlePath } from './meta';
-import { slugifyPath } from '@diffwiki/tsutils/slug';
-import type { Article, Audience, PublishStatus, WikiEntry } from './types';
+import { resolveCwdWiki } from './repo';
+import { wikisDir } from './store';
+import type { Article, ArticleContent, ArticleNode, Audience, PublishStatus, WikiEntry } from './types';
 import { assertWikiWritable, findWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
@@ -16,6 +20,38 @@ export interface ArticleUpdates {
   tags?: string[];
   audience?: Audience;
   status?: PublishStatus;
+}
+
+/** What `diffwiki edit` resolved to open: a single article file, a wiki dir, or the wikis root. */
+export interface EditTarget {
+  /** Absolute filesystem path to hand to the editor. */
+  path: string;
+  kind: 'article' | 'wiki' | 'root';
+}
+
+export type ArticleServiceDeps = BaseServiceDeps;
+
+export interface ArticleServiceApi {
+  buildTree(relPaths: string[]): ArticleNode[];
+  listTree(wiki: string, prefix?: string): Promise<ArticleNode[]>;
+  read(wiki: string, slug: string): Promise<ArticleContent>;
+  wikiMeta(wikiDirPath: string): Promise<{ title?: string; audience?: Audience; status?: PublishStatus }>;
+  resolveEditTarget(target: string | undefined, cwd: string): Promise<EditTarget>;
+  resolveEditorCommand(flag?: string): Promise<string[] | undefined>;
+  create(opts: {
+    target: string;
+    body?: string;
+    tags?: string[];
+    audience?: Audience;
+    status?: PublishStatus;
+  }): Promise<Article>;
+  update(target: string, updates: ArticleUpdates): Promise<Article>;
+  updateBody(target: string, body: string): Promise<Article>;
+  setMeta(target: string, patch: Partial<ArticleUpdates>): Promise<Article>;
+  addTags(target: string, tags: string[]): Promise<Article>;
+  removeTags(target: string, tags: string[]): Promise<Article>;
+  setTags(target: string, tags: string[]): Promise<Article>;
+  remove(target: string): Promise<string>;
 }
 
 // api -------------------------------------------------------------------------
@@ -121,6 +157,96 @@ export async function removeArticle(target: string): Promise<string> {
   await fs.rm(filePath);
   return filePath;
 }
+
+/**
+ * Resolve the filesystem path `diffwiki edit [target]` should open, enforcing
+ * read-only protection before opening any wiki or article.
+ *
+ * - `wiki:slug` -> that article's file (throws if read-only or missing).
+ * - `wiki`      -> that wiki's content directory (throws if read-only or missing).
+ * - (no target) -> the current repo's wiki dir, else configured `defaultWiki`, else `~/.diffwiki/wikis`.
+ */
+export async function resolveEditTarget(target: string | undefined, cwd: string): Promise<EditTarget> {
+  if (target && target.trim()) {
+    const [wikiSlug, ...rest] = target.trim().split(':');
+    const slug = rest.join(':');
+    const entry = await findWiki(wikiSlug);
+    if (!entry) throw new WikiNotFoundError(wikiSlug);
+    assertWikiWritable(entry, 'edit');
+    if (slug) {
+      const article = await readArticle(wikiSlug, slug);
+      return { path: article.path, kind: 'article' };
+    }
+    return { path: entry.path, kind: 'wiki' };
+  }
+  const cwdWiki = await resolveCwdWiki(cwd);
+  if (cwdWiki) {
+    assertWikiWritable(cwdWiki, 'edit');
+    return { path: cwdWiki.path, kind: 'wiki' };
+  }
+  const defaultSlug = await getConfigValue('defaultWiki');
+  if (defaultSlug) {
+    const entry = await findWiki(defaultSlug);
+    if (entry) {
+      assertWikiWritable(entry, 'edit');
+      return { path: entry.path, kind: 'wiki' };
+    }
+  }
+  return { path: wikisDir(), kind: 'root' };
+}
+
+/**
+ * Resolve the editor command argv used by `diffwiki edit`, in precedence order:
+ * `--editor` flag -> config `editor` -> `$VISUAL` -> `$EDITOR`. Returns undefined when
+ * none is set (the caller prints guidance).
+ */
+export async function resolveEditorCommand(flag?: string): Promise<string[] | undefined> {
+  const raw = flag ?? (await getConfigValue('editor')) ?? process.env.VISUAL ?? process.env.EDITOR;
+  if (!raw || !raw.trim()) return undefined;
+  return raw.trim().split(/\s+/);
+}
+
+export const ArticleService = defineService<ArticleServiceDeps, ArticleServiceApi>({
+  name: 'articles',
+  defaults: () => ({}),
+  create: ({ logger }) => ({
+    buildTree: (relPaths) => buildArticleTree(relPaths),
+    listTree: (wiki, prefix) => listArticleTree(wiki, prefix),
+    read: (wiki, slug) => readArticle(wiki, slug),
+    wikiMeta: (wikiDirPath) => wikiMeta(wikiDirPath),
+    resolveEditTarget: (target, cwd) => resolveEditTarget(target, cwd),
+    resolveEditorCommand: (flag) => resolveEditorCommand(flag),
+
+    async create(opts) {
+      const created = await createArticle({ ...opts, tags: opts.tags ?? [] });
+      logger.debug('article.created', { path: created.path });
+      return created;
+    },
+
+    async update(target, updates) {
+      const updated = await updateArticle(target, updates);
+      logger.debug('article.updated', { target, path: updated.path });
+      return updated;
+    },
+
+    async updateBody(target, body) {
+      const updated = await updateArticleBody(target, body);
+      logger.debug('article.body.updated', { target, path: updated.path });
+      return updated;
+    },
+
+    setMeta: (target, patch) => setArticleMeta(target, patch),
+    addTags: (target, tags) => addTags(target, tags),
+    removeTags: (target, tags) => removeTags(target, tags),
+    setTags: (target, tags) => setTags(target, tags),
+
+    async remove(target) {
+      const removed = await removeArticle(target);
+      logger.debug('article.removed', { target, removed });
+      return removed;
+    },
+  }),
+});
 
 // helpers ---------------------------------------------------------------------
 

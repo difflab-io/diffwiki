@@ -5,8 +5,8 @@ import { createJsonlSink, createLibLogger } from '@diffwiki/tsutils/logx';
 import { defaultCommandRunner } from '@diffwiki/tsutils/server/processx';
 import { configureSync, resetSync } from '@logtape/logtape';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { WikiReadOnlyError } from '../errors';
-import type { ForgeAdapter } from '../forge';
+import { WikiReadOnlyError } from './errors';
+import type { ForgeAdapter } from './forge';
 import { createCoreServices } from './index';
 import { UserService } from './user';
 

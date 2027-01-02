@@ -3,9 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defaultCommandRunner } from '@diffwiki/tsutils/server/processx';
-import { readProtectedProjectConfig } from '../config';
-import { checkWikiWritable } from '../wikis';
+import { readProtectedProjectConfig } from './config';
 import { evaluateContributionAccess, UserService } from './user';
+import { checkWikiWritable } from './wikis';
 
 // fixtures --------------------------------------------------------------------
 

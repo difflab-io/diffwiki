@@ -4,7 +4,7 @@
 
 `libs/diffwiki-core/src/store/` (exported as `diffwiki-core/store`) owns the local Diffwiki store (`~/.diffwiki` or `DIFFWIKI_HOME`): directory layout and path resolution (`paths.ts`, `schema.ts`), home bootstrapping (`home.ts`), schema-v2 `wikis.json` registry persistence (`registry.ts`), and SemVer store layout migrations (`migrate.ts`, `migrations/*`) wrapped by `StoreService` (`service.ts`).
 
-Strict boundary: `store/` enforces store location, directory structure, registry durability, and layout version safety. File parsing and domain content semantics live in [`ArticleService` and `MetaService`](services.md), never inside `store/`.
+Strict boundary: `store/` enforces store location, directory structure, registry durability, and layout version safety. File parsing and domain content semantics live in [`articles.ts` (`ArticleService`)](articles.md) and [`meta.ts` (`MetaService`)](meta.md), never inside `store/`.
 
 ## Requirement
 
@@ -166,6 +166,7 @@ const StoreService: ServiceFactory<StoreServiceDeps, StoreServiceApi>;
 
 - [Core Overview](index.md)
 - [`config/`](config.md)
-- [`services/`](services.md)
+- [`articles.ts`](articles.md)
+- [`meta.ts`](meta.md)
 - [User Guide: Wikis, Discovery & Policy](../../user-guide/wikis.md)
 - Source: `libs/diffwiki-core/src/store/`

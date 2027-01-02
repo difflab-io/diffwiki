@@ -67,7 +67,7 @@ The harness is reached through `apps/wiki/bin/wiki-server.mjs` when its first ar
 
 ### Selecting wikis
 
-`diffwiki site export` exports only the **default wiki** by default (`--project [dir]` → `-w/--wiki <slugs>` → `--all` → cwd wiki → `config.defaultWiki`), aborting cleanly with `NoDefaultWikiError` if none is resolved. `--filter <globs>` and `--exclude <globs>` narrow the selected set via `resolveWikiSelection` (`libs/diffwiki-core/src/select.ts`). The chosen set filters `_data/nav-tree.json`, `_data/wikis.json`, `_data/graph.json`, `search-index.json`, and emitted `_data/doc/<wiki>/*` pages. Live-only Git URL routes (`/open`, `/[host=githost]/[owner]/[repo]`, `/api/wikis/open`, and the homepage Git URL form) are disabled when `IS_STATIC` is enabled.
+`diffwiki site export` exports only the **default wiki** by default (`--project [dir]` → `-w/--wiki <slugs>` → `--all` → cwd wiki → `config.defaultWiki`), aborting cleanly with `NoDefaultWikiError` if none is resolved. `--filter <globs>` and `--exclude <globs>` narrow the selected set via `resolveWikiSelection` (`libs/diffwiki-core/src/site.ts`). The chosen set filters `_data/nav-tree.json`, `_data/wikis.json`, `_data/graph.json`, `search-index.json`, and emitted `_data/doc/<wiki>/*` pages. Live-only Git URL routes (`/open`, `/[host=githost]/[owner]/[repo]`, `/api/wikis/open`, and the homepage Git URL form) are disabled when `IS_STATIC` is enabled.
 
 ### Environment Variables / Configuration
 

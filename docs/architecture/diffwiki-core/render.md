@@ -89,5 +89,5 @@ function extractArticleLinks(markdown: string, ctx: Pick<RenderContext, 'wiki' |
 
 - [Core Overview](index.md)
 - [`history.ts`](history.md)
-- [`site.ts`, `browse.ts` & `select.ts`](site.md)
+- [`site.ts` & `browse.ts`](site.md)
 - Source: `libs/diffwiki-core/src/render.ts`

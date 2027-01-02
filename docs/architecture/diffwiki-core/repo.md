@@ -24,7 +24,7 @@
 flowchart LR
   Wikis["wikis.ts"] --> Repo["repo.ts"]
   Site["site.ts"] --> Repo
-  Edit["edit.ts"] --> Repo
+  Articles["articles.ts"] --> Repo
   Lint["lint.ts"] --> Repo
 
   Repo --> Git["@diffwiki/tsutils/server/gitx"]

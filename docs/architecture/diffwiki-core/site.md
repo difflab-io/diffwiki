@@ -1,8 +1,8 @@
-# `site.ts`, `browse.ts` & `select.ts`: software architecture
+# `site.ts` & `browse.ts`: software architecture
 
 ## Overview
 
-`browse.ts` walks directory-backed `<slug>/index.md`/`.mdx` trees while excluding all dot-prefixed directories (`.meta`, `.git`). `site.ts` builds the canonical `WikiInfo[]`, `WikiTree[]`, `PageData` (rendered article or directory listing), and `SiteConfig` payloads consumed identically by `apps/wiki` live API routes and `apps/wiki/bin/export.mjs`. `select.ts` resolves static-export wiki selection precedence and glob filters.
+`browse.ts` walks directory-backed `<slug>/index.md`/`.mdx` trees while excluding all dot-prefixed directories (`.meta`, `.git`). `site.ts` builds the canonical `WikiInfo[]`, `WikiTree[]`, `PageData` (rendered article or directory listing), and `SiteConfig` payloads consumed identically by `apps/wiki` live API routes and `apps/wiki/bin/export.mjs`, plus ephemeral preview home seeding (`resolveProjectWiki`, `seedProjectHome`) and static-export wiki glob selection (`resolveWikiSelection`).
 
 ## Requirement
 
@@ -23,10 +23,9 @@
 ```mermaid
 flowchart LR
   App["apps/wiki WikiService & bin/export.mjs"] --> Site["site.ts"]
-  App --> Select["select.ts"]
   Graph["diffwiki-graph/server"] --> Browse["browse.ts"]
   Search["diffwiki-search"] --> Browse
-  Edit["edit.ts"] --> Browse
+  Articles["articles.ts"] --> Browse
 
   Site --> Browse
   Site --> Render["render.ts"]
@@ -60,7 +59,7 @@ function wikiMeta(entry: WikiEntry): Promise<{ title?: string; audience?: Audien
 function readArticle(wiki: string, slug: string): Promise<ArticleContent | null>;
 ```
 
-#### `site.ts` & `select.ts`
+#### `site.ts`
 
 ```ts
 type PageData =
@@ -86,4 +85,4 @@ function resolveWikiSelection(opts: WikiSelection): WikiSelectionResult;
 - [Core Overview](index.md)
 - [`render.ts`](render.md)
 - [Static Site Generation](../app/static-site-generation.md)
-- Source: `libs/diffwiki-core/src/{site,browse,select}.ts`
+- Source: `libs/diffwiki-core/src/{site,browse}.ts`
