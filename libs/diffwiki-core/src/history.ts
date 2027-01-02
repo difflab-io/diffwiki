@@ -8,7 +8,7 @@ import { defaultCommandRunner, type CommandRunner } from './forge';
 import { parseArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { renderArticle } from './render';
 import type {
   ListingEntry,
@@ -70,25 +70,7 @@ export interface HistoryServiceDeps extends BaseServiceDeps {
   readonly runner: CommandRunner;
 }
 
-export interface HistoryServiceApi {
-  invalidateCache(): void;
-  resolvePublishedRef(entry: Pick<WikiEntry, 'repoRoot' | 'source'>): Promise<string | undefined>;
-  listHistory(wiki: string, slug: string, opts?: ListPageHistoryOptions): Promise<PageRevisionSummary[]>;
-  readRevision(
-    wiki: string,
-    slug: string,
-    sha: string,
-    opts?: ReadPageRevisionOptions,
-  ): Promise<PageRevisionSnapshot | null>;
-  readMetaRecords(wiki: string, slug: string, opts?: ReadPageMetaOptions): Promise<PageMetaRecordsResult>;
-  readMetaArtifact(
-    wiki: string,
-    slug: string,
-    artifactPath: string,
-    opts?: ReadPageMetaArtifactOptions,
-  ): Promise<MetaArtifactData | null>;
-  readAtRef(wiki: string, slug: string, ref: string, opts?: ReadPageAtRefOptions): Promise<PageData | null>;
-}
+export type HistoryServiceApi = ServiceInstance<typeof HistoryService>;
 
 // api -------------------------------------------------------------------------
 
@@ -271,9 +253,9 @@ export async function readPageAtRef(
   return readListingPageAtRef(entry, cleanSlug, resolvedSha, runner);
 }
 
-export const HistoryService = defineService<HistoryServiceDeps, HistoryServiceApi>({
+export const HistoryService = defineService({
   name: 'history',
-  defaults: () => ({
+  defaults: (): HistoryServiceDeps => ({
     runner: defaultCommandRunner,
   }),
   create: ({ deps, logger }) => ({
@@ -282,15 +264,15 @@ export const HistoryService = defineService<HistoryServiceDeps, HistoryServiceAp
       logger.debug('history.cache.invalidated');
     },
 
-    resolvePublishedRef: (entry) => resolvePublishedRef(entry, deps.runner),
+    resolvePublishedRef: (entry: Pick<WikiEntry, 'repoRoot' | 'source'>) => resolvePublishedRef(entry, deps.runner),
 
-    async listHistory(wiki, slug, opts) {
+    async listHistory(wiki: string, slug: string, opts?: ListPageHistoryOptions) {
       const revisions = await listPageHistory(wiki, slug, { runner: deps.runner, ...opts });
       logger.debug('history.listed', { wiki, slug, count: revisions.length });
       return revisions;
     },
 
-    async readRevision(wiki, slug, sha, opts) {
+    async readRevision(wiki: string, slug: string, sha: string, opts?: ReadPageRevisionOptions) {
       const snap = await readPageRevision(wiki, slug, sha, { runner: deps.runner, ...opts });
       logger.debug('history.revision.read', {
         wiki,
@@ -302,7 +284,7 @@ export const HistoryService = defineService<HistoryServiceDeps, HistoryServiceAp
       return snap;
     },
 
-    async readMetaRecords(wiki, slug, opts) {
+    async readMetaRecords(wiki: string, slug: string, opts?: ReadPageMetaOptions) {
       const res = await readPageMetaRecords(wiki, slug, { runner: deps.runner, ...opts });
       logger.debug('history.meta.read', {
         wiki,
@@ -314,7 +296,7 @@ export const HistoryService = defineService<HistoryServiceDeps, HistoryServiceAp
       return res;
     },
 
-    async readMetaArtifact(wiki, slug, artifactPath, opts) {
+    async readMetaArtifact(wiki: string, slug: string, artifactPath: string, opts?: ReadPageMetaArtifactOptions) {
       const artifact = await readPageMetaArtifact(wiki, slug, artifactPath, { runner: deps.runner, ...opts });
       logger.debug('history.artifact.read', {
         wiki,
@@ -326,7 +308,7 @@ export const HistoryService = defineService<HistoryServiceDeps, HistoryServiceAp
       return artifact;
     },
 
-    async readAtRef(wiki, slug, ref, opts) {
+    async readAtRef(wiki: string, slug: string, ref: string, opts?: ReadPageAtRefOptions) {
       const page = await readPageAtRef(wiki, slug, ref, { runner: deps.runner, ...opts });
       logger.debug('history.page_at_ref.read', { wiki, slug, ref, found: page !== null });
       return page;

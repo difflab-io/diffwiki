@@ -34,6 +34,9 @@ export interface ServiceFactory<TDeps extends BaseServiceDeps, TApi extends obje
   readonly default: TApi;
 }
 
+/** Extract the service instance type produced by a `defineService()` factory. */
+export type ServiceInstance<TFactory extends { readonly default: object }> = TFactory['default'];
+
 // api -------------------------------------------------------------------------
 
 /**

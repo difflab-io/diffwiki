@@ -9,7 +9,7 @@
  * @module
  */
 
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import type { WikiEntry, WikiRegistry } from '../types';
 import { detectLegacyLayout, ensureHome, type EnsureHomeOptions } from './home';
 import {
@@ -17,13 +17,11 @@ import {
   detectHomeVersionStatus,
   runMigrations,
   type DetectHomeVersionOptions,
-  type HomeVersionStatus,
-  type MigrationRunResult,
   type RunMigrationsOptions,
 } from './migrate';
 import { resolveHome } from './paths';
 import { readRegistry, registerWiki, unregisterWiki, writeRegistry } from './registry';
-import { resolveHomePaths, type DiffwikiHomePaths } from './schema';
+import { resolveHomePaths } from './schema';
 
 // types -----------------------------------------------------------------------
 
@@ -31,39 +29,29 @@ export interface StoreServiceDeps extends BaseServiceDeps {
   readonly resolveHome: () => string;
 }
 
-export interface StoreServiceApi {
-  paths(home?: string): DiffwikiHomePaths;
-  detectLegacyLayout(home?: string): Promise<boolean>;
-  ensureHome(opts?: EnsureHomeOptions): Promise<void>;
-  detectHomeVersionStatus(opts?: DetectHomeVersionOptions): Promise<HomeVersionStatus>;
-  assertHomeCurrent(opts?: DetectHomeVersionOptions): Promise<HomeVersionStatus>;
-  runMigrations(opts?: RunMigrationsOptions): Promise<MigrationRunResult>;
-  readRegistry(home?: string): Promise<WikiRegistry>;
-  writeRegistry(registry: WikiRegistry, home?: string): Promise<void>;
-  registerWiki(entry: WikiEntry, home?: string): Promise<void>;
-  unregisterWiki(slug: string, home?: string): Promise<void>;
-}
+export type StoreServiceApi = ServiceInstance<typeof StoreService>;
 
 // api -------------------------------------------------------------------------
 
-export const StoreService = defineService<StoreServiceDeps, StoreServiceApi>({
+export const StoreService = defineService({
   name: 'store',
-  defaults: () => ({
+  defaults: (): StoreServiceDeps => ({
     resolveHome,
   }),
   create: ({ deps, logger }) => ({
-    paths: (home) => resolveHomePaths(home ?? deps.resolveHome()),
-    detectLegacyLayout: (home) => detectLegacyLayout(home ?? deps.resolveHome()),
+    paths: (home?: string) => resolveHomePaths(home ?? deps.resolveHome()),
+    detectLegacyLayout: (home?: string) => detectLegacyLayout(home ?? deps.resolveHome()),
 
-    async ensureHome(opts) {
+    async ensureHome(opts?: EnsureHomeOptions) {
       await ensureHome(opts);
       logger.debug('store.home.ensured', { home: deps.resolveHome() });
     },
 
-    detectHomeVersionStatus: (opts) => detectHomeVersionStatus({ home: deps.resolveHome(), ...opts }),
-    assertHomeCurrent: (opts) => assertHomeCurrent({ home: deps.resolveHome(), ...opts }),
+    detectHomeVersionStatus: (opts?: DetectHomeVersionOptions) =>
+      detectHomeVersionStatus({ home: deps.resolveHome(), ...opts }),
+    assertHomeCurrent: (opts?: DetectHomeVersionOptions) => assertHomeCurrent({ home: deps.resolveHome(), ...opts }),
 
-    async runMigrations(opts) {
+    async runMigrations(opts?: RunMigrationsOptions) {
       const res = await runMigrations({ home: deps.resolveHome(), ...opts });
       logger.debug('store.migrations.run', {
         dryRun: Boolean(opts?.dryRun),
@@ -74,23 +62,23 @@ export const StoreService = defineService<StoreServiceDeps, StoreServiceApi>({
       return res;
     },
 
-    async readRegistry(home) {
+    async readRegistry(home?: string) {
       const reg = await readRegistry(home ?? deps.resolveHome());
       logger.debug('store.registry.read', { count: reg.wikis.length });
       return reg;
     },
 
-    async writeRegistry(registry, home) {
+    async writeRegistry(registry: WikiRegistry, home?: string) {
       await writeRegistry(registry, home ?? deps.resolveHome());
       logger.debug('store.registry.written', { count: registry.wikis.length });
     },
 
-    async registerWiki(entry, home) {
+    async registerWiki(entry: WikiEntry, home?: string) {
       await registerWiki(entry, home ?? deps.resolveHome());
       logger.debug('store.wiki.registered', { slug: entry.slug, writable: entry.writable, managed: entry.managed });
     },
 
-    async unregisterWiki(slug, home) {
+    async unregisterWiki(slug: string, home?: string) {
       await unregisterWiki(slug, home ?? deps.resolveHome());
       logger.debug('store.wiki.unregistered', { slug });
     },

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { slugifyPath } from '@diffwiki/tsutils/slug';
 import { buildArticleTree, listArticleTree, readArticle, wikiMeta } from './browse';
 import { readConfig, getConfigValue } from './config';
@@ -9,7 +9,7 @@ import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { mirrorSavedArticle, validateMetaArticlePath } from './meta';
 import { resolveCwdWiki } from './repo';
 import { wikisDir } from './store';
-import type { Article, ArticleContent, ArticleNode, Audience, PublishStatus, WikiEntry } from './types';
+import type { Article, Audience, PublishStatus, WikiEntry } from './types';
 import { assertWikiWritable, findWiki } from './wikis';
 
 // types -----------------------------------------------------------------------
@@ -31,28 +31,7 @@ export interface EditTarget {
 
 export type ArticleServiceDeps = BaseServiceDeps;
 
-export interface ArticleServiceApi {
-  buildTree(relPaths: string[]): ArticleNode[];
-  listTree(wiki: string, prefix?: string): Promise<ArticleNode[]>;
-  read(wiki: string, slug: string): Promise<ArticleContent>;
-  wikiMeta(wikiDirPath: string): Promise<{ title?: string; audience?: Audience; status?: PublishStatus }>;
-  resolveEditTarget(target: string | undefined, cwd: string): Promise<EditTarget>;
-  resolveEditorCommand(flag?: string): Promise<string[] | undefined>;
-  create(opts: {
-    target: string;
-    body?: string;
-    tags?: string[];
-    audience?: Audience;
-    status?: PublishStatus;
-  }): Promise<Article>;
-  update(target: string, updates: ArticleUpdates): Promise<Article>;
-  updateBody(target: string, body: string): Promise<Article>;
-  setMeta(target: string, patch: Partial<ArticleUpdates>): Promise<Article>;
-  addTags(target: string, tags: string[]): Promise<Article>;
-  removeTags(target: string, tags: string[]): Promise<Article>;
-  setTags(target: string, tags: string[]): Promise<Article>;
-  remove(target: string): Promise<string>;
-}
+export type ArticleServiceApi = ServiceInstance<typeof ArticleService>;
 
 // api -------------------------------------------------------------------------
 
@@ -206,41 +185,47 @@ export async function resolveEditorCommand(flag?: string): Promise<string[] | un
   return raw.trim().split(/\s+/);
 }
 
-export const ArticleService = defineService<ArticleServiceDeps, ArticleServiceApi>({
+export const ArticleService = defineService({
   name: 'articles',
-  defaults: () => ({}),
+  defaults: (): ArticleServiceDeps => ({}),
   create: ({ logger }) => ({
-    buildTree: (relPaths) => buildArticleTree(relPaths),
-    listTree: (wiki, prefix) => listArticleTree(wiki, prefix),
-    read: (wiki, slug) => readArticle(wiki, slug),
-    wikiMeta: (wikiDirPath) => wikiMeta(wikiDirPath),
-    resolveEditTarget: (target, cwd) => resolveEditTarget(target, cwd),
-    resolveEditorCommand: (flag) => resolveEditorCommand(flag),
+    buildTree: (relPaths: string[]) => buildArticleTree(relPaths),
+    listTree: (wiki: string, prefix?: string) => listArticleTree(wiki, prefix),
+    read: (wiki: string, slug: string) => readArticle(wiki, slug),
+    wikiMeta: (wikiDirPath: string) => wikiMeta(wikiDirPath),
+    resolveEditTarget: (target: string | undefined, cwd: string) => resolveEditTarget(target, cwd),
+    resolveEditorCommand: (flag?: string) => resolveEditorCommand(flag),
 
-    async create(opts) {
+    async create(opts: {
+      target: string;
+      body?: string;
+      tags?: string[];
+      audience?: Audience;
+      status?: PublishStatus;
+    }) {
       const created = await createArticle({ ...opts, tags: opts.tags ?? [] });
       logger.debug('article.created', { path: created.path });
       return created;
     },
 
-    async update(target, updates) {
+    async update(target: string, updates: ArticleUpdates) {
       const updated = await updateArticle(target, updates);
       logger.debug('article.updated', { target, path: updated.path });
       return updated;
     },
 
-    async updateBody(target, body) {
+    async updateBody(target: string, body: string) {
       const updated = await updateArticleBody(target, body);
       logger.debug('article.body.updated', { target, path: updated.path });
       return updated;
     },
 
-    setMeta: (target, patch) => setArticleMeta(target, patch),
-    addTags: (target, tags) => addTags(target, tags),
-    removeTags: (target, tags) => removeTags(target, tags),
-    setTags: (target, tags) => setTags(target, tags),
+    setMeta: (target: string, patch: Partial<ArticleUpdates>) => setArticleMeta(target, patch),
+    addTags: (target: string, tags: string[]) => addTags(target, tags),
+    removeTags: (target: string, tags: string[]) => removeTags(target, tags),
+    setTags: (target: string, tags: string[]) => setTags(target, tags),
 
-    async remove(target) {
+    async remove(target: string) {
       const removed = await removeArticle(target);
       logger.debug('article.removed', { target, removed });
       return removed;

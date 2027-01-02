@@ -9,7 +9,7 @@ import { parseArticle, patchArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { listDrafts, resolveDraftRef } from './learning-pr';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { readProtectedProjectConfig } from './config';
 import { extractArticleLinks } from './render';
 import type { DraftSelector, PublishPageResult, WikiEntry } from './types';
@@ -34,9 +34,7 @@ export interface PublishServiceDeps extends BaseServiceDeps {
   readonly forge?: ForgeAdapter;
 }
 
-export interface PublishServiceApi {
-  publishPage(wiki: string, slug: string, opts?: PublishPageOptions): Promise<PublishPageResult>;
-}
+export type PublishServiceApi = ServiceInstance<typeof PublishService>;
 
 // api -------------------------------------------------------------------------
 
@@ -118,14 +116,14 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
   });
 }
 
-export const PublishService = defineService<PublishServiceDeps, PublishServiceApi>({
+export const PublishService = defineService({
   name: 'publish',
-  defaults: () => ({
+  defaults: (): PublishServiceDeps => ({
     user: UserService.default,
     runner: defaultCommandRunner,
   }),
   create: ({ deps, logger }) => ({
-    async publishPage(wiki, slug, opts) {
+    async publishPage(wiki: string, slug: string, opts?: PublishPageOptions) {
       const result = await publishPage(wiki, slug, { runner: deps.runner, forge: deps.forge, ...opts });
       logger.debug('publish.page.completed', {
         wiki,

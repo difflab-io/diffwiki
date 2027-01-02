@@ -20,7 +20,7 @@ import {
 import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
 import { gitRevParse, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { mirrorSavedArticle } from './meta';
 import { UserService, type UserServiceApi } from './user';
 import type {
@@ -124,13 +124,7 @@ export interface CoreDraftServiceDeps extends BaseServiceDeps {
   readonly forge?: ForgeAdapter;
 }
 
-export interface CoreDraftServiceApi {
-  resolveRef(wiki: string, selector?: DraftSelector, opts?: ResolveDraftRefOptions): Promise<ResolvedDraftRef>;
-  list(wiki: string, opts?: ListDraftsOptions): Promise<DraftListResult>;
-  write(wiki: string, slug: string, opts: WriteDraftArticleOptions): Promise<WriteDraftArticleResult>;
-  pushLearningTopic(wiki: string, opts: PushLearningTopicOptions): Promise<LearningPushResult>;
-  discard(wiki: string, slug: string, opts?: DiscardDraftArticleOptions): Promise<DiscardResult>;
-}
+export type CoreDraftServiceApi = ServiceInstance<typeof CoreDraftService>;
 
 // api -------------------------------------------------------------------------
 
@@ -345,17 +339,17 @@ export async function discardDraftArticle(
   };
 }
 
-export const CoreDraftService = defineService<CoreDraftServiceDeps, CoreDraftServiceApi>({
+export const CoreDraftService = defineService({
   name: 'draft',
-  defaults: () => ({
+  defaults: (): CoreDraftServiceDeps => ({
     user: UserService.default,
     runner: defaultCommandRunner,
   }),
   create: ({ deps, logger }) => ({
-    resolveRef: (wiki, selector, opts) =>
+    resolveRef: (wiki: string, selector?: DraftSelector, opts?: ResolveDraftRefOptions) =>
       resolveDraftRef(wiki, selector, { runner: deps.runner, forge: deps.forge, ...opts }),
 
-    async list(wiki, opts) {
+    async list(wiki: string, opts?: ListDraftsOptions) {
       const result = await listDrafts(wiki, { runner: deps.runner, forge: deps.forge, ...opts });
       logger.debug('draft.listed', {
         wiki,
@@ -366,7 +360,7 @@ export const CoreDraftService = defineService<CoreDraftServiceDeps, CoreDraftSer
       return result;
     },
 
-    async write(wiki, slug, opts) {
+    async write(wiki: string, slug: string, opts: WriteDraftArticleOptions) {
       const result = await writeDraftArticle(wiki, slug, { runner: deps.runner, forge: deps.forge, ...opts });
       logger.debug('draft.written', {
         wiki,
@@ -379,7 +373,7 @@ export const CoreDraftService = defineService<CoreDraftServiceDeps, CoreDraftSer
       return result;
     },
 
-    async pushLearningTopic(wiki, opts) {
+    async pushLearningTopic(wiki: string, opts: PushLearningTopicOptions) {
       const result = await pushLearningTopic(wiki, { runner: deps.runner, forge: deps.forge, ...opts });
       logger.debug('draft.learning_topic.pushed', {
         wiki,
@@ -391,7 +385,7 @@ export const CoreDraftService = defineService<CoreDraftServiceDeps, CoreDraftSer
       return result;
     },
 
-    async discard(wiki, slug, opts) {
+    async discard(wiki: string, slug: string, opts?: DiscardDraftArticleOptions) {
       const result = await discardDraftArticle(wiki, slug, { runner: deps.runner, forge: deps.forge, ...opts });
       logger.debug('draft.discarded', {
         wiki,

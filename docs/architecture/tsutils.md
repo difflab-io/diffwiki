@@ -81,6 +81,8 @@ interface ServiceFactory<TDeps extends BaseServiceDeps, TApi extends object> {
   create(overrides?: Partial<TDeps>): TApi;
   readonly default: TApi;
 }
+
+type ServiceInstance<TFactory extends { readonly default: object }> = TFactory['default'];
 function defineService<TDeps extends BaseServiceDeps, TApi extends object>(spec: ServiceDefinition<TDeps, TApi>): ServiceFactory<TDeps, TApi>;
 ```
 

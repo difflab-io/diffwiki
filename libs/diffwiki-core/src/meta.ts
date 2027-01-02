@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parseDocument, stringify } from 'yaml';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { slugify } from '@diffwiki/tsutils/slug';
 import { DiffwikiError, InvalidTargetError, WikiNotFoundError } from './errors';
 import type { WikiEntry } from './types';
@@ -63,24 +63,7 @@ interface ParsedRecord {
 
 export type MetaServiceDeps = BaseServiceDeps;
 
-export interface MetaServiceApi {
-  ensureWikiMeta(entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>): Promise<string>;
-  ensureArticleMeta(entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>, articlePath: string): Promise<string>;
-  init(entries: Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]): Promise<MetaResult>;
-  reindex(wikiOrEntries?: string | Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]): Promise<MetaResult>;
-  createRecord(
-    entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
-    target: string | undefined,
-    kind: string,
-    content: string,
-    opts?: CreateMetaRecordOptions,
-  ): Promise<MetaRecordResult>;
-  deprecateRecord(
-    entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
-    recordRelPath: string,
-    opts?: DeprecateMetaOptions,
-  ): Promise<MetaRecordResult>;
-}
+export type MetaServiceApi = ServiceInstance<typeof MetaService>;
 
 // api -------------------------------------------------------------------------
 
@@ -506,22 +489,33 @@ export async function deprecateMetaRecord(
   };
 }
 
-export const MetaService = defineService<MetaServiceDeps, MetaServiceApi>({
+export const MetaService = defineService({
   name: 'meta',
-  defaults: () => ({}),
+  defaults: (): MetaServiceDeps => ({}),
   create: ({ logger }) => ({
-    ensureWikiMeta: (entry) => ensureWikiMeta(entry),
-    ensureArticleMeta: (entry, articlePath) => ensureArticleMeta(entry, articlePath),
-    init: (entries) => initMeta(entries),
-    reindex: (wikiOrEntries) => reindexMeta(wikiOrEntries),
+    ensureWikiMeta: (entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>) => ensureWikiMeta(entry),
+    ensureArticleMeta: (entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>, articlePath: string) =>
+      ensureArticleMeta(entry, articlePath),
+    init: (entries: Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]) => initMeta(entries),
+    reindex: (wikiOrEntries?: string | Pick<WikiEntry, 'slug' | 'path' | 'writable'>[]) => reindexMeta(wikiOrEntries),
 
-    async createRecord(entry, target, kind, content, opts) {
+    async createRecord(
+      entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
+      target: string | undefined,
+      kind: string,
+      content: string,
+      opts?: CreateMetaRecordOptions,
+    ) {
       const rec = await createMetaRecord(entry, target, kind, content, opts);
       logger.debug('meta.record.created', { wiki: entry.slug, kind, path: rec.path });
       return rec;
     },
 
-    async deprecateRecord(entry, recordRelPath, opts) {
+    async deprecateRecord(
+      entry: Pick<WikiEntry, 'slug' | 'path' | 'writable'>,
+      recordRelPath: string,
+      opts?: DeprecateMetaOptions,
+    ) {
       const rec = await deprecateMetaRecord(entry, recordRelPath, opts);
       logger.debug('meta.record.deprecated', { wiki: entry.slug, recordRelPath, supersededBy: opts?.supersededBy });
       return rec;

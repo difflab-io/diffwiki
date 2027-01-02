@@ -7,7 +7,7 @@
 
 import os from 'node:os';
 import path from 'node:path';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { defaultCommandRunner, type CommandRunner } from '@diffwiki/tsutils/server/processx';
 import { clearConfigValue, getConfigValue, readConfig, setConfigValue, showSystemEnabled, writeConfig } from './io';
 import {
@@ -20,7 +20,7 @@ import {
   setContextWikis,
   type ReadProtectedConfigOptions,
 } from './repo-config';
-import type { Config, ProjectConfig, ProjectContext, SiteConfig } from '../types';
+import type { Config } from '../types';
 
 // types -----------------------------------------------------------------------
 
@@ -29,30 +29,13 @@ export interface ConfigServiceDeps extends BaseServiceDeps {
   readonly runner: CommandRunner;
 }
 
-export interface ConfigServiceApi {
-  readonly projectConfigFile: string;
-  readHomeConfig(home?: string): Promise<Config>;
-  writeHomeConfig(config: Config, home?: string): Promise<void>;
-  getValue(key: string): Promise<string | undefined>;
-  setValue(key: string, value: string): Promise<void>;
-  clearValue(key: string): Promise<void>;
-  isShowSystemEnabled(): Promise<boolean>;
-  readProjectConfig(dir: string): Promise<ProjectConfig | undefined>;
-  readProtectedProjectConfig(
-    repoRoot: string,
-    opts?: Omit<ReadProtectedConfigOptions, 'runner'>,
-  ): Promise<ProjectConfig | undefined>;
-  readContext(dir: string): Promise<ProjectContext | undefined>;
-  readContextWikis(dir: string): Promise<string[]>;
-  setContextWikis(dir: string, wikis: string[], paths?: string[]): Promise<string>;
-  readSiteConfig(dir: string): Promise<SiteConfig>;
-}
+export type ConfigServiceApi = ServiceInstance<typeof ConfigService>;
 
 // api -------------------------------------------------------------------------
 
-export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>({
+export const ConfigService = defineService({
   name: 'config',
-  defaults: () => ({
+  defaults: (): ConfigServiceDeps => ({
     resolveHome: defaultHome,
     runner: defaultCommandRunner,
   }),
@@ -72,22 +55,22 @@ export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>(
       logger.debug('config.written', { home: targetHome, version: config.version });
     },
 
-    getValue: (key) => getConfigValue(key, deps.resolveHome()),
+    getValue: (key: string) => getConfigValue(key, deps.resolveHome()),
 
-    async setValue(key, value) {
+    async setValue(key: string, value: string) {
       await setConfigValue(key, value, deps.resolveHome());
       logger.debug('config.key.set', { key });
     },
 
-    async clearValue(key) {
+    async clearValue(key: string) {
       await clearConfigValue(key, deps.resolveHome());
       logger.debug('config.key.cleared', { key });
     },
 
     isShowSystemEnabled: () => showSystemEnabled(deps.resolveHome()),
-    readProjectConfig: (dir) => readProjectConfig(dir),
+    readProjectConfig: (dir: string) => readProjectConfig(dir),
 
-    async readProtectedProjectConfig(repoRoot, opts) {
+    async readProtectedProjectConfig(repoRoot: string, opts?: Omit<ReadProtectedConfigOptions, 'runner'>) {
       const cfg = await readProtectedProjectConfig(repoRoot, { ...opts, runner: deps.runner });
       logger.debug('config.project.protected_read', {
         repoRoot,
@@ -97,10 +80,10 @@ export const ConfigService = defineService<ConfigServiceDeps, ConfigServiceApi>(
       return cfg;
     },
 
-    readContext: (dir) => readContext(dir),
-    readContextWikis: (dir) => readContextWikis(dir),
-    setContextWikis: (dir, wikis, paths) => setContextWikis(dir, wikis, paths),
-    readSiteConfig: (dir) => readSiteConfig(dir),
+    readContext: (dir: string) => readContext(dir),
+    readContextWikis: (dir: string) => readContextWikis(dir),
+    setContextWikis: (dir: string, wikis: string[], paths?: string[]) => setContextWikis(dir, wikis, paths),
+    readSiteConfig: (dir: string) => readSiteConfig(dir),
   }),
 });
 

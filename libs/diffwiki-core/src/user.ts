@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readLocalGitUserProfile } from '@diffwiki/tsutils/server/gitx';
 import { defaultCommandRunner, type CommandRunner } from '@diffwiki/tsutils/server/processx';
-import { defineService, type BaseServiceDeps } from '@diffwiki/tsutils/service';
+import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
 import { ConfigService, type ConfigServiceApi } from './config';
 import { WikiReadOnlyError } from './errors';
 import { parseGitUrl, tryResolveForge, type ForgeAdapter } from './forge';
@@ -67,26 +67,7 @@ export interface UserServiceDeps extends BaseServiceDeps {
   readonly forgeFactory: (remoteUrl: string, runner: CommandRunner) => ForgeAdapter | null;
 }
 
-export interface UserServiceApi {
-  resolveIdentity(opts?: ResolveUserIdentityOptions): Promise<UserIdentity>;
-  evaluateAccess(
-    policy: ContributionsPolicy | undefined,
-    opts: EvaluateContributionAccessOptions,
-  ): ContributionAccessResult;
-  evaluateAbilities(
-    entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source' | 'writable'>,
-    opts?: EvaluateUserAbilitiesOptions,
-  ): Promise<UserWikiAbilities>;
-  assertCanWrite(
-    entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source' | 'writable'>,
-    action: string,
-    opts?: EvaluateUserAbilitiesOptions,
-  ): Promise<UserWikiAbilities>;
-  inspectRepositoryPolicies(
-    entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source'>,
-    opts?: InspectRepositoryPoliciesOptions,
-  ): Promise<Diagnostic[]>;
-}
+export type UserServiceApi = ServiceInstance<typeof UserService>;
 
 interface GitHubRulesetSummary {
   id: number;
@@ -160,70 +141,18 @@ export function evaluateContributionAccess(
   return { allowed: true, mode, requiresFork: true };
 }
 
-export const UserService = defineService<UserServiceDeps, UserServiceApi>({
+export const UserService = defineService({
   name: 'user',
-  defaults: () => ({
+  defaults: (): UserServiceDeps => ({
     config: ConfigService.default,
     runner: defaultCommandRunner,
     forgeFactory: (remoteUrl, runner) => tryResolveForge(remoteUrl, runner),
   }),
-  create: ({ deps, logger }) => ({
-    async resolveIdentity(opts = {}) {
-      const profile = await readLocalGitUserProfile(opts.repoRoot, deps.runner);
-      if (opts.explicitUsername?.trim()) {
-        const id: UserIdentity = {
-          username: opts.explicitUsername.trim(),
-          email: profile.email,
-          teams: opts.teams,
-          source: 'explicit',
-        };
-        logger.debug('user.identity.resolved', { username: id.username, source: id.source });
-        return id;
-      }
-
-      const cfg = await deps.config.readHomeConfig();
-      if (cfg.syncUser?.trim()) {
-        const id: UserIdentity = {
-          username: cfg.syncUser.trim(),
-          email: profile.email,
-          teams: opts.teams,
-          source: 'config',
-        };
-        logger.debug('user.identity.resolved', { username: id.username, source: id.source });
-        return id;
-      }
-
-      if (opts.forge) {
-        const forgeUser = await opts.forge.resolveDefaultUser().catch(() => undefined);
-        if (forgeUser?.trim()) {
-          const id: UserIdentity = {
-            username: forgeUser.trim(),
-            email: profile.email,
-            teams: opts.teams,
-            source: 'forge',
-          };
-          logger.debug('user.identity.resolved', { username: id.username, source: id.source });
-          return id;
-        }
-      }
-
-      if (profile.name) {
-        const id: UserIdentity = { username: profile.name, email: profile.email, teams: opts.teams, source: 'git' };
-        logger.debug('user.identity.resolved', { username: id.username, source: id.source });
-        return id;
-      }
-
-      const fallback = os.userInfo().username || 'user';
-      const id: UserIdentity = { username: fallback, email: profile.email, teams: opts.teams, source: 'os' };
-      logger.debug('user.identity.resolved', { username: id.username, source: id.source });
-      return id;
-    },
-
-    evaluateAccess(policy, opts) {
-      return evaluateContributionAccess(policy, opts);
-    },
-
-    async evaluateAbilities(entry, opts = {}) {
+  create: ({ deps, logger }) => {
+    const evaluateAbilities = async (
+      entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source' | 'writable'>,
+      opts: EvaluateUserAbilitiesOptions = {},
+    ): Promise<UserWikiAbilities> => {
       if (entry.source.kind === 'local' || !entry.source.remoteUrl) {
         const cfg = await deps.config.readProjectConfig(entry.repoRoot).catch(() => undefined);
         const access = evaluateContributionAccess(cfg?.contributions, {
@@ -275,46 +204,112 @@ export const UserService = defineService<UserServiceDeps, UserServiceApi>({
         mode: abilities.mode,
       });
       return abilities;
-    },
+    };
 
-    async assertCanWrite(entry, action, opts = {}) {
-      const abilities = await this.evaluateAbilities(entry, opts);
-      if (!abilities.canWrite) {
-        logger.debug('user.write.denied', { wiki: entry.slug, action, reason: abilities.reason });
-        throw new WikiReadOnlyError(entry.slug, action);
-      }
-      return abilities;
-    },
+    return {
+      async resolveIdentity(opts: ResolveUserIdentityOptions = {}) {
+        const profile = await readLocalGitUserProfile(opts.repoRoot, deps.runner);
+        if (opts.explicitUsername?.trim()) {
+          const id: UserIdentity = {
+            username: opts.explicitUsername.trim(),
+            email: profile.email,
+            teams: opts.teams,
+            source: 'explicit',
+          };
+          logger.debug('user.identity.resolved', { username: id.username, source: id.source });
+          return id;
+        }
 
-    async inspectRepositoryPolicies(entry, opts = {}) {
-      const runner = opts.runner ?? deps.runner;
-      const out: Diagnostic[] = [];
+        const cfg = await deps.config.readHomeConfig();
+        if (cfg.syncUser?.trim()) {
+          const id: UserIdentity = {
+            username: cfg.syncUser.trim(),
+            email: profile.email,
+            teams: opts.teams,
+            source: 'config',
+          };
+          logger.debug('user.identity.resolved', { username: id.username, source: id.source });
+          return id;
+        }
 
-      await appendPolicyDiagnostic(out, entry, deps.config, runner);
-      await appendCodeownersDiagnostic(out, entry);
+        if (opts.forge) {
+          const forgeUser = await opts.forge.resolveDefaultUser().catch(() => undefined);
+          if (forgeUser?.trim()) {
+            const id: UserIdentity = {
+              username: forgeUser.trim(),
+              email: profile.email,
+              teams: opts.teams,
+              source: 'forge',
+            };
+            logger.debug('user.identity.resolved', { username: id.username, source: id.source });
+            return id;
+          }
+        }
 
-      const ghRepo = resolveGitHubRepo(entry);
-      if (!ghRepo) return out;
+        if (profile.name) {
+          const id: UserIdentity = { username: profile.name, email: profile.email, teams: opts.teams, source: 'git' };
+          logger.debug('user.identity.resolved', { username: id.username, source: id.source });
+          return id;
+        }
 
-      const summaries = await fetchRulesetSummaries(out, entry, ghRepo.owner, ghRepo.repo, runner);
-      if (!summaries) return out;
+        const fallback = os.userInfo().username || 'user';
+        const id: UserIdentity = { username: fallback, email: profile.email, teams: opts.teams, source: 'os' };
+        logger.debug('user.identity.resolved', { username: id.username, source: id.source });
+        return id;
+      },
 
-      const activeDetails = await fetchActiveRulesetDetails(
-        entry.repoRoot,
-        ghRepo.owner,
-        ghRepo.repo,
-        summaries,
-        runner,
-      );
-      out.push(...evaluateRulesetDiagnostics(entry.slug, activeDetails, entry.source.defaultBranch ?? 'main'));
-      logger.debug('user.repository_policies.inspected', {
-        wiki: entry.slug,
-        diagnostics: out.length,
-        errors: out.filter((d) => d.level === 'error').length,
-      });
-      return out;
-    },
-  }),
+      evaluateAccess(policy: ContributionsPolicy | undefined, opts: EvaluateContributionAccessOptions) {
+        return evaluateContributionAccess(policy, opts);
+      },
+
+      evaluateAbilities,
+
+      async assertCanWrite(
+        entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source' | 'writable'>,
+        action: string,
+        opts: EvaluateUserAbilitiesOptions = {},
+      ) {
+        const abilities = await evaluateAbilities(entry, opts);
+        if (!abilities.canWrite) {
+          logger.debug('user.write.denied', { wiki: entry.slug, action, reason: abilities.reason });
+          throw new WikiReadOnlyError(entry.slug, action);
+        }
+        return abilities;
+      },
+
+      async inspectRepositoryPolicies(
+        entry: Pick<WikiEntry, 'slug' | 'repoRoot' | 'source'>,
+        opts: InspectRepositoryPoliciesOptions = {},
+      ) {
+        const runner = opts.runner ?? deps.runner;
+        const out: Diagnostic[] = [];
+
+        await appendPolicyDiagnostic(out, entry, deps.config, runner);
+        await appendCodeownersDiagnostic(out, entry);
+
+        const ghRepo = resolveGitHubRepo(entry);
+        if (!ghRepo) return out;
+
+        const summaries = await fetchRulesetSummaries(out, entry, ghRepo.owner, ghRepo.repo, runner);
+        if (!summaries) return out;
+
+        const activeDetails = await fetchActiveRulesetDetails(
+          entry.repoRoot,
+          ghRepo.owner,
+          ghRepo.repo,
+          summaries,
+          runner,
+        );
+        out.push(...evaluateRulesetDiagnostics(entry.slug, activeDetails, entry.source.defaultBranch ?? 'main'));
+        logger.debug('user.repository_policies.inspected', {
+          wiki: entry.slug,
+          diagnostics: out.length,
+          errors: out.filter((d) => d.level === 'error').length,
+        });
+        return out;
+      },
+    };
+  },
 });
 
 // helpers ---------------------------------------------------------------------
