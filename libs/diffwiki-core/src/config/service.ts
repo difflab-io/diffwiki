@@ -18,6 +18,7 @@ import {
   readProtectedProjectConfig,
   readSiteConfig,
   setContextWikis,
+  setProjectTitle,
   type ReadProtectedConfigOptions,
 } from './repo-config';
 import type { Config } from '../types';
@@ -83,6 +84,7 @@ export const ConfigService = defineService({
     readContext: (dir: string) => readContext(dir),
     readContextWikis: (dir: string) => readContextWikis(dir),
     setContextWikis: (dir: string, wikis: string[], paths?: string[]) => setContextWikis(dir, wikis, paths),
+    setProjectTitle: (dir: string, title: string | undefined) => setProjectTitle(dir, title),
     readSiteConfig: (dir: string) => readSiteConfig(dir),
   }),
 });

@@ -38,10 +38,48 @@ export function createWikisRoutes(wikiService: WikiService): Hono<ApiEnv> {
     return c.json(await wikiService.refreshWiki(slug));
   });
 
+  app.patch('/:slug', async (c) => {
+    if (wikiService.isStatic()) {
+      return c.json({ error: 'Renaming wikis is disabled in static export mode.' }, 403);
+    }
+    const parsed = await parseRenameBody(c.req.raw);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, 400);
+    }
+    try {
+      const slug = c.req.param('slug');
+      const updated = await wikiService.updateWikiTitle(slug, parsed.title, { syncConfig: parsed.syncConfig });
+      return c.json(updated, 200);
+    } catch (err) {
+      const classified = wikiService.classifyRenameWikiError(err);
+      return c.json(
+        { error: classified.message, ...(classified.code ? { code: classified.code } : {}) },
+        classified.status as ContentfulStatusCode,
+      );
+    }
+  });
+
   return app;
 }
 
 // helpers ---------------------------------------------------------------------
+
+async function parseRenameBody(
+  request: Request,
+): Promise<{ ok: true; title: string; syncConfig?: boolean } | { ok: false; error: string }> {
+  let body: { title?: unknown; syncConfig?: unknown };
+  try {
+    body = (await request.json()) as { title?: unknown; syncConfig?: unknown };
+  } catch {
+    return { ok: false, error: 'Expected JSON body with { title }.' };
+  }
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!title) {
+    return { ok: false, error: 'Wiki display title cannot be empty.' };
+  }
+  const syncConfig = typeof body.syncConfig === 'boolean' ? body.syncConfig : undefined;
+  return { ok: true, title, syncConfig };
+}
 
 async function parseOpenBody(
   request: Request,

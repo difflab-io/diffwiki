@@ -21,8 +21,11 @@ import {
   resolvePage,
   resolvePublishedRef,
   showSystemEnabled,
+  updateWikiTitle,
   WikiAlreadyAddedError,
   WikiExistsError,
+  WikiNotFoundError,
+  WikiReadOnlyError,
   WikiSourceNotFoundError,
   type LinkGraph,
   type LocalGraph,
@@ -59,6 +62,7 @@ export interface WikiServiceOptions {
   readonly buildNavTree?: typeof buildNavTree;
   readonly openWikiByUrl?: typeof openWikiByUrl;
   readonly refreshWiki?: typeof refreshWiki;
+  readonly updateWikiTitle?: typeof updateWikiTitle;
   readonly invalidateLinkGraph?: typeof invalidateLinkGraph;
   readonly resolvePage?: typeof resolvePage;
   readonly findWiki?: typeof findWiki;
@@ -164,22 +168,47 @@ export class WikiService {
     return found;
   }
 
+  async updateWikiTitle(slug: string, title: string, opts?: { syncConfig?: boolean }): Promise<WikiInfo> {
+    const updated = await this.deps.updateWikiTitle(slug, title, opts);
+    this.deps.invalidateLinkGraph();
+    this.invalidateNavTree();
+    const infos = await this.listWikis();
+    const found = infos.find((entry) => entry.slug === slug) ?? toFallbackWikiInfo(updated);
+    this.logger.info('updated wiki display title', { slug, title: found.title, syncConfig: Boolean(opts?.syncConfig) });
+    return found;
+  }
+
+  classifyRenameWikiError(err: unknown): OpenWikiHttpError {
+    if (err instanceof InvalidTargetError) {
+      return { status: 400, message: err.message, code: err.name };
+    }
+    if (err instanceof WikiNotFoundError) {
+      return { status: 404, message: err.message, code: err.name };
+    }
+    if (err instanceof WikiReadOnlyError) {
+      return { status: 403, message: err.message, code: err.name };
+    }
+    return { status: 500, message: err instanceof Error ? err.message : String(err) };
+  }
+
   async readPage(wiki: string, slug: string): Promise<PageData | null> {
     let page: PageData | null = null;
+    let pubRef: string | undefined;
     if (!this.isStatic()) {
       const entry = await this.deps.findWiki(wiki).catch(() => undefined);
       if (entry) {
         const branch = await this.deps.currentBranch(entry.repoRoot).catch(() => undefined);
-        if (branch && (branch.startsWith('user/') || branch.startsWith('learning/'))) {
-          const pubRef = await this.deps.resolvePublishedRef(entry).catch(() => undefined);
-          if (pubRef) {
-            page = await this.deps.readPageAtRef(wiki, slug, pubRef).catch(() => null);
-          }
+        pubRef = await this.deps.resolvePublishedRef(entry).catch(() => undefined);
+        if (branch && (branch.startsWith('user/') || branch.startsWith('learning/')) && pubRef) {
+          page = await this.deps.readPageAtRef(wiki, slug, pubRef).catch(() => null);
         }
       }
     }
     if (!page) {
       page = await this.deps.resolvePage(wiki, slug);
+    }
+    if (!page && pubRef) {
+      page = await this.deps.readPageAtRef(wiki, slug, pubRef).catch(() => null);
     }
     this.logger.debug('read page', { wiki, slug, found: page != null });
     return page;
@@ -261,6 +290,7 @@ function defaultWikiDeps(): Required<Omit<WikiServiceOptions, 'logger'>> {
     buildNavTree,
     openWikiByUrl,
     refreshWiki,
+    updateWikiTitle,
     invalidateLinkGraph,
     resolvePage,
     findWiki,

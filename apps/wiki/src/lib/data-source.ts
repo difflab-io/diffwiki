@@ -4,6 +4,7 @@ import { rankDocs, type SearchDoc } from 'diffwiki-search/bm25';
 import type { SearchMode } from 'diffwiki-search';
 import type {
   AppHealthResponse,
+  Audience,
   DiscardResult,
   DraftListResult,
   DraftPageSnapshot,
@@ -15,6 +16,7 @@ import type {
   PageRevisionSnapshot,
   PageRevisionSummary,
   PublishPageResult,
+  PublishStatus,
   SaveDraftResponse,
   SearchResultItem,
   SiteConfig,
@@ -55,11 +57,19 @@ export interface OpenWikiResponse {
   created: boolean;
 }
 
-class DataFetchError extends Error {
+export interface DataFetchErrorPayload {
+  error?: string;
+  code?: string;
+  expectedSha?: string;
+  actualSha?: string;
+  candidates?: Array<{ branch: string; prNumber?: number }>;
+}
+
+export class DataFetchError extends Error {
   constructor(
     public readonly status: number,
     rel: string,
-    public readonly payload?: { error?: string; code?: string },
+    public readonly payload?: DataFetchErrorPayload,
   ) {
     super(payload?.error ?? `data fetch failed: ${rel} (${status})`);
     this.name = 'DataFetchError';
@@ -116,6 +126,24 @@ export async function refreshWikiRemote(slug: string, fetchFn: typeof fetch = fe
   const res = await fetchFn(`${prefix}/api/wikis/${encodeURIComponent(slug)}/refresh`, { method: 'POST' });
   const payload = (await res.json().catch(() => ({}))) as { error?: string } & Partial<WikiInfo>;
   if (!res.ok) throw new DataFetchError(res.status, `/api/wikis/${slug}/refresh`, payload);
+  return payload as WikiInfo;
+}
+
+export async function updateWikiTitle(
+  slug: string,
+  title: string,
+  opts?: { syncConfig?: boolean },
+  fetchFn: typeof fetch = fetch,
+): Promise<WikiInfo> {
+  const prefix = base ? base.replace(/\/+$/, '') : '';
+  const res = await fetchFn(`${prefix}/api/wikis/${encodeURIComponent(slug)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title, ...(opts?.syncConfig !== undefined ? { syncConfig: opts.syncConfig } : {}) }),
+  });
+  const payload = (await res.json().catch(() => ({}))) as DataFetchErrorPayload & Partial<WikiInfo>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/wikis/${slug}`, payload);
+  invalidateGraphCache();
   return payload as WikiInfo;
 }
 
@@ -263,11 +291,10 @@ export function loadDraftPage(
   fetchFn: typeof fetch = fetch,
 ): Promise<DraftPageSnapshot | null> {
   if (IS_STATIC) return Promise.resolve(null);
-  const cleanSlug = slug.replace(/^\/+/, '');
   const encodedWiki = encodeURIComponent(wiki);
-  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const encodedSlug = encodeDraftSlug(slug);
   const qs = selectorToQuery(selector);
-  return readApiJson<DraftPageSnapshot>(`/api/drafts/${encodedWiki}${encodedSlug}?${qs}`, fetchFn).catch(
+  return readApiJson<DraftPageSnapshot>(`/api/drafts/${encodedWiki}/${encodedSlug}?${qs}`, fetchFn).catch(
     (err: unknown) => {
       if (err instanceof DataFetchError && err.status === 404) return null;
       throw err;
@@ -282,6 +309,8 @@ export async function saveDraftPage(
     title?: string;
     body: string;
     tags?: string[];
+    audience?: Audience;
+    status?: PublishStatus;
     selector?: DraftSelector;
     baseSha?: string;
     message?: string;
@@ -289,19 +318,15 @@ export async function saveDraftPage(
   fetchFn: typeof fetch = fetch,
 ): Promise<SaveDraftResponse> {
   const prefix = base ? base.replace(/\/+$/, '') : '';
-  const cleanSlug = slug.replace(/^\/+/, '');
   const encodedWiki = encodeURIComponent(wiki);
-  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
-  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}${encodedSlug}`, {
+  const encodedSlug = encodeDraftSlug(slug);
+  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}/${encodedSlug}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
   });
-  const payload = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    code?: string;
-  } & Partial<SaveDraftResponse>;
-  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug}`, payload);
+  const payload = (await res.json().catch(() => ({}))) as DataFetchErrorPayload & Partial<SaveDraftResponse>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug || 'index.md'}`, payload);
   invalidateGraphCache();
   return payload as SaveDraftResponse;
 }
@@ -313,15 +338,14 @@ export async function discardDraftPage(
   fetchFn: typeof fetch = fetch,
 ): Promise<DiscardResult> {
   const prefix = base ? base.replace(/\/+$/, '') : '';
-  const cleanSlug = slug.replace(/^\/+/, '');
   const encodedWiki = encodeURIComponent(wiki);
-  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
+  const encodedSlug = encodeDraftSlug(slug);
   const qs = selectorToQuery(selector);
-  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}${encodedSlug}?${qs}`, {
+  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}/${encodedSlug}?${qs}`, {
     method: 'DELETE',
   });
-  const payload = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & Partial<DiscardResult>;
-  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug}`, payload);
+  const payload = (await res.json().catch(() => ({}))) as DataFetchErrorPayload & Partial<DiscardResult>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug || 'index.md'}`, payload);
   invalidateGraphCache();
   return payload as DiscardResult;
 }
@@ -333,19 +357,15 @@ export async function publishDraftPage(
   fetchFn: typeof fetch = fetch,
 ): Promise<PublishPageResult> {
   const prefix = base ? base.replace(/\/+$/, '') : '';
-  const cleanSlug = slug.replace(/^\/+/, '');
   const encodedWiki = encodeURIComponent(wiki);
-  const encodedSlug = cleanSlug ? `/${cleanSlug.split('/').map(encodeURIComponent).join('/')}` : '';
-  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}${encodedSlug}/publish`, {
+  const encodedSlug = encodeDraftSlug(slug);
+  const res = await fetchFn(`${prefix}/api/drafts/${encodedWiki}/${encodedSlug}/publish`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input ?? {}),
   });
-  const payload = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    code?: string;
-  } & Partial<PublishPageResult>;
-  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug}/publish`, payload);
+  const payload = (await res.json().catch(() => ({}))) as DataFetchErrorPayload & Partial<PublishPageResult>;
+  if (!res.ok) throw new DataFetchError(res.status, `/api/drafts/${wiki}/${slug || 'index.md'}/publish`, payload);
   invalidateGraphCache();
   return payload as PublishPageResult;
 }
@@ -387,6 +407,12 @@ export function loadSearchModes(fetchFn: typeof fetch = fetch): Promise<SearchMo
 
 let staticIndex: Promise<SearchDoc[]> | undefined;
 let cachedGraphPromise: Promise<LinkGraph> | undefined;
+
+function encodeDraftSlug(slug: string): string {
+  const cleanSlug = slug.replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return 'index.md';
+  return cleanSlug.split('/').map(encodeURIComponent).join('/');
+}
 
 function selectorToQuery(selector: DraftSelector): string {
   const params = new URLSearchParams();

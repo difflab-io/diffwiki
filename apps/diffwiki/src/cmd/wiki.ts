@@ -2,11 +2,13 @@ import type { Command } from 'commander';
 import {
   addWiki,
   initWiki,
+  InvalidTargetError,
   listDrafts,
   listWikis,
   refreshWiki,
   removeWiki,
   resolveDefaultWiki,
+  updateWikiTitle,
   wikiGitStatus,
 } from 'diffwiki-core';
 import { withErrors } from '../runtime';
@@ -31,6 +33,12 @@ interface InitWikiCliOpts {
 interface RemoveWikiCliOpts {
   deleteClone?: boolean;
   force?: boolean;
+  json?: boolean;
+}
+
+interface RenameWikiCliOpts {
+  title?: string;
+  syncConfig?: boolean;
   json?: boolean;
 }
 
@@ -79,6 +87,20 @@ export function registerWikiCommands(program: Command): void {
     .action(withErrors((slug: string | undefined, opts: { json?: boolean }) => refreshWikiAction(slug, opts)));
 
   program
+    .command('rename')
+    .description("Change a remembered wiki's display name without changing its slug or clone path")
+    .argument('<slug>', 'wiki slug')
+    .argument('[title]', 'new display name (alternative to --title)')
+    .option('--title <name>', 'new display name')
+    .option('--sync-config', 'also update title in diffwiki.yaml (writable wikis only)')
+    .option('--json', 'output updated wiki entry as JSON')
+    .action(
+      withErrors((slug: string, titleArg: string | undefined, opts: RenameWikiCliOpts) =>
+        renameWikiAction(slug, titleArg, opts),
+      ),
+    );
+
+  program
     .command('edit')
     .description('Open a wiki or article in your editor (read-only wikis are rejected)')
     .argument('[target]', 'wiki slug or "wiki:slug" (default: cwd wiki or defaultWiki)')
@@ -120,7 +142,8 @@ async function listWikisAction(opts: { json?: boolean }): Promise<void> {
     const status = await wikiGitStatus(w);
     const branch = status?.branch ? `\t(${status.branch})` : '';
     const access = w.writable ? 'writable' : 'read-only';
-    console.log(`${w.slug}\t[${w.source.kind}:${access}]\t${w.path}${branch}`);
+    const display = w.title && w.title !== w.slug ? ` (${w.title})` : '';
+    console.log(`${w.slug}${display}\t[${w.source.kind}:${access}]\t${w.path}${branch}`);
   }
 }
 
@@ -184,4 +207,18 @@ async function refreshWikiAction(slug: string | undefined, opts: { json?: boolea
   for (const w of refreshed) {
     console.log(`Refreshed "${w.slug}" [${w.writable ? 'writable' : 'read-only'}] -> ${w.path}`);
   }
+}
+
+async function renameWikiAction(slug: string, titleArg: string | undefined, opts: RenameWikiCliOpts): Promise<void> {
+  const rawTitle = opts.title ?? titleArg ?? '';
+  if (!rawTitle.trim()) {
+    throw new InvalidTargetError(slug, 'provide a display title via --title <name> or positional <title>');
+  }
+  const updated = await updateWikiTitle(slug, rawTitle, { syncConfig: opts.syncConfig });
+  if (opts.json) {
+    console.log(JSON.stringify(updated, null, 2));
+    return;
+  }
+  const synced = opts.syncConfig ? ' (synced diffwiki.yaml)' : '';
+  console.log(`Renamed wiki "${updated.slug}" display title to "${updated.title}"${synced}`);
 }

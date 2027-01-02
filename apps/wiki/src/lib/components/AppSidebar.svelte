@@ -10,9 +10,11 @@
     SidebarHeader,
   } from '@cloudvoyant/helical-svelte';
   import { DiffwikiMark } from '@diffwiki/ui';
+  import { IS_STATIC } from '$lib/data-source';
   import { stripBase, withBase } from '$lib/paths';
   import type { SiteConfig, WikiTree } from '$lib/types';
   import NavTree from './NavTree.svelte';
+  import RenameWikiDialog from './RenameWikiDialog.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import SidebarSearchButton from './SidebarSearchButton.svelte';
 
@@ -97,15 +99,20 @@
       </svg>
     </a>
     {#if activeWiki}
-      <a
-        href={withBase(`/${activeWiki.wiki.slug}`)}
-        aria-current={pathname === `/${activeWiki.wiki.slug}` ? 'page' : undefined}
-        data-testid="sidebar-active-wiki"
-        data-wiki={activeWiki.wiki.slug}
-        class="ml-auto truncate px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-      >
-        {activeWiki.wiki.title ?? activeWiki.wiki.slug}
-      </a>
+      <div class="ml-auto flex min-w-0 items-center gap-0.5">
+        <a
+          href={withBase(`/${activeWiki.wiki.slug}`)}
+          aria-current={pathname === `/${activeWiki.wiki.slug}` ? 'page' : undefined}
+          data-testid="sidebar-active-wiki"
+          data-wiki={activeWiki.wiki.slug}
+          class="truncate px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {activeWiki.wiki.title ?? activeWiki.wiki.slug}
+        </a>
+        {#if !IS_STATIC}
+          <RenameWikiDialog wiki={activeWiki.wiki} variant="sidebar" />
+        {/if}
+      </div>
     {/if}
   </SidebarFooter>
 </Sidebar>

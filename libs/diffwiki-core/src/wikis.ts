@@ -7,6 +7,7 @@ import {
   readConfig,
   readProjectConfig,
   readProtectedProjectConfig,
+  setProjectTitle,
 } from './config';
 import {
   DiffwikiError,
@@ -96,6 +97,11 @@ export interface RemoveWikiOptions {
 export interface RefreshWikiOptions {
   forge?: ForgeAdapter;
   runner?: CommandRunner;
+}
+
+export interface UpdateWikiTitleOptions {
+  /** Also update `title` in `diffwiki.yaml` when the wiki is writable. Defaults to false. */
+  syncConfig?: boolean;
 }
 
 export interface CheckWritableOptions {
@@ -517,6 +523,33 @@ export async function wikiGitStatus(entry: WikiEntry): Promise<WikiGitStatus | u
   return { branch: s.branch, ahead: s.ahead, behind: s.behind, hasUpstream: s.hasUpstream };
 }
 
+/**
+ * Update a remembered wiki's display name (`title`) in `~/.diffwiki/wikis.json`
+ * without altering its stable `id`, `slug`, Git `source`, or clone `path`.
+ * When `opts.syncConfig` is true, also updates `title` in the wiki's
+ * `diffwiki.yaml` (requires a writable wiki).
+ */
+export async function updateWikiTitle(slug: string, title: string, opts?: UpdateWikiTitleOptions): Promise<WikiEntry> {
+  const trimmed = title.trim();
+  if (!trimmed) {
+    throw new InvalidTargetError(slug, 'wiki display title cannot be empty');
+  }
+  const entry = await requireWiki(slug);
+  if (opts?.syncConfig) {
+    assertWikiWritable(entry, 'sync diffwiki.yaml title');
+    const configDir = await resolveWikiConfigDir(entry);
+    await setProjectTitle(configDir, trimmed);
+  }
+  const updated: WikiEntry = { ...entry, title: trimmed };
+  await registerWiki(updated);
+  log.info(`updated wiki "${slug}" display title to "${trimmed}"`, {
+    slug,
+    title: trimmed,
+    syncConfig: Boolean(opts?.syncConfig),
+  });
+  return updated;
+}
+
 /** Resolve a target wiki slug: explicit slug -> cwd wiki -> config.defaultWiki. */
 export async function resolveDefaultWiki(explicitSlug?: string, cwd = process.cwd()): Promise<WikiEntry> {
   if (explicitSlug) return requireWiki(explicitSlug);
@@ -569,10 +602,26 @@ export const CoreWikiService = defineService({
       logger.debug('wiki.removed', { slug, deleteClone: Boolean(opts?.deleteClone) });
       return removed;
     },
+
+    async updateTitle(slug: string, title: string, opts?: UpdateWikiTitleOptions) {
+      const updated = await updateWikiTitle(slug, title, opts);
+      logger.debug('wiki.title_updated', { slug, title: updated.title, syncConfig: Boolean(opts?.syncConfig) });
+      return updated;
+    },
   }),
 });
 
 // helpers ---------------------------------------------------------------------
+
+async function resolveWikiConfigDir(entry: WikiEntry): Promise<string> {
+  const subConfig = path.join(entry.path, PROJECT_CONFIG_FILE);
+  try {
+    await fs.access(subConfig);
+    return entry.path;
+  } catch {
+    return entry.repoRoot;
+  }
+}
 
 async function registerWikiWithMeta(entry: WikiEntry): Promise<void> {
   await registerWiki(entry);

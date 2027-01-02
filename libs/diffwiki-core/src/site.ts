@@ -19,7 +19,7 @@ import type {
   WikiInfo,
   WikiTree,
 } from './types';
-import { listWikis, wikiGitStatus } from './wikis';
+import { findWiki, listWikis, wikiGitStatus } from './wikis';
 
 // types -----------------------------------------------------------------------
 
@@ -137,11 +137,12 @@ export async function resolvePage(
       path: `/${wiki}/${n.slug ?? n.name}`,
       isDir: Array.isArray(n.children),
     }));
+    const entry = !slug ? await findWiki(wiki).catch(() => undefined) : undefined;
     return {
       kind: 'listing',
       wiki,
       slug,
-      title: folder.title ?? (slug ? (slug.split('/').pop() ?? slug) : wiki),
+      title: folder.title ?? (slug ? (slug.split('/').pop() ?? slug) : (entry?.title ?? wiki)),
       entries,
     };
   }
@@ -273,7 +274,7 @@ async function gitInfo(e: WikiEntry): Promise<{ branch?: string; behind?: number
 async function toWikiInfo(e: WikiEntry): Promise<WikiInfo> {
   const meta = await wikiMeta(e.path);
   const audience = meta.audience ?? e.audience;
-  const title = meta.title ?? e.title;
+  const title = e.title ?? meta.title;
   return {
     slug: e.slug,
     ...(title ? { title } : {}),

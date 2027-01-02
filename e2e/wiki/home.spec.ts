@@ -80,5 +80,47 @@ test.describe('Home route (/)', () => {
       await expect(activeHeader).toHaveAttribute('data-wiki', 'notes');
       await expect(menu.getByRole('link', { name: /introduction to diffwiki/i })).toBeVisible();
     });
+
+    test('renames a wiki display name via dialog and reflects it across pills, sidebar, and breadcrumbs', async ({
+      page,
+      request,
+    }) => {
+      // Arrange
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const renameTrigger = page.getByTestId('rename-wiki-pill-notes');
+      const form = page.getByTestId('rename-wiki-form');
+      await expect(renameTrigger).toBeVisible();
+
+      try {
+        // Act: open rename dialog from home pill and save a new display name
+        await expect(async () => {
+          await renameTrigger.click();
+          await expect(form).toBeVisible({ timeout: 1000 });
+        }).toPass();
+
+        const input = form.getByRole('textbox', { name: /wiki display name/i });
+        await input.fill('Personal Knowledge');
+        await form.getByRole('button', { name: /save name/i }).click();
+        await expect(form).toBeHidden();
+
+        // Assert: homepage pill and sidebar active wiki update immediately
+        await expect(page.getByTestId('wiki-pills').locator('a[data-wiki="notes"]')).toContainText(
+          'Personal Knowledge',
+        );
+        await expect(page.getByTestId('sidebar-active-wiki')).toHaveText('Personal Knowledge');
+        await page.screenshot({
+          path: path.join(E2E_SCREENSHOTS_DIR, 'home-wiki-renamed.png'),
+          fullPage: true,
+        });
+
+        // Navigate into an article and confirm breadcrumbs + sidebar reflect the updated display name
+        await page.goto('/notes/intro');
+        await expect(page.getByRole('navigation', { name: /breadcrumb/i })).toContainText('Personal Knowledge');
+        await expect(page.getByTestId('sidebar-active-wiki')).toHaveText('Personal Knowledge');
+      } finally {
+        // Restore original fixture display name for downstream specs
+        await request.patch('/api/wikis/notes', { data: { title: 'notes' } });
+      }
+    });
   });
 });

@@ -6,6 +6,7 @@
   import type { SiteConfig, WikiInfo } from '$lib/types';
   import HomeCards from './HomeCards.svelte';
   import OpenWikiDialog from './OpenWikiDialog.svelte';
+  import RenameWikiDialog from './RenameWikiDialog.svelte';
   import SearchBox from './SearchBox.svelte';
 
   const TAGLINE_PHRASES = ['local-first', 'git-native', 'agent-friendly', 'self-improving'];
@@ -58,24 +59,35 @@
     {:else if wikis.length > 0 || canAddWiki}
       <div class="flex flex-wrap items-center justify-center gap-2" data-testid="wiki-pills">
         {#each wikis as w (w.slug)}
-          <a
-            href={withBase(`/${w.slug}`)}
-            data-wiki={w.slug}
-            data-writable={String(w.writable)}
-            class="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-4 py-1.5 text-sm font-medium text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <div
+            class="inline-flex items-center rounded-full border border-border bg-background shadow-sm transition-colors hover:bg-muted"
           >
-            <span>{w.title ?? w.slug}</span>
-            {#if !w.writable}
-              <span
-                class="inline-flex items-center gap-0.5 text-xs font-normal text-muted-foreground"
-                title="Read-only wiki (no remote push permission)"
-                data-testid="readonly-indicator"
-              >
-                <Lock class="size-3" aria-hidden="true" />
-                <span class="sr-only">Read-only</span>
+            <a
+              href={withBase(`/${w.slug}`)}
+              data-wiki={w.slug}
+              data-writable={String(w.writable)}
+              class="inline-flex items-center gap-1.5 rounded-full py-1.5 pl-4 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {canAddWiki
+                ? 'pr-1.5'
+                : 'pr-4'}"
+            >
+              <span>{w.title ?? w.slug}</span>
+              {#if !w.writable}
+                <span
+                  class="inline-flex items-center gap-0.5 text-xs font-normal text-muted-foreground"
+                  title="Read-only wiki (no remote push permission)"
+                  data-testid="readonly-indicator"
+                >
+                  <Lock class="size-3" aria-hidden="true" />
+                  <span class="sr-only">Read-only</span>
+                </span>
+              {/if}
+            </a>
+            {#if canAddWiki}
+              <span class="pr-1.5">
+                <RenameWikiDialog wiki={w} variant="pill" />
               </span>
             {/if}
-          </a>
+          </div>
         {/each}
         {#if canAddWiki}
           <OpenWikiDialog />

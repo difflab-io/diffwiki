@@ -416,4 +416,94 @@ describe('CLI e2e: wikis, read-only guards, batch sync, and safe removal', () =>
       });
     });
   });
+
+  describe('given remembered writable and read-only wikis for display-name renaming', () => {
+    let localRepo: string;
+
+    beforeEach(async () => {
+      localRepo = path.join(tmpRoot, 'rename-local');
+      await fs.mkdir(path.join(localRepo, 'wiki'), { recursive: true });
+      await git(localRepo, ['init', '-b', 'main'], env);
+      await fs.writeFile(
+        path.join(localRepo, 'diffwiki.yaml'),
+        '# keep comment\ntitle: Original Local\npath: wiki\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(localRepo, 'wiki', 'index.md'),
+        '---\ntitle: Index Frontmatter Title\n---\n# Home\n',
+        'utf8',
+      );
+      await git(localRepo, ['add', '.'], env);
+      await git(localRepo, ['commit', '-m', 'init rename local'], env);
+
+      expect((await runCli(['add', localRepo, '-n', 'local-kb'], { env })).code).toBe(0);
+      expect((await runCli(['add', 'https://github.com/oss/public-docs.git'], { env })).code).toBe(0);
+    });
+
+    it('when renaming a wiki via --title, then wikis.json updates title while preserving id, slug, and path', async () => {
+      // Arrange
+      const beforeList = JSON.parse((await runCli(['list', '--json'], { env })).stdout) as Array<{
+        id: string;
+        slug: string;
+        title?: string;
+        path: string;
+      }>;
+      const before = beforeList.find((w) => w.slug === 'local-kb')!;
+
+      // Act
+      const res = await runCli(['rename', 'local-kb', '--title', 'Engineering Handbook', '--json'], { env });
+      const listHuman = await runCli(['list'], { env });
+
+      // Assert
+      expect(res.code, res.stderr).toBe(0);
+      const after = JSON.parse(res.stdout) as { id: string; slug: string; title?: string; path: string };
+      expect(after.title).toBe('Engineering Handbook');
+      expect(after.id).toBe(before.id);
+      expect(after.slug).toBe(before.slug);
+      expect(after.path).toBe(before.path);
+      expect(listHuman.stdout).toContain('local-kb (Engineering Handbook)');
+      // Without --sync-config, diffwiki.yaml remains untouched
+      expect(await fs.readFile(path.join(localRepo, 'diffwiki.yaml'), 'utf8')).toContain('title: Original Local');
+    });
+
+    it('when renaming with --sync-config on a writable local wiki, then diffwiki.yaml updates while preserving comments', async () => {
+      // Arrange & Act
+      const res = await runCli(['rename', 'local-kb', '--title', 'Synced Handbook', '--sync-config'], { env });
+      const yaml = await fs.readFile(path.join(localRepo, 'diffwiki.yaml'), 'utf8');
+
+      // Assert
+      expect(res.code, res.stderr).toBe(0);
+      expect(res.stdout).toContain('synced diffwiki.yaml');
+      expect(yaml).toContain('# keep comment');
+      expect(yaml).toContain('title: Synced Handbook');
+    });
+
+    it('when renaming a read-only remote wiki without --sync-config, then wikis.json updates cleanly without dirtying the clone', async () => {
+      // Arrange & Act
+      const res = await runCli(['rename', 'public-docs', 'OSS Docs Mirror', '--json'], { env });
+
+      // Assert
+      expect(res.code, res.stderr).toBe(0);
+      const updated = JSON.parse(res.stdout) as { slug: string; title?: string; writable: boolean };
+      expect(updated.slug).toBe('public-docs');
+      expect(updated.title).toBe('OSS Docs Mirror');
+      expect(updated.writable).toBe(false);
+    });
+
+    it('when renaming with an empty title or unknown slug, then it exits non-zero without mutating wikis.json', async () => {
+      // Arrange
+      const beforeRaw = await fs.readFile(path.join(homeDir, 'wikis.json'), 'utf8');
+
+      // Act
+      const emptyRes = await runCli(['rename', 'local-kb', '--title', '   '], { env });
+      const missingRes = await runCli(['rename', 'does-not-exist', '--title', 'Nope'], { env });
+      const afterRaw = await fs.readFile(path.join(homeDir, 'wikis.json'), 'utf8');
+
+      // Assert
+      expect(emptyRes.code).not.toBe(0);
+      expect(missingRes.code).not.toBe(0);
+      expect(afterRaw).toBe(beforeRaw);
+    });
+  });
 });

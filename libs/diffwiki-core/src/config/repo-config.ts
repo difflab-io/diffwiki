@@ -110,6 +110,30 @@ export async function setContextWikis(dir: string, wikis: string[], paths?: stri
   return file;
 }
 
+/**
+ * Update the display `title` in `dir/diffwiki.yaml`, preserving every other key
+ * and comment via the YAML Document API. Creates the file if absent when `title`
+ * is non-empty.
+ */
+export async function setProjectTitle(dir: string, title: string | undefined): Promise<string> {
+  const file = path.join(dir, PROJECT_CONFIG_FILE);
+  let raw = '';
+  try {
+    raw = await fs.readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  const doc = parseDocument(raw);
+  const trimmed = title?.trim();
+  if (trimmed) {
+    doc.set('title', trimmed);
+  } else {
+    doc.delete('title');
+  }
+  await fs.writeFile(file, doc.toString(), 'utf8');
+  return file;
+}
+
 /** The site block from `diffwiki.yaml`, or `{}` when absent. */
 export async function readSiteConfig(dir: string): Promise<SiteConfig> {
   return (await readProjectConfig(dir))?.site ?? {};

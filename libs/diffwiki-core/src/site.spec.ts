@@ -10,6 +10,7 @@ import {
   resolveProjectWiki,
   resolveWikiSelection,
   seedProjectHome,
+  updateWikiTitle,
   type WikiEntry,
 } from './index';
 
@@ -231,5 +232,26 @@ describe('given ephemeral preview/export home seeding from a repository director
     expect(registry.wikis).toHaveLength(1);
     expect(registry.wikis[0].path).toBe(path.join(repoDir, 'wiki'));
     expect(config.defaultWiki).toBe(seeded.wiki.slug);
+  });
+});
+
+describe('given a remembered wiki whose root index.md defines its own frontmatter title', () => {
+  it('when updated via updateWikiTitle, then wikis.json title takes precedence in buildWikis and buildNavTree', async () => {
+    // Arrange
+    const entry = await seedWiki('custom-title');
+    await fs.writeFile(
+      path.join(entry.path, 'index.md'),
+      '---\ntitle: Root Frontmatter Title\n---\n\n# Root\n',
+      'utf8',
+    );
+
+    // Act
+    await updateWikiTitle('custom-title', 'Custom Display Name');
+    const wikis = await buildWikis();
+    const tree = await buildNavTree();
+
+    // Assert
+    expect(wikis.find((w) => w.slug === 'custom-title')?.title).toBe('Custom Display Name');
+    expect(tree.find((t) => t.wiki.slug === 'custom-title')?.wiki.title).toBe('Custom Display Name');
   });
 });
