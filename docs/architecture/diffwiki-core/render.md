@@ -25,7 +25,7 @@
 flowchart LR
   Site["site.ts"] --> Render["render.ts"]
   History["history.ts"] --> Render
-  Publish["publish.ts (extractArticleLinks)"] --> Render
+  Drafts["drafts/ (publishPage -> extractArticleLinks)"] --> Render
   Graph["diffwiki-graph/server (extractArticleLinks)"] --> Render
   Render --> Unified["unified / remark / rehype / shiki"]
 ```

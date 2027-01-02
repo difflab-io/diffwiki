@@ -3,18 +3,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { slugify, slugifyPath } from '@diffwiki/tsutils/slug';
-import { AmbiguousDraftError, DiffwikiError, InvalidTargetError, WikiNotFoundError } from './errors';
-import { defaultCommandRunner, resolveForge, tryResolveForge, type CommandRunner, type ForgeAdapter } from './forge';
-import { parseArticle, patchArticle } from './frontmatter';
 import { gitLsTree, gitRevParse, gitShow, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
-import { listDrafts, resolveDraftRef } from './drafts';
 import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
-import { readProtectedProjectConfig } from './config';
-import { extractArticleLinks } from './render';
-import type { DraftSelector, PublishPageResult, WikiEntry } from './types';
-import { UserService, type UserServiceApi } from './user';
-import { assertWikiWritable, checkWikiWritePolicy, findWiki } from './wikis';
+import { readProtectedProjectConfig } from '../config';
+import { AmbiguousDraftError, DiffwikiError, InvalidTargetError, WikiNotFoundError } from '../errors';
+import { defaultCommandRunner, resolveForge, type CommandRunner, type ForgeAdapter } from '../forge';
+import { parseArticle, patchArticle } from '../frontmatter';
+import { extractArticleLinks } from '../render';
+import type { DraftSelector, PublishPageResult, WikiEntry } from '../types';
+import { assertWikiWritable, checkWikiWritePolicy, findWiki } from '../wikis';
+import { listDrafts, resolveDraftRef } from './drafts';
 import { ensureManagedWorktree, pruneManagedWorktree } from './worktrees';
 
 // types -----------------------------------------------------------------------
@@ -27,14 +25,6 @@ export interface PublishPageOptions {
   forge?: ForgeAdapter;
   runner?: CommandRunner;
 }
-
-export interface PublishServiceDeps extends BaseServiceDeps {
-  readonly user: UserServiceApi;
-  readonly runner: CommandRunner;
-  readonly forge?: ForgeAdapter;
-}
-
-export type PublishServiceApi = ServiceInstance<typeof PublishService>;
 
 // api -------------------------------------------------------------------------
 
@@ -115,29 +105,6 @@ export async function publishPage(wiki: string, slug: string, opts?: PublishPage
     runner,
   });
 }
-
-export const PublishService = defineService({
-  name: 'publish',
-  defaults: (): PublishServiceDeps => ({
-    user: UserService.default,
-    runner: defaultCommandRunner,
-  }),
-  create: ({ deps, logger }) => ({
-    async publishPage(wiki: string, slug: string, opts?: PublishPageOptions) {
-      const result = await publishPage(wiki, slug, { runner: deps.runner, forge: deps.forge, ...opts });
-      logger.debug('publish.page.completed', {
-        wiki,
-        slug,
-        status: result.status,
-        sourceBranch: result.sourceBranch,
-        prNumber: result.prNumber,
-        reconciled: result.reconciledLearningBranches.length,
-        rebasedPersonal: result.rebasedPersonalBranch,
-      });
-      return result;
-    },
-  }),
-});
 
 // helpers ---------------------------------------------------------------------
 
@@ -772,5 +739,3 @@ async function runGitChecked(cwd: string, args: string[], runner: CommandRunner,
   }
   return res;
 }
-
-export { tryResolveForge };

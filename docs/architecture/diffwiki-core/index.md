@@ -33,10 +33,8 @@ Every production module in `libs/diffwiki-core/src/` has its own component box b
 ```mermaid
 flowchart TD
   subgraph SyncPub["Sync, Drafts & Publishing"]
-    publish["publish.ts (PublishService)"]
-    learningPr["drafts.ts (CoreDraftService)"]
+    draftsMod["drafts/ (CoreDraftService)"]
     sync["sync.ts (SyncService)"]
-    worktrees["worktrees.ts"]
     forge["forge.ts"]
   end
 
@@ -69,34 +67,22 @@ flowchart TD
 
   gitx["@diffwiki/tsutils/server/gitx"]
 
-  publish --> learningPr
-  publish --> worktrees
-  publish --> forge
-  publish --> gitx
-  publish --> render
-  publish --> configMod
-  publish --> wikis
-  publish --> frontmatter
+  draftsMod --> forge
+  draftsMod --> gitx
+  draftsMod --> meta
+  draftsMod --> render
+  draftsMod --> configMod
+  draftsMod --> storeMod
+  draftsMod --> wikis
+  draftsMod --> frontmatter
 
-  learningPr --> worktrees
-  learningPr --> forge
-  learningPr --> gitx
-  learningPr --> meta
-  learningPr --> configMod
-  learningPr --> wikis
-  learningPr --> frontmatter
-
-  sync --> learningPr
+  sync --> draftsMod
   sync --> forge
   sync --> gitx
   sync --> wikis
   sync --> storeMod
   sync --> frontmatter
   sync --> configMod
-
-  worktrees --> forge
-  worktrees --> gitx
-  worktrees --> storeMod
 
   history --> gitx
   history --> render
@@ -135,7 +121,7 @@ flowchart TD
   wikis --> userMod
   wikis --> forge
   wikis --> gitx
-  wikis --> worktrees
+  wikis --> draftsMod
   wikis --> configMod
   wikis --> meta
 
@@ -212,7 +198,6 @@ interface CoreServices {
   readonly wikis: CoreWikiServiceApi;
   readonly history: HistoryServiceApi;
   readonly drafts: CoreDraftServiceApi;
-  readonly publish: PublishServiceApi;
   readonly sync: SyncServiceApi;
 }
 
@@ -227,10 +212,8 @@ function createCoreServices(options?: CoreServicesOptions): CoreServices;
 - [`user.ts`](user.md) — `UserService` (Git/forge identities, wiki abilities, repository policy checks) and `evaluateContributionAccess()`.
 
 ##### Sync, Drafts & Publishing
-- [`publish.ts`](publish.md) — single-page `publish/<slug>` tree extraction, PR merge, and draft reconciliation.
-- [`drafts.ts`](drafts.md) — `CoreDraftService`, `DraftSelector` resolution, rolling `learning/<topic>` PRs, `baseSha` concurrency, and discard.
+- [`drafts/`](drafts.md) — `CoreDraftService`, `DraftSelector` resolution, rolling `learning/<topic>` PRs, managed linked worktrees, discard, and single-page `publish/<slug>` publishing with reconciliation.
 - [`sync.ts`](sync.md) — personal-branch `link`, `pull`, `push`, `sync`, and `status` across one or all wikis.
-- [`worktrees.ts`](worktrees.md) — managed linked worktrees under `wikis/<slug>/worktrees/`.
 - [`forge.ts`](forge.md) — `ForgeAdapter`, `GitHubForge`, Git URL parsing, and `CommandRunner`.
 
 ##### History & Metadata

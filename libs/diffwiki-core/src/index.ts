@@ -18,7 +18,6 @@ import { tryResolveForge, type ForgeAdapter } from './forge';
 import { HistoryService, type HistoryServiceApi } from './history';
 import { CoreDraftService, type CoreDraftServiceApi } from './drafts';
 import { MetaService, type MetaServiceApi } from './meta';
-import { PublishService, type PublishServiceApi } from './publish';
 import { resolveHome, StoreService, type StoreServiceApi } from './store';
 import { SyncService, type SyncServiceApi } from './sync';
 import { UserService, type UserServiceApi } from './user';
@@ -48,7 +47,6 @@ export interface CoreServices {
   readonly wikis: CoreWikiServiceApi;
   readonly history: HistoryServiceApi;
   readonly drafts: CoreDraftServiceApi;
-  readonly publish: PublishServiceApi;
   readonly sync: SyncServiceApi;
 }
 
@@ -71,10 +69,9 @@ export function createCoreServices(options: CoreServicesOptions = {}): CoreServi
   const wikis = CoreWikiService.create({ user, runner, forge: options.forge, logger: options.logger });
   const history = HistoryService.create({ runner, logger: options.logger });
   const drafts = CoreDraftService.create({ user, runner, forge: options.forge, logger: options.logger });
-  const publish = PublishService.create({ user, runner, forge: options.forge, logger: options.logger });
   const sync = SyncService.create({ user, runner, forge: options.forge, logger: options.logger });
 
-  return { config, store, user, articles, meta, wikis, history, drafts, publish, sync };
+  return { config, store, user, articles, meta, wikis, history, drafts, sync };
 }
 
 // Core types and errors
@@ -108,9 +105,7 @@ export * from './wikis';
 export * from './articles';
 export * from './repo';
 export * from './history';
-export * from './worktrees';
 export * from './drafts';
-export * from './publish';
 export * from './forge';
 export * from './sync';
 export * from './site';

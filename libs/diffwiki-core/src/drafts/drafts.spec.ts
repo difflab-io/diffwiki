@@ -2,18 +2,18 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AmbiguousDraftError } from './errors';
+import { AmbiguousDraftError } from '../errors';
 import {
   defaultCommandRunner,
   type CommandRunner,
   type ForgeAdapter,
   type ForgeChangeRequest,
   type ForgeChangeRequestSummary,
-} from './forge';
+} from '../forge';
 import { listDrafts, writeDraftArticle } from './drafts';
 import { publishPage } from './publish';
-import { addWiki } from './wikis';
-import type { WikiEntry } from './types';
+import { addWiki } from '../wikis';
+import type { WikiEntry } from '../types';
 
 // fixtures --------------------------------------------------------------------
 

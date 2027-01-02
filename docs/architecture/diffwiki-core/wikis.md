@@ -31,7 +31,7 @@ flowchart LR
   Wikis --> User["user.ts (UserService / evaluateContributionAccess)"]
   Wikis --> Forge["forge.ts"]
   Wikis --> Git["@diffwiki/tsutils/server/gitx"]
-  Wikis --> Worktrees["worktrees.ts"]
+  Wikis --> Drafts["drafts/ (isManagedWorktreePath)"]
   Wikis --> Config["config/"]
 ```
 
@@ -107,7 +107,7 @@ function resolveDefaultWiki(explicitSlug?: string): Promise<WikiEntry>;
 
 ## Implementation
 
-- Internal Diffwiki worktrees (`isManagedWorktreePath`) bypass the user-worktree guard so `drafts.ts` and `publish.ts` can operate inside `wikis/<slug>/worktrees/`.
+- Internal Diffwiki worktrees (`isManagedWorktreePath`) bypass the user-worktree guard so `drafts/` can operate inside `wikis/<slug>/worktrees/`.
 - `resolveDefaultWiki()` falls back in order: explicit slug → current working directory wiki (`resolveCwdWiki`) → `config.defaultWiki` → throws `NoDefaultWikiError`.
 
 ## References

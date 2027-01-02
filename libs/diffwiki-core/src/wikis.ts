@@ -40,7 +40,7 @@ import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diff
 import { slugify } from '@diffwiki/tsutils/slug';
 import type { Audience, ContributionAccessResult, WikiEntry, WikiSource } from './types';
 import { evaluateContributionAccess, UserService, type UserServiceApi } from './user';
-import { isManagedWorktreePath } from './worktrees';
+import { isManagedWorktreePath } from './drafts';
 
 // types -----------------------------------------------------------------------
 

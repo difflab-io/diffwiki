@@ -1,14 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { slugify, slugifyPath } from '@diffwiki/tsutils/slug';
-import { readConfig, readProtectedProjectConfig } from './config';
+import { gitRevParse, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
+import { createLibLogger } from '@diffwiki/tsutils/logx';
+import { readConfig, readProtectedProjectConfig } from '../config';
 import {
   ArticleNotFoundError,
   DiffwikiError,
   DraftConflictError,
   InvalidTargetError,
   WikiNotFoundError,
-} from './errors';
+} from '../errors';
 import {
   defaultCommandRunner,
   resolveForge,
@@ -16,13 +18,9 @@ import {
   type CommandRunner,
   type ForgeAdapter,
   type ForgeChangeRequestSummary,
-} from './forge';
-import { parseArticle, patchArticle, serializeArticle } from './frontmatter';
-import { gitRevParse, invalidateTimestampCache } from '@diffwiki/tsutils/server/gitx';
-import { createLibLogger } from '@diffwiki/tsutils/logx';
-import { defineService, type BaseServiceDeps, type ServiceInstance } from '@diffwiki/tsutils/service';
-import { mirrorSavedArticle } from './meta';
-import { UserService, type UserServiceApi } from './user';
+} from '../forge';
+import { parseArticle, patchArticle, serializeArticle } from '../frontmatter';
+import { mirrorSavedArticle } from '../meta';
 import type {
   Audience,
   DiscardResult,
@@ -35,8 +33,8 @@ import type {
   PublishStatus,
   ResolvedDraftRef,
   WikiEntry,
-} from './types';
-import { assertWikiWritable, checkWikiWritePolicy, findWiki } from './wikis';
+} from '../types';
+import { assertWikiWritable, checkWikiWritePolicy, findWiki } from '../wikis';
 import { ensureManagedWorktree, pruneManagedWorktree } from './worktrees';
 
 // types -----------------------------------------------------------------------
@@ -117,14 +115,6 @@ export interface DiscardDraftArticleOptions {
   forge?: ForgeAdapter;
   runner?: CommandRunner;
 }
-
-export interface CoreDraftServiceDeps extends BaseServiceDeps {
-  readonly user: UserServiceApi;
-  readonly runner: CommandRunner;
-  readonly forge?: ForgeAdapter;
-}
-
-export type CoreDraftServiceApi = ServiceInstance<typeof CoreDraftService>;
 
 // api -------------------------------------------------------------------------
 
@@ -338,66 +328,6 @@ export async function discardDraftArticle(
     ...(resolved.prNumber !== undefined ? { prNumber: resolved.prNumber } : {}),
   };
 }
-
-export const CoreDraftService = defineService({
-  name: 'draft',
-  defaults: (): CoreDraftServiceDeps => ({
-    user: UserService.default,
-    runner: defaultCommandRunner,
-  }),
-  create: ({ deps, logger }) => ({
-    resolveRef: (wiki: string, selector?: DraftSelector, opts?: ResolveDraftRefOptions) =>
-      resolveDraftRef(wiki, selector, { runner: deps.runner, forge: deps.forge, ...opts }),
-
-    async list(wiki: string, opts?: ListDraftsOptions) {
-      const result = await listDrafts(wiki, { runner: deps.runner, forge: deps.forge, ...opts });
-      logger.debug('draft.listed', {
-        wiki,
-        personalChanged: result.personal.changedSlugs.length,
-        learningCount: result.learning.length,
-        overlaps: result.overlaps.length,
-      });
-      return result;
-    },
-
-    async write(wiki: string, slug: string, opts: WriteDraftArticleOptions) {
-      const result = await writeDraftArticle(wiki, slug, { runner: deps.runner, forge: deps.forge, ...opts });
-      logger.debug('draft.written', {
-        wiki,
-        slug,
-        branch: result.branch,
-        scope: result.scope,
-        pushed: result.pushed,
-        prNumber: result.prNumber,
-      });
-      return result;
-    },
-
-    async pushLearningTopic(wiki: string, opts: PushLearningTopicOptions) {
-      const result = await pushLearningTopic(wiki, { runner: deps.runner, forge: deps.forge, ...opts });
-      logger.debug('draft.learning_topic.pushed', {
-        wiki,
-        topic: opts.topic,
-        branch: result.branch,
-        pushed: result.pushed,
-        prNumber: result.prNumber,
-      });
-      return result;
-    },
-
-    async discard(wiki: string, slug: string, opts?: DiscardDraftArticleOptions) {
-      const result = await discardDraftArticle(wiki, slug, { runner: deps.runner, forge: deps.forge, ...opts });
-      logger.debug('draft.discarded', {
-        wiki,
-        slug,
-        branch: result.branch,
-        action: result.action,
-        prClosed: result.prClosed,
-      });
-      return result;
-    },
-  }),
-});
 
 // helpers ---------------------------------------------------------------------
 
