@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { renderArticle } from '../src/render';
+import { afterEach, describe, expect, it } from 'vitest';
+import { renderArticle } from './render';
 
 /** Extract all `<a href="…">` values from rendered HTML, in document order. */
 function hrefs(html: string): string[] {
@@ -114,5 +114,38 @@ describe('given markdown with a GFM table', () => {
     expect(html).toContain('<div class="prose-table"><table>');
     expect(html).toContain('</table></div>');
     expect(html.match(/class="prose-table"/g)).toHaveLength(1);
+  });
+});
+
+describe('given internal link collection across bases and relative paths', () => {
+  afterEach(() => {
+    delete process.env.DIFFWIKI_BASE;
+  });
+
+  const collectLinks = async (body: string, context: { wiki: string; slug: string; base?: string }) =>
+    (await renderArticle(body, context)).links;
+
+  it('when rendering absolute route links, then same- and cross-wiki ids resolve without mis-slicing', async () => {
+    const out = await collectLinks('[a](/notes/guide/setup) and [b](/refs/spec)', { wiki: 'notes', slug: 'intro' });
+    const cross = await collectLinks('[x](/refs/notes/page)', { wiki: 'notes', slug: 'intro' });
+    expect(out.sort()).toEqual(['notes/guide/setup', 'refs/spec']);
+    expect(cross).toEqual(['refs/notes/page']);
+  });
+
+  it('when a relative link underflows past the wiki root, then it is ignored rather than clamped', async () => {
+    const out = await collectLinks('[bad](../../x) and [ok](./sibling)', { wiki: 'notes', slug: 'intro' });
+    expect(out).toEqual(['notes/sibling']);
+  });
+
+  it('when base or DIFFWIKI_BASE is set, then the base prefix is stripped before resolving cross-wiki links', async () => {
+    const explicit = await collectLinks('[x](/my-repo/other/page)', {
+      wiki: 'notes',
+      slug: 'intro',
+      base: '/my-repo/',
+    });
+    process.env.DIFFWIKI_BASE = '/my-repo/';
+    const fromEnv = await collectLinks('[x](/my-repo/other/page)', { wiki: 'notes', slug: 'intro' });
+    expect(explicit).toEqual(['other/page']);
+    expect(fromEnv).toEqual(['other/page']);
   });
 });

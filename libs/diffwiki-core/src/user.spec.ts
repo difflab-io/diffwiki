@@ -5,10 +5,12 @@ import { createJsonlSink, createLibLogger } from '@diffwiki/tsutils/logx';
 import { defaultCommandRunner } from '@diffwiki/tsutils/server/processx';
 import { configureSync, resetSync } from '@logtape/logtape';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readProtectedProjectConfig } from './config';
 import { WikiReadOnlyError } from './errors';
 import type { ForgeAdapter } from './forge';
 import { createCoreServices } from './index';
-import { UserService } from './user';
+import { evaluateContributionAccess, UserService } from './user';
+import { checkWikiWritable } from './wikis';
 
 // fixtures --------------------------------------------------------------------
 
@@ -86,7 +88,157 @@ describe('given a contributor interacting with a wiki repository', () => {
   });
 });
 
+describe('given a team wiki with contribution policies and branch rulesets', () => {
+  let bareDir: string;
+  let cloneDir: string;
+
+  beforeEach(async () => {
+    bareDir = path.join(tmpDir, 'remote.git');
+    cloneDir = path.join(tmpDir, 'clone');
+    await fs.mkdir(bareDir, { recursive: true });
+    await runGit(bareDir, ['init', '--bare', '-b', 'main']);
+
+    const seedDir = path.join(tmpDir, 'seed');
+    await fs.mkdir(seedDir, { recursive: true });
+    await runGit(seedDir, ['init', '-b', 'main']);
+    await runGit(seedDir, ['config', 'user.name', 'Test']);
+    await runGit(seedDir, ['config', 'user.email', 'test@example.test']);
+    await fs.writeFile(
+      path.join(seedDir, 'diffwiki.yaml'),
+      [
+        'title: team-wiki',
+        'path: .',
+        'contributions:',
+        '  mode: contributors-only',
+        '  contributors:',
+        '    - "@alice"',
+        '    - "@difflab-io/core"',
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    await runGit(seedDir, ['add', '-A']);
+    await runGit(seedDir, ['commit', '-m', 'seed main policy']);
+    await runGit(seedDir, ['remote', 'add', 'origin', bareDir]);
+    await runGit(seedDir, ['push', '-u', 'origin', 'main']);
+    await runGit(tmpDir, ['clone', bareDir, cloneDir]);
+    await runGit(cloneDir, ['config', 'user.name', 'Test']);
+    await runGit(cloneDir, ['config', 'user.email', 'test@example.test']);
+  });
+
+  it('when a user is not listed in the contributor allowlist, then write access is denied', async () => {
+    // Arrange
+    const cfg = await readProtectedProjectConfig(cloneDir);
+    const stubForge = makeStubForge({ user: 'bob', canPush: true });
+
+    // Act
+    const denied = evaluateContributionAccess(cfg?.contributions, { canPush: true, actor: 'bob' });
+    const allowedUser = evaluateContributionAccess(cfg?.contributions, { canPush: true, actor: 'alice' });
+    const allowedTeam = evaluateContributionAccess(cfg?.contributions, {
+      canPush: true,
+      actor: 'carol',
+      actorTeams: ['@difflab-io/core'],
+    });
+    const writableBob = await checkWikiWritable(
+      {
+        kind: 'remote',
+        remoteUrl: 'https://github.com/difflab-io/team-wiki.git',
+        forge: 'github',
+        defaultBranch: 'main',
+      },
+      { forge: stubForge, repoRoot: cloneDir },
+    );
+
+    // Assert
+    expect(denied.allowed).toBe(false);
+    expect(denied.reason).toContain('contributions.contributors');
+    expect(allowedUser.allowed).toBe(true);
+    expect(allowedTeam.allowed).toBe(true);
+    expect(writableBob).toBe(false);
+  });
+
+  it('when repository branch rulesets conflict with rolling learning merges or personal rebases, then policy inspection reports errors', async () => {
+    // Arrange
+    const runner = async (cmd: string, args: string[]) => {
+      if (cmd === 'gh' && args[0] === 'api' && args[1]?.includes('/rulesets?')) {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify([
+            { id: 1, name: 'main', enforcement: 'active' },
+            { id: 2, name: 'learning', enforcement: 'active' },
+            { id: 3, name: 'user', enforcement: 'active' },
+          ]),
+          stderr: '',
+        };
+      }
+      if (cmd === 'gh' && args[0] === 'api' && args[1]?.endsWith('/rulesets/1')) {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            id: 1,
+            name: 'main',
+            enforcement: 'active',
+            conditions: { ref_name: { include: ['~DEFAULT_BRANCH'] } },
+            rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }],
+          }),
+          stderr: '',
+        };
+      }
+      if (cmd === 'gh' && args[0] === 'api' && args[1]?.endsWith('/rulesets/2')) {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            id: 2,
+            name: 'learning',
+            enforcement: 'active',
+            conditions: { ref_name: { include: ['refs/heads/learning/**'] } },
+            rules: [{ type: 'non_fast_forward' }, { type: 'required_linear_history' }],
+          }),
+          stderr: '',
+        };
+      }
+      if (cmd === 'gh' && args[0] === 'api' && args[1]?.endsWith('/rulesets/3')) {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            id: 3,
+            name: 'user',
+            enforcement: 'active',
+            conditions: { ref_name: { include: ['refs/heads/user/**'] } },
+            rules: [{ type: 'non_fast_forward' }],
+          }),
+          stderr: '',
+        };
+      }
+      return defaultCommandRunner(cmd, args, { cwd: cloneDir });
+    };
+
+    // Act
+    const userService = UserService.create({ runner });
+    const diagnostics = await userService.inspectRepositoryPolicies({
+      slug: 'team-wiki',
+      repoRoot: cloneDir,
+      source: {
+        kind: 'remote',
+        remoteUrl: 'https://github.com/difflab-io/team-wiki.git',
+        forge: 'github',
+        defaultBranch: 'main',
+      },
+    });
+
+    // Assert
+    expect(diagnostics.some((d) => d.level === 'error' && d.message.includes('Require linear history'))).toBe(true);
+    expect(diagnostics.some((d) => d.level === 'error' && d.message.includes('user/**'))).toBe(true);
+    expect(diagnostics.some((d) => d.level === 'warn' && d.message.includes('CODEOWNERS'))).toBe(true);
+  });
+});
+
 // helpers ---------------------------------------------------------------------
+
+async function runGit(cwd: string, args: string[]): Promise<string> {
+  const res = await defaultCommandRunner('git', args, { cwd });
+  if (res.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${res.stderr}`);
+  return res.stdout.trim();
+}
 
 function makeStubForge(opts: { user: string; canPush: boolean }): ForgeAdapter {
   return {

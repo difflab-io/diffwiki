@@ -19,9 +19,9 @@ import {
   sha256File,
   type MigrationContext,
   type MigrationRunResult,
-} from '../src';
+} from '../index';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const outputsDir = path.join(repoRoot, 'e2e/outputs/migrations');
 
 interface CapturedEvent {

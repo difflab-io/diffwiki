@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lintArticle } from '../src/lint';
+import { lintArticle } from './lint';
 
 describe('lintArticle', () => {
   it('flags missing title, template-tag leak, no references, and draft', () => {

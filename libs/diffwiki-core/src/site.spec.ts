@@ -2,7 +2,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildNavTree, buildWikis, registerWiki, resolvePage, type WikiEntry } from '../src/index';
+import {
+  buildNavTree,
+  buildWikis,
+  registerWiki,
+  resolvePage,
+  resolveProjectWiki,
+  resolveWikiSelection,
+  seedProjectHome,
+  type WikiEntry,
+} from './index';
 
 let home: string;
 let demoPath: string;
@@ -137,5 +146,90 @@ describe('site builders (exporter data)', () => {
     } finally {
       delete process.env.DIFFWIKI_STATIC;
     }
+  });
+
+  it('hides system-audience wikis by default and shows them when showSystem is enabled', async () => {
+    const sysPath = path.join(home, 'wikis', 'transcripts', 'repo');
+    await fs.mkdir(sysPath, { recursive: true });
+    await registerWiki({
+      id: `path:${sysPath}#.`,
+      slug: 'transcripts',
+      source: { kind: 'local' },
+      path: sysPath,
+      repoRoot: sysPath,
+      subPath: '.',
+      managed: true,
+      writable: true,
+      audience: 'system',
+      createdAt: new Date().toISOString(),
+    });
+    const hidden = await buildWikis();
+    expect(hidden.map((w) => w.slug)).not.toContain('transcripts');
+    const shown = await buildWikis({ showSystem: true });
+    expect(shown.map((w) => w.slug)).toContain('transcripts');
+  });
+});
+
+describe('given static-export wiki selection globs', () => {
+  const all = ['docs-public', 'docs-internal', 'notes', 'devtools'];
+
+  it('when no flags are provided, then every candidate wiki is kept in order', () => {
+    expect(resolveWikiSelection(all, {})).toEqual({ included: all, errors: [] });
+  });
+
+  it('when --filter and --exclude globs are applied, then matching subsets are returned cleanly', () => {
+    expect(resolveWikiSelection(all, { filter: ['devtools'] }).included).toEqual(['devtools']);
+    expect(resolveWikiSelection(all, { filter: ['docs-*'] }).included).toEqual(['docs-public', 'docs-internal']);
+    expect(resolveWikiSelection(['a1', 'a2', 'abc'], { filter: ['a?'] }).included).toEqual(['a1', 'a2']);
+    expect(resolveWikiSelection(all, { exclude: ['docs-internal', 'dev*'] })).toEqual({
+      included: ['docs-public', 'notes'],
+      errors: [],
+    });
+    expect(resolveWikiSelection(all, { filter: ['docs-*'], exclude: ['*-internal'] }).included).toEqual([
+      'docs-public',
+    ]);
+  });
+
+  it('when patterns match nothing or exclude every wiki, then clear errors are reported', () => {
+    expect(resolveWikiSelection(all, { filter: ['nope-*'] }).errors[0]).toMatch(/--filter "nope-\*"/);
+    expect(resolveWikiSelection(all, { exclude: ['ghost'] }).errors[0]).toMatch(/--exclude "ghost"/);
+    expect(resolveWikiSelection(all, { filter: ['*'], exclude: ['*'] }).errors[0]).toMatch(/no wikis left/);
+    expect(resolveWikiSelection([], {})).toEqual({ included: [], errors: [] });
+    expect(resolveWikiSelection([], { filter: ['notes'] }).errors).toHaveLength(1);
+  });
+});
+
+describe('given ephemeral preview/export home seeding from a repository directory', () => {
+  let repoDir: string;
+
+  beforeEach(async () => {
+    repoDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'dw-site-seed-')));
+  });
+
+  afterEach(async () => {
+    await fs.rm(repoDir, { recursive: true, force: true });
+  });
+
+  it('when neither diffwiki.yaml nor docs/ exists, then seedProjectHome throws', async () => {
+    await expect(seedProjectHome(repoDir)).rejects.toThrow();
+  });
+
+  it('when diffwiki.yaml defines a wiki path, then resolveProjectWiki and seedProjectHome build a temporary v2 home', async () => {
+    await fs.mkdir(path.join(repoDir, 'wiki'), { recursive: true });
+    await fs.writeFile(path.join(repoDir, 'diffwiki.yaml'), 'title: Acme Wiki\npath: wiki\n', 'utf8');
+
+    const entry = await resolveProjectWiki(repoDir);
+    const seeded = await seedProjectHome(repoDir);
+    const registry = JSON.parse(await fs.readFile(path.join(seeded.home, 'wikis.json'), 'utf8'));
+    const config = JSON.parse(await fs.readFile(path.join(seeded.home, 'config.json'), 'utf8'));
+    await fs.rm(seeded.home, { recursive: true, force: true });
+
+    expect(entry?.path).toBe(path.join(repoDir, 'wiki'));
+    expect(entry?.title).toBe('Acme Wiki');
+    expect(entry?.subPath).toBe('wiki');
+    expect(registry.version).toBe(2);
+    expect(registry.wikis).toHaveLength(1);
+    expect(registry.wikis[0].path).toBe(path.join(repoDir, 'wiki'));
+    expect(config.defaultWiki).toBe(seeded.wiki.slug);
   });
 });

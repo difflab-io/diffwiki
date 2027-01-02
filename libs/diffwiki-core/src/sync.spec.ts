@@ -21,7 +21,7 @@ import {
   wikiSyncStatus,
   type CommandRunner,
   type ForgeChangeRequest,
-} from '../src/index';
+} from './index';
 
 // fixtures --------------------------------------------------------------------
 

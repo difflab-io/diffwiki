@@ -11,7 +11,7 @@ import {
   registerWiki,
   WikiNotFoundError,
   type WikiEntry,
-} from '../src/index';
+} from './index';
 
 let home: string;
 

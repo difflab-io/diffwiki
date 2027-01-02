@@ -13,7 +13,7 @@ import {
   removeArticle,
   updateArticleBody,
   type WikiEntry,
-} from '../src/index';
+} from './index';
 
 // fixtures --------------------------------------------------------------------
 

@@ -7,18 +7,25 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isLinkedWorktree, repoId } from '@diffwiki/tsutils/server/gitx';
 import {
   addWiki,
+  createArticle,
   defaultCommandRunner,
   DirtyWikiCloneError,
+  findWiki,
   findWikiById,
+  getConfigValue,
   listArticleTree,
+  listWikis,
   openWikiByUrl,
+  registerWiki,
   removeWiki,
   resolveCwdWiki,
+  setConfigValue,
   WikiAlreadyAddedError,
   wikiGitStatus,
+  WikiNotFoundError,
   WorktreeNotAllowedError,
   type CommandRunner,
-} from '../src/index';
+} from './index';
 
 const exec = promisify(execFile);
 const g = (cwd: string, args: string[]) => exec('git', args, { cwd });
@@ -268,6 +275,38 @@ describe('wikis integration', () => {
         expect(resolved?.slug).toBe(entry.slug);
         expect(status?.branch).toBeTruthy();
         expect(idFirst).toBe(idSecond);
+      });
+    });
+
+    describe('when removing a registered wiki without --delete-clone', () => {
+      it('then keeps files on disk, clears defaultWiki, and rejects unknown slugs', async () => {
+        // Arrange
+        const dir = path.join(home, 'wikis', 'notes', 'repo');
+        await fs.mkdir(dir, { recursive: true });
+        await registerWiki({
+          id: `path:${dir}#.`,
+          slug: 'notes',
+          source: { kind: 'local' },
+          path: dir,
+          repoRoot: dir,
+          subPath: '.',
+          managed: true,
+          writable: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        });
+        await createArticle({ target: 'notes:Hello', tags: [], body: '# Hi' });
+        await setConfigValue('defaultWiki', 'notes');
+
+        // Act
+        const removed = await removeWiki('notes');
+
+        // Assert
+        expect(removed.slug).toBe('notes');
+        await expect(fs.access(dir)).resolves.toBeUndefined();
+        expect(await findWiki('notes')).toBeUndefined();
+        expect(await listWikis()).toHaveLength(0);
+        expect(await getConfigValue('defaultWiki')).toBeUndefined();
+        await expect(removeWiki('missing')).rejects.toBeInstanceOf(WikiNotFoundError);
       });
     });
   });
