@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
-const E2E_DEV_PORT = 3100;
-const E2E_PROD_PORT = 4400;
-const E2E_STATIC_PORT = 5055;
+const E2E_DEV_PORT = Number(process.env.E2E_DEV_PORT ?? 3100);
+const E2E_PROD_PORT = Number(process.env.E2E_PROD_PORT ?? 4400);
+const E2E_STATIC_PORT = Number(process.env.E2E_STATIC_PORT ?? 5055);
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL ?? `http://localhost:${E2E_DEV_PORT}`;
 export const PROD_URL = `http://127.0.0.1:${E2E_PROD_PORT}`;
@@ -46,10 +46,9 @@ export default defineConfig({
     ? undefined
     : [
         {
-          command:
-            'mkdir -p ../outputs/wiki/screenshots && bun run --cwd ../../apps/wiki dev:e2e > ../outputs/wiki/server.log 2>&1',
+          command: `mkdir -p ../outputs/wiki/screenshots && bun run --cwd ../../apps/wiki dev:e2e -- --port ${E2E_DEV_PORT} > ../outputs/wiki/server.log 2>&1`,
           url: BASE_URL,
-          reuseExistingServer: !process.env.CI,
+          reuseExistingServer: !process.env.CI && !process.env.E2E_DEV_PORT,
           timeout: 120_000,
           env: { ...offlineGitEnv, DIFFWIKI_FORCE_BUILD: '1' },
         },

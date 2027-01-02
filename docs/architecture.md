@@ -34,7 +34,7 @@ Managed by Premise (`premise.yaml`) with Bun workspaces and per-project `mise.to
 - **`libs/ui`** (`@diffwiki/ui`) — pure Svelte 5 UI primitives (`NavTree`, `ForceGraph`, `DiffwikiMark`, etc.) kept free of domain, router, and transport imports; reuses `@cloudvoyant/helical-ui` / `@cloudvoyant/helical-svelte`.
 - **`apps/diffwiki`** — Commander CLI exposing wiki, `draft`, `article`, `tags`, `link`/`pull`/`push`/`sync`/`status`, `search`, `lint`, `meta`, `context`, `templates`, `config`, `site`, `ui`, `migrate`, `update`, and `doctor` commands.
 - **`apps/wiki`** (`diffwiki-app`) — SvelteKit 2 + Svelte 5 SSR & static-export web application with a composable Hono `/api/*` server (`createApiApp`) supporting hosted DI hooks.
-- **`e2e/`** (`e2e/cli/`, `e2e/wiki/`, `e2e/live/`) — CLI, Playwright Chromium browser, and live GitHub end-to-end verification suites.
+- **`e2e/`** (`e2e/cli/`, `e2e/wiki/`, shared fixtures in `e2e/shared/`) — CLI and Playwright Chromium browser end-to-end suites, running GitHub sync & ruleset scenarios deterministically from committed recordings in CI and live against `difflab-io/diffwiki-e2e` via `mise run e2e:live`.
 
 ## Component Architecture Docs
 
