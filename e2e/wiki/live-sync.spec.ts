@@ -12,7 +12,7 @@ import {
   runCmdChecked,
   writeLiveArtifact,
   type GitHubRunContext,
-} from '../shared/github-fixture.mjs';
+} from '../common/github-fixture.mjs';
 import { E2E_SCREENSHOTS_DIR } from './global-setup';
 
 // fixtures --------------------------------------------------------------------

@@ -60,7 +60,7 @@ export async function runCli(args, homeDir, cwd) {
  * Create an isolated GitHub E2E context.
  * - Default (CI): seeds a local bare Git repo with ruleset-enforcing pre-receive
  *   hook and a stateful `gh` shim backed by committed JSON fixtures in
- *   `e2e/shared/fixtures/github/`.
+ *   `e2e/common/fixtures/github/`.
  * - Live (`DIFFWIKI_LIVE_E2E=1`): runs directly against `DIFFWIKI_E2E_REPO`
  *   (default `difflab-io/diffwiki-e2e`), optionally refreshing committed JSON
  *   fixtures when `DIFFWIKI_RECORD_FIXTURES=1`.

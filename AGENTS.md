@@ -16,6 +16,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Isolate TypeScript/JS CLI installation, shim detection, and package-manager update helpers in private `libs/tsinstall` (`@diffwiki/tsinstall`).
 - Define every search backend in `libs/diffwiki-search` via `defineSearchProvider()` and register it in `SEARCH_PROVIDERS`; keep `libs/diffwiki-search/src/bm25.ts` free of Node, `@vscode/ripgrep`, and `diffwiki-core` runtime imports, and document server-only vs static-export availability in `docs/architecture/diffwiki-search.md`.
 - Place end-to-end test suites under `e2e/` (`e2e/cli/`, `e2e/wiki/`) rather than inside `apps/*` package test directories.
+- [Proposed] Name cross-package shared helper directories `common/` (for example `e2e/common/`) rather than `shared/`.
 - Root `mise.toml` sets `DIFFWIKI_HOME` to `.tmp/diffwiki-home` so local
   development and migration testing never touch `~/.diffwiki`. Use
   `mise run store:import` (copy-only, skips `ui.json`), `mise run store:reset`,
@@ -39,7 +40,7 @@ Use `mise run <task>` for build, test, lint, format, and E2E commands. Check
 - Organize each test into `// Arrange`, `// Act`, and `// Assert` sections. Keep setup in Arrange, the behavior under test in Act, and checks in Assert. Split independent behaviors into separate tests rather than interleaving actions and assertions. Shared setup and cleanup can remain in test hooks.
 - Group test files into clear top-level sections using 80-column comment headers (`// fixtures`, `// unit`, `// integration`, `// e2e`, `// helpers`, followed by a space and hyphens through column 80; omit empty sections).
 - [Proposed] Assert tight latency bounds (such as `<= 2000ms` and zero `/api/*` requests) in precomputed static-export E2E tests to verify precomputation eliminates runtime lag.
-- Use offline recorded GitHub fixtures (`mise run e2e:cli`, `mise run e2e:wiki`) during inner-loop development and CI; run `mise run e2e:live` locally against `difflab-io/diffwiki-e2e` whenever git/GitHub behavior changes (sync, draft publishing, PRs, rulesets, remote auth, or fixtures) and once before opening or publishing a PR. Refresh committed recordings under `e2e/shared/fixtures/github/` with `DIFFWIKI_LIVE_E2E=1 DIFFWIKI_RECORD_FIXTURES=1` when live repo metadata or rulesets change.
+- Use offline recorded GitHub fixtures (`mise run e2e:cli`, `mise run e2e:wiki`) during inner-loop development and CI; run `mise run e2e:live` locally against `difflab-io/diffwiki-e2e` whenever git/GitHub behavior changes (sync, draft publishing, PRs, rulesets, remote auth, or fixtures) and once before opening or publishing a PR. Refresh committed recordings under `e2e/common/fixtures/github/` with `DIFFWIKI_LIVE_E2E=1 DIFFWIKI_RECORD_FIXTURES=1` when live repo metadata or rulesets change.
 - Include full-page desktop (`1440x900`) screenshots of `/<wiki>/<slug>/meta` provenance views in UI and metadata verification evidence (showing formatted conversation blockquotes, doc excerpts, focused code diffs, metadata tables, and the nested `ON THIS PAGE` TOC with no broken `.meta/` links).
 
 ## TypeScript modules

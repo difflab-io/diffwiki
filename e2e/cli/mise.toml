@@ -33,13 +33,13 @@ depends = ["install"]
 run = "bun run lint:fix"
 
 [tasks.format]
-description = "Format e2e/cli and e2e/shared files"
+description = "Format e2e/cli and e2e/common files"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --write "e2e/cli/**/*.ts" "e2e/shared/**/*.{mjs,d.mts}"'
+run = 'bunx prettier --write "e2e/cli/**/*.ts" "e2e/common/**/*.{mjs,d.mts}"'
 
 [tasks."format:check"]
-description = "Check formatting for e2e/cli and e2e/shared"
+description = "Check formatting for e2e/cli and e2e/common"
 depends = ["install"]
 dir = "{{ config_root }}/../.."
-run = 'bunx prettier --check "e2e/cli/**/*.ts" "e2e/shared/**/*.{mjs,d.mts}"'
+run = 'bunx prettier --check "e2e/cli/**/*.ts" "e2e/common/**/*.{mjs,d.mts}"'

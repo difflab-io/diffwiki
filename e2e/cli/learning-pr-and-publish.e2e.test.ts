@@ -18,7 +18,7 @@ import {
   runCmdChecked,
   writeLiveArtifact,
   type GitHubRunContext,
-} from '../shared/github-fixture.mjs';
+} from '../common/github-fixture.mjs';
 
 // fixtures --------------------------------------------------------------------
 
